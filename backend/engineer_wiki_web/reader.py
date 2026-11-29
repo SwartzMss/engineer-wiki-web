@@ -456,14 +456,17 @@ def _validate_publication(
         _read_git_blob(repository, candidate_entries, candidate_change_path),
         f"Candidate Change Set {change_id}",
     )
-    candidate_change_compare = dict(candidate_change)
-    published_change_compare = dict(change)
-    candidate_change_compare.pop("status", None)
-    candidate_change_compare.pop("publication", None)
-    published_change_compare.pop("status", None)
-    published_change_compare.pop("publication", None)
-    if candidate_change_compare != published_change_compare:
-        raise ReaderError("发布最终化修改了 Change Set 的冻结候选元数据")
+    immutable_change_fields = (
+        "change_id", "purpose", "origin", "query_capture_path", "analysis_plan_ref",
+        "changed_artifact_paths", "created_at", "base_wiki_commit", "candidate_wiki_commit",
+        "diff_digest", "snapshot_binding_ref", "snapshot_binding_sha256", "changed_pages",
+        "changed_claim_ids", "source_manifest", "relevant_source_revisions", "impact",
+        "supersedes_change_id",
+    )
+    candidate_change_core = {key: candidate_change.get(key) for key in immutable_change_fields}
+    published_change_core = {key: change.get(key) for key in immutable_change_fields}
+    if candidate_change_core != published_change_core:
+        raise ReaderError("发布最终化修改了 Change Set 的冻结候选范围或来源绑定")
     changed_page_ids = binding.get("changed_page_ids")
     if not isinstance(changed_page_ids, list) or any(not isinstance(item, str) for item in changed_page_ids):
         raise ReaderError("Snapshot Binding changed_page_ids 必须是字符串数组")
@@ -931,6 +934,8 @@ def _build_snapshot(knowledge_base: KnowledgeBase, workspace_root: Path) -> dict
             current_frontmatter_compare = dict(frontmatter)
             candidate_frontmatter_compare.pop("content_status", None)
             current_frontmatter_compare.pop("content_status", None)
+            candidate_frontmatter_compare.pop("last_reviewed", None)
+            current_frontmatter_compare.pop("last_reviewed", None)
             if candidate_frontmatter_compare != current_frontmatter_compare or candidate_body != body:
                 raise ReaderError("发布最终化修改了 Candidate 页面知识内容或非状态元数据")
             candidate_map = _parse_yaml(
