@@ -305,6 +305,34 @@ class RunStore:
             "completed_at": row["completed_at"],
         }
 
+    def find_idempotent_run(self, request: RunCreateRequest) -> dict | None:
+        request_payload = {
+            "contract_version": request.contract_version,
+            "knowledge_base_id": request.knowledge_base_id,
+            "operation": request.operation,
+            "input": request.input.model_dump(mode="json", exclude_none=True),
+        }
+        request_json = json.dumps(
+            request_payload,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        request_digest = hashlib.sha256(request_json.encode("utf-8")).hexdigest()
+        with self._connection() as connection:
+            existing = connection.execute(
+                """
+                SELECT * FROM runs
+                WHERE knowledge_base_id = ? AND idempotency_key = ?
+                """,
+                (request.knowledge_base_id, request.idempotency_key),
+            ).fetchone()
+        if existing is None:
+            return None
+        if existing["request_digest"] != request_digest:
+            raise IdempotencyConflict("相同 idempotency_key 已用于不同请求内容")
+        return self._public_run(existing)
+
     def create_run(
         self,
         request: RunCreateRequest,

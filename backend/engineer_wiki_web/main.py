@@ -302,10 +302,20 @@ _RUNNER_NOT_CONNECTED_MESSAGE = (
 
 @app.post("/api/v1/runs", status_code=202)
 def create_run(request: RunCreateRequest) -> dict:
-    settings, knowledge_base = _load_reader_knowledge_base(request.knowledge_base_id)
-    _validate_run_source_bindings(request, knowledge_base)
+    settings = Settings.from_env()
     store = _load_run_store(settings)
     try:
+        existing = store.find_idempotent_run(request)
+        if existing is not None:
+            return {
+                **existing,
+                "created": False,
+                "runner_available": False,
+                "message": _RUNNER_NOT_CONNECTED_MESSAGE,
+            }
+
+        settings, knowledge_base = _load_reader_knowledge_base(request.knowledge_base_id)
+        _validate_run_source_bindings(request, knowledge_base)
         run, created = store.create_run(
             request,
             config_snapshot=knowledge_base.model_dump(mode="json"),

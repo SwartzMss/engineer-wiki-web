@@ -342,7 +342,7 @@ def test_create_run_persists_control_plane_record_without_executing_skill(
     assert body["execution_status"] == "queued"
     assert body["stage"] == "awaiting_runner"
     assert body["runner_available"] is False
-    assert "不会执行 Skill" in body["message"]
+    assert "不会自动执行 Skill" in body["message"]
     assert (tmp_path / "runtime/state/runs.sqlite3").is_file()
 
     loaded = client.get(f"/api/v1/runs/{body['run_id']}")
@@ -425,3 +425,24 @@ def test_run_creation_rejects_unbounded_or_unknown_input(tmp_path, monkeypatch):
     response = client.post("/api/v1/runs", json=payload)
 
     assert response.status_code == 422
+
+
+def test_idempotent_retry_uses_original_run_after_kb_config_changes(
+    tmp_path, monkeypatch
+):
+    import yaml
+
+    client = _prepare_run_api(tmp_path, monkeypatch)
+    payload = _ingest_run_payload()
+    first = client.post("/api/v1/runs", json=payload)
+    config_path = tmp_path / "runtime/config/knowledge-bases.yaml"
+    config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    config["knowledge_bases"][0]["sources"][0]["source_binding_id"] = "renamed-source"
+    config_path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
+
+    repeated = client.post("/api/v1/runs", json=payload)
+
+    assert first.status_code == 202
+    assert repeated.status_code == 202
+    assert repeated.json()["created"] is False
+    assert repeated.json()["run_id"] == first.json()["run_id"]
