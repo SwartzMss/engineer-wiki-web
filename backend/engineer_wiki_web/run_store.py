@@ -81,7 +81,7 @@ def _workspace_store_path(workspace_root: Path) -> Path:
     except RunStoreError:
         raise
     except OSError as error:
-        raise RunStoreError(f"无法准备 Run Store 目录：{error}") from error
+        raise RunStoreError("无法准备授权工作区内的 Run Store 目录") from error
 
 
 class RunStore:
@@ -100,7 +100,7 @@ class RunStore:
         except RunStoreError:
             raise
         except (OSError, sqlite3.Error) as error:
-            raise RunStoreError(f"无法初始化 Run Store：{error}") from error
+            raise RunStoreError("无法初始化 Run Store；请检查数据库文件和目录权限") from error
 
     @classmethod
     def for_workspace(cls, workspace_root: Path) -> "RunStore":

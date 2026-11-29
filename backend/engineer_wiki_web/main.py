@@ -269,7 +269,10 @@ def _load_run_store(settings: Settings) -> RunStore:
     except (RunStoreError, OSError, sqlite3.Error) as error:
         raise HTTPException(
             status_code=503,
-            detail={"code": "RUN_STORE_UNAVAILABLE", "message": str(error)},
+            detail={
+                "code": "RUN_STORE_UNAVAILABLE",
+                "message": "Run Store 不可用，请检查授权工作区的 runtime/state 目录及数据库权限。",
+            },
         ) from error
 
 
@@ -291,7 +294,10 @@ def _run_store_http_error(error: Exception) -> HTTPException:
         )
     return HTTPException(
         status_code=503,
-        detail={"code": "RUN_STORE_UNAVAILABLE", "message": str(error)},
+        detail={
+            "code": "RUN_STORE_UNAVAILABLE",
+            "message": "Run Store 不可用，请检查授权工作区的 runtime/state 目录及数据库权限。",
+        },
     )
 
 
