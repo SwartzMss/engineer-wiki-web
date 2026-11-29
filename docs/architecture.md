@@ -442,27 +442,26 @@ Evidence 跳转应显示 Source 名称、不可变 Revision 和 Adapter Locator�
 
 ### 8.3 搜索索引
 
-首版使用从已验证 Published Snapshot 派生的全文索引，不要求向量数据库或 RAG。
+首版使用从已验证 Published Snapshot 派生的本地 SQLite FTS5 全文索引，不引入 Embedding、向量数据库、RAG 或独立搜索服务。针对中文与英文混合工程知识，优先使用 FTS5 trigram tokenizer；短查询及 FTS5 / trigram 不可用时，使用字面子串扫描回退，保证跨 SQLite 构建的结果语义一致。
+
+索引按 Knowledge Base 隔离，存放于授权 Workspace 的 runtime/search-index/ 下；索引只包含 Reader 已验证可见页面的标题、正文、Claims、Evidence 摘要和 Source 名称。索引是可删除、可重建的派生缓存，不是知识事实来源。
 
 索引元数据必须绑定：
 
 - Knowledge Base ID；
 - Wiki Repository 身份和精确 commit SHA；
-- 已验证的发布记录集合或其摘要；
+- Reader 计算的 snapshot_id（包含已验证发布记录集合和可见页面集合）；
 - 索引构建时间和索引版本。
 
-如果 Wiki commit 或相关发布回执集合变化，索引必须重新验证并重建或增量更新。索引与当前快照不匹配时，不得作为当前结果返回。
+每次搜索先验证当前 Published Snapshot，再比较索引元数据；快照或索引版本不匹配时必须重建。重建必须事务化，失败不得暴露半成品。分页请求可携带 snapshot_id；当前快照变化时返回冲突，不能混用不同快照的结果。完整索引结构、中文匹配、API 参数和响应见 [搜索与导航契约](search-and-navigation.md)。
 
 ### 8.4 页面关系图
 
-首版只从已发布页面中的内部交叉引用构建可点击的页面关系图。
+首版只从已发布 Markdown 页面中的内部交叉引用构建可点击的页面关系图。节点对应当前快照中的可见 Wiki 页面；有向边对应可解析的内部页面链接，并保留来源、目标、链接文本和锚点。
 
-- 节点对应当前快照中的可见 Wiki 页面。
-- 边对应可解析的内部页面链接，保留链接来源页面和目标页面。
-- 目标不存在、不可见或链接无法解析时，作为断链 / 不可用引用处理，不创建虚构节点。
-- 代码调用、运行时通信、依赖或概念关系不是普通页面链接。后续只有在 Wiki 中有明确关系类型、端点和 Evidence 支撑时，才作为独立关系层展示。
+目标不存在、不可见或链接无法解析时，作为断链 / 不可用引用处理，不创建虚构节点。外部链接、mailto 和图片不作为页面关系。代码调用、运行时通信、依赖或概念关系不是普通页面链接；只有在 Wiki 中存在明确关系类型、端点和 Evidence 支撑时，才作为独立关系层展示。
 
-搜索、阅读和图谱必须使用同一个 Published Snapshot 标识，避免页面内容来自一个 commit、图谱来自另一个 commit。
+搜索、阅读和图谱必须使用同一个 Published Snapshot 标识，避免页面内容来自一个 commit、图谱来自另一个 commit。实现细节见 [搜索与导航契约](search-and-navigation.md)。
 
 ## 9. Web API 与 Runner 接口契约
 
@@ -486,8 +485,8 @@ Evidence 跳转应显示 Source 名称、不可变 Revision 和 Adapter Locator�
 | GET /api/v1/knowledge-bases/{id}/snapshot | 获取当前可用 Published Snapshot | 返回已验证 Wiki commit 和快照标识 |
 | GET /api/v1/knowledge-bases/{id}/pages/{page_id} | 读取页面 | 仅返回当前快照中可见页面 |
 | GET /api/v1/changes/{change_id} | 读取候选审核摘要 | 返回 Change Set、Binding、Diff 和 Lint Report 的已验证引用 |
-| GET /api/v1/knowledge-bases/{id}/search?q=... | 全文搜索 | 索引必须绑定当前快照 |
-| GET /api/v1/knowledge-bases/{id}/graph | 获取页面交叉引用图 | 仅包含当前快照可见页面和可解析链接 |
+| GET /api/v1/knowledge-bases/{id}/search?q=... | 全文搜索 | SQLite 派生索引；支持 limit / offset、page_type、content_status、source_id；分页绑定 snapshot_id |
+| GET /api/v1/knowledge-bases/{id}/graph | 获取页面交叉引用图 | 仅包含当前快照可见页面和可解析 Markdown 内部链接；支持中心页面、方向和深度 |
 | POST /api/v1/runs | 创建 Query / Ingest / Update / Lint 任务 | 校验操作类型和任务输入；返回 run_id |
 | GET /api/v1/runs/{run_id} | 查询任务状态和结果摘要 | 同时展示 Runner 状态、Run outcome 和上游 Change 状态 |
 | GET /api/v1/runs/{run_id}/events?cursor=... | 读取增量事件 / 日志引用 | 使用单调递增 cursor；不要求固定 SSE / WebSocket |
