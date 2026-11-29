@@ -169,6 +169,8 @@ def _build_index_once(
             "document_count": str(len(pages)),
         }
 
+        if snapshot.get("knowledge_base_id") != knowledge_base.knowledge_base_id:
+            raise SearchError("Reader Snapshot Knowledge Base ID 不匹配")
         connection.execute("BEGIN IMMEDIATE")
         connection.execute(
             "CREATE TABLE IF NOT EXISTS index_meta "
@@ -201,7 +203,23 @@ def _build_index_once(
             """
         )
         existing = dict(connection.execute("SELECT key, value FROM index_meta").fetchall())
-        if all(existing.get(key) == value for key, value in expected.items()):
+        table_names = {
+            row[0]
+            for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            ).fetchall()
+        }
+        required_tables = {"index_meta", "search_documents", "page_sources"}
+        if fts_available:
+            required_tables.add("page_fts")
+        document_count = connection.execute(
+            "SELECT COUNT(*) FROM search_documents"
+        ).fetchone()[0]
+        if (
+            all(existing.get(key) == value for key, value in expected.items())
+            and required_tables.issubset(table_names)
+            and document_count == len(pages)
+        ):
             connection.commit()
             return connection, index_mode
 
