@@ -47,7 +47,7 @@ Skill 名称和路径由服务端固定映射，不接受客户端传入 Skill �
 
 | Run operation | 固定 Skill | 执行边界 |
 |---|---|---|
-| `init` | `wiki-init` | 初始化受支持的 Git Source 与 Wiki 元数据 |
+| `init` | `wiki-init` | 一次性初始化受支持的 Git Source 与 Wiki 元数据；初始化结果先留在隔离工作区，进入目标 Wiki 前必须经过明确的初始化确认 |
 | `query` | `wiki-query` | 默认只读；读取已发布 Wiki，必要时按授权核验固定来源版本 |
 | `ingest` | `wiki-ingest` | 在隔离 Wiki 候选中生成新知识 |
 | `update` | `wiki-update` | 在隔离 Wiki 候选中更新受影响知识 |
@@ -68,7 +68,7 @@ Ingest / Update 默认执行到质量门禁完成：
 
 显式 `lint` Run 只能针对已冻结且可验证的候选执行。候选内容、Binding 或来源版本变化后，旧 Lint 结果不得复用。
 
-Agent Host Adapter 必须支持同一 Run 内维持必要的 Agent 会话上下文，使 `wiki-lint` 按上游要求完成同上下文 AI Review；不得将其伪装成独立 LLM Review。
+Agent Host Adapter 必须保证 `wiki-lint` 的确定性检查与 AI Review 在上游要求的同一 Agent 上下文中完成，不得拆成第二个对话或独立 LLM Review。若一次 Run 需要连续调用多个 Skill，Adapter 还必须按该工作流要求保留会话上下文。
 
 ## 4. 任务请求与执行上下文
 
@@ -86,7 +86,7 @@ Backend 根据服务端配置解析并固定：
 
 - Knowledge Base、Wiki Repository 和 Records Registry 身份；
 - Skill Repository 与完整 `commit_sha`；
-- 每个 Source 的稳定 `source_id` 和实际不可变 `revision_id`；
+- 每个 Source 的实际不可变 `revision_id`；已完成 Init 的来源还必须解析稳定 `source_id`。首次 Init 允许配置中的 `source_id` 尚未生成，由 `wiki-init` 按上游契约建立；
 - Wiki 目标分支及本次任务的基础 commit；
 - 授权工作区范围、操作权限和候选 worktree 引用。
 
@@ -130,6 +130,7 @@ Run 的终态不能推导 Change Set 已批准或已发布。尤其是 `executio
 
 - Skill checkout 固定到配置的 commit，并以只读方式提供给 Agent Host；
 - Source checkout 固定到实际 Revision，Agent Host 只能读取；
+- Init 使用独立 bootstrap worktree；初始化产物在明确确认前不得写入目标 Wiki；初始化确认只允许建立必要的 Wiki 元数据，不等同于知识 Publication；
 - Ingest / Update 使用独立 Wiki candidate worktree，不修改用户当前 checkout、目标分支或未提交文件；
 - Registry 写入限制在当前 Run 允许的记录和产物范围；
 - 普通 Run 不拥有目标 Wiki 分支的发布写权限。
