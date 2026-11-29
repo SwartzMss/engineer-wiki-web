@@ -1,12 +1,20 @@
 from __future__ import annotations
 
-from fastapi import FastAPI, HTTPException
+from typing import Literal
+
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 
 from .config import load_config
 from .settings import Settings
 from .validation import validate_knowledge_base
-from .reader import ReaderError, read_published_page, read_published_snapshot
+from .reader import (
+    ReaderError,
+    load_published_snapshot_data,
+    read_published_page,
+    read_published_snapshot,
+)
+from .search import SearchError, search_published_snapshot
 
 app = FastAPI(
     title="Engineer Wiki Web API",
@@ -110,6 +118,55 @@ def get_published_snapshot(knowledge_base_id: str) -> dict:
         return read_published_snapshot(knowledge_base, settings.workspace_root)
     except ReaderError as error:
         raise _reader_error(error) from error
+
+
+
+
+def _search_error(error: SearchError) -> HTTPException:
+    status_code = {
+        "invalid_query": 422,
+        "snapshot_changed": 409,
+    }.get(error.code, 503)
+    return HTTPException(
+        status_code=status_code,
+        detail={"code": error.code, "message": str(error)},
+    )
+
+
+@app.get("/api/v1/knowledge-bases/{knowledge_base_id}/search")
+def search_pages(
+    knowledge_base_id: str,
+    q: str = Query(..., min_length=1, max_length=200),
+    limit: int = Query(20, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    page_type: str | None = Query(None, max_length=128),
+    content_status: Literal["accepted", "stale"] | None = None,
+    source_id: str | None = Query(None, max_length=128),
+    snapshot_id: str | None = Query(None, max_length=128),
+) -> dict:
+    settings, knowledge_base = _load_reader_knowledge_base(knowledge_base_id)
+    try:
+        snapshot = load_published_snapshot_data(knowledge_base, settings.workspace_root)
+        if snapshot_id is not None and snapshot_id != snapshot["snapshot_id"]:
+            raise SearchError(
+                "Published Snapshot 已变化，请刷新快照后重新搜索",
+                "snapshot_changed",
+            )
+        return search_published_snapshot(
+            knowledge_base,
+            settings.workspace_root,
+            snapshot,
+            query=q,
+            limit=limit,
+            offset=offset,
+            page_type=page_type,
+            content_status=content_status,
+            source_id=source_id,
+        )
+    except ReaderError as error:
+        raise _reader_error(error) from error
+    except SearchError as error:
+        raise _search_error(error) from error
 
 
 @app.get("/api/v1/knowledge-bases/{knowledge_base_id}/pages/{page_id}")

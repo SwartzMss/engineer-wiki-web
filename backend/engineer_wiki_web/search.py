@@ -1,0 +1,564 @@
+from __future__ import annotations
+
+import re
+import sqlite3
+import unicodedata
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from .models import KnowledgeBase
+
+INDEX_VERSION = 1
+MAX_QUERY_LENGTH = 200
+DEFAULT_LIMIT = 20
+MAX_LIMIT = 100
+_SNIPPET_LENGTH = 180
+_INDEX_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
+_FIELDS = ("title", "claims", "body", "evidence")
+
+
+class SearchError(ValueError):
+    def __init__(self, message: str, code: str = "search_index_unavailable"):
+        super().__init__(message)
+        self.code = code
+
+
+def normalize_text(value: str) -> str:
+    return unicodedata.normalize("NFKC", value).casefold()
+
+
+def _validate_query(query: str) -> tuple[str, str]:
+    display_query = query.strip()
+    if not display_query or len(display_query) > MAX_QUERY_LENGTH:
+        raise SearchError("查询必须包含 1～200 个字符", "invalid_query")
+    if any(ord(char) < 32 for char in display_query):
+        raise SearchError("查询不能包含控制字符", "invalid_query")
+    normalized = normalize_text(display_query)
+    if not normalized:
+        raise SearchError("查询内容为空", "invalid_query")
+    return display_query, normalized
+
+
+def _validate_filter(value: str | None, label: str) -> str | None:
+    if value is None:
+        return None
+    normalized = value.strip()
+    if not normalized or len(normalized) > 128 or any(ord(char) < 32 for char in normalized):
+        raise SearchError(f"{label} 筛选值无效", "invalid_query")
+    return normalized
+
+
+def _ensure_index_directory(workspace_root: Path, knowledge_base_id: str) -> tuple[Path, Path]:
+    if not _INDEX_ID_RE.fullmatch(knowledge_base_id):
+        raise SearchError("Knowledge Base ID 无效", "search_index_unavailable")
+
+    root = workspace_root.resolve()
+    current = root
+    for part in ("runtime", "search-index"):
+        current = current / part
+        if current.is_symlink():
+            raise SearchError("搜索索引目录不允许经过符号链接")
+        try:
+            current.mkdir(exist_ok=True)
+            resolved = current.resolve(strict=True)
+        except OSError as error:
+            raise SearchError("无法创建搜索索引目录") from error
+        if not resolved.is_relative_to(root) or not resolved.is_dir() or current.is_mount():
+            raise SearchError("搜索索引目录超出授权 Workspace 或经过挂载点")
+
+    database_path = current / f"{knowledge_base_id}.sqlite3"
+    if database_path.is_symlink():
+        raise SearchError("搜索索引文件不允许是符号链接")
+    return current, database_path
+
+
+def _remove_derived_database(database_path: Path) -> None:
+    for path in (
+        database_path,
+        database_path.with_name(database_path.name + "-wal"),
+        database_path.with_name(database_path.name + "-shm"),
+    ):
+        if path.is_symlink():
+            raise SearchError("搜索索引文件不允许是符号链接")
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as error:
+            raise SearchError("无法重建损坏的搜索索引") from error
+
+
+def _supports_fts5_trigram(connection: sqlite3.Connection) -> bool:
+    try:
+        connection.execute(
+            "CREATE VIRTUAL TABLE temp.__fts5_trigram_probe "
+            "USING fts5(value, tokenize='trigram')"
+        )
+        connection.execute("DROP TABLE temp.__fts5_trigram_probe")
+        return True
+    except sqlite3.Error:
+        try:
+            connection.execute("DROP TABLE IF EXISTS temp.__fts5_trigram_probe")
+        except sqlite3.Error:
+            pass
+        return False
+
+
+def _is_recoverable_database_error(error: sqlite3.Error) -> bool:
+    message = str(error).lower()
+    return any(
+        marker in message
+        for marker in (
+            "malformed",
+            "not a database",
+            "no such module: fts5",
+            "no such tokenizer: trigram",
+            "file is encrypted",
+        )
+    )
+
+
+def _page_fields(page: dict[str, Any]) -> dict[str, str]:
+    claims = page.get("claims", [])
+    evidence = page.get("evidence", [])
+    claim_text = "\n".join(
+        " ".join(
+            str(claim.get(key) or "")
+            for key in ("statement", "reasoning", "limitations")
+        )
+        for claim in claims
+        if isinstance(claim, dict)
+    )
+    evidence_text = "\n".join(
+        " ".join(
+            str(item.get(key) or "")
+            for key in ("source_name", "excerpt")
+        )
+        for item in evidence
+        if isinstance(item, dict)
+    )
+    return {
+        "title": str(page.get("title") or ""),
+        "claims": claim_text,
+        "body": str(page.get("markdown") or ""),
+        "evidence": evidence_text,
+    }
+
+
+def _build_index_once(
+    database_path: Path,
+    knowledge_base: KnowledgeBase,
+    snapshot: dict[str, Any],
+) -> tuple[sqlite3.Connection, str]:
+    connection = sqlite3.connect(database_path, timeout=15)
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA busy_timeout = 15000")
+    try:
+        fts_available = _supports_fts5_trigram(connection)
+        index_mode = "fts5_trigram" if fts_available else "substring"
+        pages = snapshot.get("page_details")
+        if not isinstance(pages, dict):
+            raise SearchError("Reader 未提供已验证的 Snapshot 页面数据")
+
+        expected = {
+            "index_version": str(INDEX_VERSION),
+            "knowledge_base_id": knowledge_base.knowledge_base_id,
+            "wiki_repository_id": str(snapshot["wiki_repository_id"]),
+            "wiki_commit_sha": str(snapshot["wiki_commit_sha"]),
+            "snapshot_id": str(snapshot["snapshot_id"]),
+            "index_mode": index_mode,
+            "document_count": str(len(pages)),
+        }
+
+        connection.execute("BEGIN IMMEDIATE")
+        connection.execute(
+            "CREATE TABLE IF NOT EXISTS index_meta "
+            "(key TEXT PRIMARY KEY, value TEXT NOT NULL)"
+        )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS search_documents (
+                page_id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                page_type TEXT NOT NULL,
+                path TEXT NOT NULL,
+                content_status TEXT NOT NULL,
+                change_id TEXT NOT NULL,
+                title_norm TEXT NOT NULL,
+                claims_norm TEXT NOT NULL,
+                body_norm TEXT NOT NULL,
+                evidence_norm TEXT NOT NULL
+            )
+            """
+        )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS page_sources (
+                page_id TEXT NOT NULL,
+                source_id TEXT NOT NULL,
+                revision_id TEXT NOT NULL,
+                PRIMARY KEY (page_id, source_id, revision_id)
+            )
+            """
+        )
+        existing = dict(connection.execute("SELECT key, value FROM index_meta").fetchall())
+        if all(existing.get(key) == value for key, value in expected.items()):
+            connection.commit()
+            return connection, index_mode
+
+        connection.execute("DROP TABLE IF EXISTS page_fts")
+        if fts_available:
+            connection.execute(
+                """
+                CREATE VIRTUAL TABLE page_fts USING fts5(
+                    page_id UNINDEXED,
+                    title,
+                    claims,
+                    body,
+                    evidence,
+                    tokenize='trigram'
+                )
+                """
+            )
+        connection.execute("DELETE FROM search_documents")
+        connection.execute("DELETE FROM page_sources")
+        connection.execute("DELETE FROM index_meta")
+
+        documents: list[tuple[Any, ...]] = []
+        sources: list[tuple[str, str, str]] = []
+        fts_rows: list[tuple[str, str, str, str, str]] = []
+        for page_id, page in sorted(pages.items()):
+            if not isinstance(page, dict) or page.get("page_id") != page_id:
+                raise SearchError("Reader Snapshot 页面数据无效")
+            fields = _page_fields(page)
+            normalized = {key: normalize_text(value) for key, value in fields.items()}
+            page_type = str(page.get("page_type") or "")
+            content_status = str(page.get("content_status") or "")
+            if content_status not in {"accepted", "stale"}:
+                raise SearchError("Reader Snapshot 包含不支持的页面状态")
+            documents.append(
+                (
+                    page_id,
+                    fields["title"],
+                    page_type,
+                    str(page.get("path") or ""),
+                    content_status,
+                    str(page.get("change_id") or ""),
+                    normalized["title"],
+                    normalized["claims"],
+                    normalized["body"],
+                    normalized["evidence"],
+                )
+            )
+            fts_rows.append(
+                (
+                    page_id,
+                    normalized["title"],
+                    normalized["claims"],
+                    normalized["body"],
+                    normalized["evidence"],
+                )
+            )
+            for revision in page.get("source_revisions", []):
+                if not isinstance(revision, dict):
+                    continue
+                source_id = revision.get("source_id")
+                revision_id = revision.get("revision_id")
+                if isinstance(source_id, str) and isinstance(revision_id, str):
+                    sources.append((page_id, source_id, revision_id))
+
+        connection.executemany(
+            """
+            INSERT INTO search_documents (
+                page_id, title, page_type, path, content_status, change_id,
+                title_norm, claims_norm, body_norm, evidence_norm
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            documents,
+        )
+        connection.executemany(
+            "INSERT INTO page_sources (page_id, source_id, revision_id) VALUES (?, ?, ?)",
+            sources,
+        )
+        if fts_available:
+            connection.executemany(
+                "INSERT INTO page_fts (page_id, title, claims, body, evidence) VALUES (?, ?, ?, ?, ?)",
+                fts_rows,
+            )
+
+        metadata = {
+            **expected,
+            "built_at": datetime.now(timezone.utc).isoformat(),
+        }
+        connection.executemany(
+            "INSERT INTO index_meta (key, value) VALUES (?, ?)",
+            sorted(metadata.items()),
+        )
+        connection.commit()
+        return connection, index_mode
+    except SearchError:
+        if connection.in_transaction:
+            connection.rollback()
+        connection.close()
+        raise
+    except sqlite3.Error as error:
+        if connection.in_transaction:
+            connection.rollback()
+        connection.close()
+        if _is_recoverable_database_error(error):
+            raise SearchError("搜索索引损坏，需要重建", "search_index_corrupt") from error
+        raise SearchError("无法读取或更新搜索索引") from error
+    except (KeyError, TypeError, ValueError) as error:
+        if connection.in_transaction:
+            connection.rollback()
+        connection.close()
+        raise SearchError("Reader Snapshot 元数据不完整") from error
+
+
+def _ensure_index(
+    workspace_root: Path,
+    knowledge_base: KnowledgeBase,
+    snapshot: dict[str, Any],
+) -> tuple[sqlite3.Connection, str]:
+    _, database_path = _ensure_index_directory(workspace_root, knowledge_base.knowledge_base_id)
+    try:
+        return _build_index_once(database_path, knowledge_base, snapshot)
+    except SearchError as error:
+        if error.code != "search_index_corrupt":
+            raise
+        _remove_derived_database(database_path)
+        try:
+            return _build_index_once(database_path, knowledge_base, snapshot)
+        except SearchError as retry_error:
+            raise SearchError("无法重建搜索索引") from retry_error
+
+
+def _filter_clauses(
+    *,
+    page_type: str | None,
+    content_status: str | None,
+    source_id: str | None,
+) -> tuple[list[str], list[Any]]:
+    clauses: list[str] = []
+    params: list[Any] = []
+    if page_type is not None:
+        clauses.append("d.page_type = ?")
+        params.append(page_type)
+    if content_status is not None:
+        clauses.append("d.content_status = ?")
+        params.append(content_status)
+    if source_id is not None:
+        clauses.append(
+            "EXISTS (SELECT 1 FROM page_sources ps "
+            "WHERE ps.page_id = d.page_id AND ps.source_id = ?)"
+        )
+        params.append(source_id)
+    return clauses, params
+
+
+def _matched_fields(row: sqlite3.Row, query: str) -> list[str]:
+    return [
+        field
+        for field in _FIELDS
+        if query in str(row[f"{field}_norm"])
+    ]
+
+
+def _make_snippet(row: sqlite3.Row, matched_fields: list[str], query: str) -> str:
+    if not matched_fields:
+        return ""
+    raw = str(row[matched_fields[0]] or "")
+    text = " ".join(raw.split())
+    if len(text) <= _SNIPPET_LENGTH:
+        return text
+    normalized = unicodedata.normalize("NFKC", text)
+    position = normalized.casefold().find(query)
+    if position < 0:
+        start = 0
+    else:
+        start = max(0, position - 60)
+    end = min(len(text), start + _SNIPPET_LENGTH)
+    snippet = text[start:end].strip()
+    prefix = "…" if start else ""
+    suffix = "…" if end < len(text) else ""
+    return (prefix + snippet + suffix)[:_SNIPPET_LENGTH]
+
+
+def _source_ids(connection: sqlite3.Connection, page_ids: list[str]) -> dict[str, list[str]]:
+    if not page_ids:
+        return {}
+    placeholders = ",".join("?" for _ in page_ids)
+    rows = connection.execute(
+        f"SELECT DISTINCT page_id, source_id FROM page_sources "
+        f"WHERE page_id IN ({placeholders}) ORDER BY page_id, source_id",
+        page_ids,
+    ).fetchall()
+    result: dict[str, list[str]] = {}
+    for row in rows:
+        result.setdefault(row["page_id"], []).append(row["source_id"])
+    return result
+
+
+def _format_results(
+    connection: sqlite3.Connection,
+    rows: list[sqlite3.Row],
+    query: str,
+) -> list[dict[str, Any]]:
+    page_ids = [row["page_id"] for row in rows]
+    sources = _source_ids(connection, page_ids)
+    results = []
+    for row in rows:
+        matched = _matched_fields(row, query)
+        results.append(
+            {
+                "page_id": row["page_id"],
+                "title": row["title"],
+                "page_type": row["page_type"],
+                "path": row["path"],
+                "content_status": row["content_status"],
+                "change_id": row["change_id"],
+                "snippet": _make_snippet(row, matched, query),
+                "matched_fields": matched,
+                "source_ids": sources.get(row["page_id"], []),
+            }
+        )
+    return results
+
+
+def _search_fts(
+    connection: sqlite3.Connection,
+    query: str,
+    *,
+    page_type: str | None,
+    content_status: str | None,
+    source_id: str | None,
+    limit: int,
+    offset: int,
+) -> tuple[int, list[sqlite3.Row]]:
+    clauses, filter_params = _filter_clauses(
+        page_type=page_type,
+        content_status=content_status,
+        source_id=source_id,
+    )
+    where = "page_fts MATCH ?"
+    if clauses:
+        where += " AND " + " AND ".join(clauses)
+    # Quote the entire input as one FTS phrase; user input is never FTS syntax.
+    fts_query = '"' + query.replace('"', '""') + '"'
+    total = connection.execute(
+        f"""
+        SELECT COUNT(*)
+        FROM page_fts
+        JOIN search_documents d ON d.page_id = page_fts.page_id
+        WHERE {where}
+        """,
+        [fts_query, *filter_params],
+    ).fetchone()[0]
+    rows = connection.execute(
+        f"""
+        SELECT d.*,
+               bm25(page_fts, 0.0, 10.0, 5.0, 2.0, 1.0) AS rank
+        FROM page_fts
+        JOIN search_documents d ON d.page_id = page_fts.page_id
+        WHERE {where}
+        ORDER BY rank ASC, d.page_id ASC
+        LIMIT ? OFFSET ?
+        """,
+        [fts_query, *filter_params, limit, offset],
+    ).fetchall()
+    return int(total), rows
+
+
+def _search_substring(
+    connection: sqlite3.Connection,
+    query: str,
+    *,
+    page_type: str | None,
+    content_status: str | None,
+    source_id: str | None,
+    limit: int,
+    offset: int,
+) -> tuple[int, list[sqlite3.Row]]:
+    clauses, params = _filter_clauses(
+        page_type=page_type,
+        content_status=content_status,
+        source_id=source_id,
+    )
+    matches = " OR ".join(f"instr(d.{field}_norm, ?) > 0" for field in _FIELDS)
+    where = f"({matches})"
+    if clauses:
+        where += " AND " + " AND ".join(clauses)
+    rows = connection.execute(
+        f"SELECT d.* FROM search_documents d WHERE {where}",
+        [query] * len(_FIELDS) + params,
+    ).fetchall()
+
+    def rank(row: sqlite3.Row) -> tuple[int, int, str]:
+        for priority, field in enumerate(_FIELDS):
+            position = str(row[f"{field}_norm"]).find(query)
+            if position >= 0:
+                return priority, position, row["page_id"]
+        return len(_FIELDS), 0, row["page_id"]
+
+    rows.sort(key=rank)
+    total = len(rows)
+    return total, rows[offset:offset + limit]
+
+
+def search_published_snapshot(
+    knowledge_base: KnowledgeBase,
+    workspace_root: Path,
+    snapshot: dict[str, Any],
+    *,
+    query: str,
+    limit: int = DEFAULT_LIMIT,
+    offset: int = 0,
+    page_type: str | None = None,
+    content_status: str | None = None,
+    source_id: str | None = None,
+) -> dict[str, Any]:
+    display_query, normalized_query = _validate_query(query)
+    if type(limit) is not int or not 1 <= limit <= MAX_LIMIT:
+        raise SearchError("limit 必须在 1～100 之间", "invalid_query")
+    if type(offset) is not int or offset < 0:
+        raise SearchError("offset 必须是非负整数", "invalid_query")
+    page_type = _validate_filter(page_type, "page_type")
+    source_id = _validate_filter(source_id, "source_id")
+    if content_status not in (None, "accepted", "stale"):
+        raise SearchError("content_status 仅支持 accepted 或 stale", "invalid_query")
+
+    connection, index_mode = _ensure_index(workspace_root, knowledge_base, snapshot)
+    try:
+        if index_mode == "fts5_trigram" and len(normalized_query) >= 3:
+            total, rows = _search_fts(
+                connection,
+                normalized_query,
+                page_type=page_type,
+                content_status=content_status,
+                source_id=source_id,
+                limit=limit,
+                offset=offset,
+            )
+        else:
+            total, rows = _search_substring(
+                connection,
+                normalized_query,
+                page_type=page_type,
+                content_status=content_status,
+                source_id=source_id,
+                limit=limit,
+                offset=offset,
+            )
+        return {
+            "knowledge_base_id": knowledge_base.knowledge_base_id,
+            "snapshot_id": snapshot["snapshot_id"],
+            "wiki_commit_sha": snapshot["wiki_commit_sha"],
+            "query": display_query,
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+            "results": _format_results(connection, rows, normalized_query),
+        }
+    except sqlite3.Error as error:
+        raise SearchError("搜索索引查询失败") from error
+    finally:
+        connection.close()
