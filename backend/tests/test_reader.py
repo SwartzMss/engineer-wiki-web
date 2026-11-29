@@ -97,7 +97,8 @@ def _make_workspace(tmp_path: Path) -> tuple[Path, KnowledgeBase, str]:
         "evidence_type": "documentation",
         "status": "valid",
     }
-    _write_yaml(wiki / "wiki/_meta/evidence/evidence-001.yaml", evidence)
+    evidence_path = "wiki/_meta/evidence/evidence-001.yaml"
+    evidence_bytes = _write_yaml(wiki / evidence_path, evidence)
     claim = {
         "claim_id": "claim-001",
         "statement": "来源文件包含一条测试证据。",
@@ -106,7 +107,8 @@ def _make_workspace(tmp_path: Path) -> tuple[Path, KnowledgeBase, str]:
         "status": "verified",
         "evidence_refs": [{"evidence_id": "evidence-001", "relation": "supports"}],
     }
-    _write_yaml(wiki / "wiki/_meta/claims/claim-001.yaml", claim)
+    claim_path = "wiki/_meta/claims/claim-001.yaml"
+    claim_bytes = _write_yaml(wiki / claim_path, claim)
 
     page_frontmatter = {
         "id": "knowledge.overview",
@@ -146,16 +148,31 @@ def _make_workspace(tmp_path: Path) -> tuple[Path, KnowledgeBase, str]:
 
     change = {
         "change_id": "change-001",
+        "purpose": "Reader integration fixture",
         "origin": "ingest",
+        "query_capture_path": None,
         "analysis_plan_ref": None,
+        "changed_artifact_paths": [manifest_path, map_path, page_path, change_path, "wiki/index.md", "wiki/_meta/claims/claim-001.yaml", "wiki/_meta/evidence/evidence-001.yaml"],
+        "created_at": "2026-11-29T10:00:00+08:00",
+        "base_wiki_commit": base,
+        "candidate_wiki_commit": None,
+        "diff_digest": None,
         "status": "draft",
+        "changed_pages": [{"page_id": "knowledge.overview", "path": page_path}],
+        "changed_claim_ids": ["claim-001"],
+        "source_manifest": {"version": 4, "digest": _sha(manifest_bytes)},
+        "relevant_source_revisions": [{"source_id": "source-demo", "revision_id": source_commit}],
+        "impact": {"dependent_pages": []},
+        "supersedes_change_id": None,
         "snapshot_binding_ref": binding_ref,
         "snapshot_binding_sha256": None,
-        "publication_record_ref": publication_ref,
+        "publication_record_ref": None,
         "publication": {"authorized": False, "published_commit": None},
     }
-    _write_yaml(wiki / change_path, change)
-    (wiki / "wiki/index.md").write_text("# Demo Wiki\n", encoding="utf-8")
+    change_bytes = _write_yaml(wiki / change_path, change)
+    index_path = "wiki/index.md"
+    index_bytes = b"# Demo Wiki\n"
+    (wiki / index_path).write_bytes(index_bytes)
     content_commit = _commit(wiki, "frozen candidate")
     candidate_tree = _git(wiki, "rev-parse", f"{content_commit}^{{tree}}")
     patch = subprocess.check_output([
@@ -200,6 +217,10 @@ def _make_workspace(tmp_path: Path) -> tuple[Path, KnowledgeBase, str]:
             {"path": manifest_path, "before": None, "after": {"mode": "100644", "sha256": _sha(manifest_bytes)}},
             {"path": map_path, "before": None, "after": {"mode": "100644", "sha256": _sha(map_bytes)}},
             {"path": page_path, "before": None, "after": {"mode": "100644", "sha256": _sha(page_bytes)}},
+            {"path": claim_path, "before": None, "after": {"mode": "100644", "sha256": _sha(claim_bytes)}},
+            {"path": evidence_path, "before": None, "after": {"mode": "100644", "sha256": _sha(evidence_bytes)}},
+            {"path": change_path, "before": None, "after": {"mode": "100644", "sha256": _sha(change_bytes)}},
+            {"path": index_path, "before": None, "after": {"mode": "100644", "sha256": _sha(index_bytes)}},
         ],
         "analysis_plan": None,
         "publication_plan": {"path": "publication-plan.yaml", "sha256": _sha(plan_bytes)},
@@ -280,6 +301,10 @@ def _make_workspace(tmp_path: Path) -> tuple[Path, KnowledgeBase, str]:
     page_file.write_bytes(page_bytes)
     page_map["pages"][0]["content_status"] = "accepted"
     _write_yaml(wiki / map_path, page_map)
+    change["candidate_wiki_commit"] = content_commit
+    change["diff_digest"] = _sha(patch)
+    change["snapshot_binding_sha256"] = binding_digest
+    change["publication_record_ref"] = publication_ref
     change["status"] = "published"
     change["publication"] = {"authorized": True, "published_commit": content_commit}
     _write_yaml(wiki / change_path, change)
@@ -436,3 +461,17 @@ def test_reader_hides_page_if_finalization_changes_candidate_content(tmp_path: P
 def test_reader_rejects_absolute_and_traversal_record_paths(path: str):
     with pytest.raises(ReaderError):
         _safe_relative_path(path, "test record path")
+
+
+
+def test_reader_rejects_candidate_patch_that_does_not_match_content_commit(tmp_path: Path):
+    workspace, kb, _ = _make_workspace(tmp_path)
+    patch_path = workspace / "knowledge/records/bindings/binding-001/candidate.patch"
+    with patch_path.open("ab") as stream:
+        stream.write(b"\n# tampered patch\n")
+
+    snapshot = read_published_snapshot(kb, workspace)
+
+    assert snapshot["page_count"] == 0
+    assert snapshot["hidden_page_count"] == 1
+    assert any("patch 摘要" in warning["message"] for warning in snapshot["warnings"])

@@ -37,15 +37,14 @@ Reader 对每个页面所属 Change Set 独立验证。发布验证失败只隐�
 
 1. Change Set 状态为 \`published\`，并且存在规范的 Snapshot Binding / Publication Record 引用。
 2. Registry ID、Wiki Repository ID、Binding ID、Change ID 和记录路径一致。
-3. Binding 文件、候选 patch、Publication Plan 的 SHA-256 与记录相符。
-4. Binding 的 Source Manifest 路径、Schema v4 和精确字节摘要与 Candidate / 当前快照一致；Candidate 页面、Map 与冻结 Change Set 在发布最终化前后保持知识内容不变。
-5. Change Progress（changes/<change-id>/progress.yaml）状态为 published，并验证其 Binding、Lint Report 和 Human Decision 引用及摘要。
-6. Publication Progress 的 Binding / Plan 引用与摘要匹配，且 \`completed: true\`、\`event_written: true\`。
-6. Human Decision 是针对相同 Binding 的 \`approve\`；Publication Authorization 的摘要、决策引用、Plan 摘要和目标一致。
-7. Publication 目标仓库 ID、branch 和 expected start commit 与 Plan、授权及 Knowledge Base 配置一致。
-8. Candidate / content / finalization commit 关系与 Binding tree 一致；观察到的 finalization commit 必须是当前 Snapshot commit 的祖先。
-9. Publication Event 的 ID、Change ID、finalization commit 和 \`run_outcome: PASS\` 与 Progress 一致。
-10. Change Set 的发布字段与已观察到的 content commit 一致。
+3. Binding 文件、候选 patch、Publication Plan 的 SHA-256 与记录相符；候选 patch 必须与 base commit 到 observed content commit 的精确 Git Diff 字节一致。
+4. Change Set、Snapshot Binding、Human Decision 的 Source Manifest 版本、摘要、Source Revision 范围、changed page / claim 范围一致。
+5. Candidate tree、Candidate 页面、Page-Source Map 与冻结 Change Set 的知识内容一致；发布最终化只能修改允许的状态 / 发布元数据，不能改写页面正文、Claim 范围或来源映射。
+6. Change Progress（\`changes/<change-id>/progress.yaml\`）状态为 \`published\`，并验证其 Binding、Lint Report 和 Human Decision 引用及摘要。
+7. Human Decision 必须是针对相同 Binding 的 \`approve\`；Publication Authorization 的决策引用、摘要、Plan 摘要和目标必须一致。
+8. Publication Progress 的 Binding / Plan 引用与摘要匹配，且 \`completed: true\`、\`event_written: true\`。
+9. Publication 目标仓库 ID、branch 和 expected start commit 与 Plan、授权及 Knowledge Base 配置一致；content / finalization commit 必须处于目标 Git 历史中。
+10. Publication Event 的 ID、Change ID、finalization commit 和 \`run_outcome: PASS\` 与 Progress 一致。
 
 任一必需记录缺失、摘要不匹配、目标历史不匹配或发布未完成，均视为该 Change Set 未通过发布验证。
 
@@ -53,11 +52,12 @@ Reader 对每个页面所属 Change Set 独立验证。发布验证失败只隐�
 
 页面必须：
 
-- 位于 \`wiki/\` 下且为普通 Markdown blob，不允许通过符号链接读取。
+- 位于 \`wiki/\` 下且为普通 Markdown blob，不允许通过符号链接读取；管理文件不作为知识页面展示。
 - 包含 YAML frontmatter，且 \`id\`、\`type\`、\`content_status\` 与 Page-Source Map 一致。
 - 使用 \`source_manifest_version: 4\`。
 - 通过 \`change_id\` 关联到已验证发布的 Change Set。
-- 其 \`source_revisions\` 与 Page-Source Map 的 Source / Revision 对一致。
+- 同时出现在所属 Snapshot Binding 的 \`changed_page_ids\` / \`files\` 范围内。
+- 其 \`source_revisions\` 与 Page-Source Map、Source Manifest 和 Snapshot Binding 的 Source / Revision 对一致。
 
 Claims 从 \`wiki/_meta/claims/<claim-id>.yaml\` 读取；Evidence 从 \`wiki/_meta/evidence/<evidence-id>.yaml\` 读取，并要求 Evidence Schema v2。Reader 返回 Claim 状态、Evidence 状态、Source ID、不可变 Revision ID 和 Adapter Locator。
 
