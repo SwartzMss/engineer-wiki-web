@@ -53,6 +53,7 @@ def _make_workspace(tmp_path: Path) -> tuple[Path, KnowledgeBase, str]:
     (source / "source.txt").write_text("source evidence\n", encoding="utf-8")
     source_commit = _commit(source, "source baseline")
 
+    (wiki / "README.md").write_text("Wiki test fixture\\n", encoding="utf-8")
     base = _commit(wiki, "empty wiki baseline")
     page_path = "wiki/knowledge/overview.md"
     map_path = "wiki/_meta/page-source-map.yaml"
