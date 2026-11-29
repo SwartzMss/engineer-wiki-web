@@ -211,6 +211,7 @@ npm run build 会先执行 TypeScript 检查，再生成生产构建产物。
 - [总体架构与接口契约](docs/architecture.md)
 - [Wiki Reader 实现契约](docs/wiki-reader.md)
 - [Published Snapshot 搜索与导航契约](docs/search-and-navigation.md)
+- [Workflow Runner 执行契约](docs/workflow-runner.md)
 
 ## 后续路线
 

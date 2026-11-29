@@ -469,6 +469,8 @@ Evidence 展示应包含 Source 名称、不可变 Revision 和 Adapter Locator�
 
 ### 9.1 通用约定
 
+Runner 的执行生命周期、Agent Host Adapter、Run Store、工作区隔离和恢复要求见 [Workflow Runner 执行契约](workflow-runner.md)。本节定义与该契约配套的 Web API 和逻辑接口。
+
 - API 版本前缀建议为 /api/v1。
 - 所有请求使用稳定的 knowledge_base_id、run_id、change_id 等标识，不暴露本地绝对路径。
 - 时间使用带时区的 ISO 8601。
@@ -489,7 +491,7 @@ Evidence 展示应包含 Source 名称、不可变 Revision 和 Adapter Locator�
 | GET /api/v1/knowledge-bases/{knowledge_base_id}/search?q=... | 全文搜索 | SQLite 派生索引；支持 limit / offset、page_type、content_status、source_id；分页绑定 snapshot_id | 已实现 |
 | GET /api/v1/knowledge-bases/{knowledge_base_id}/graph | 获取页面交叉引用图 | 仅包含当前快照可见页面和可解析 Markdown 内部链接；支持中心页面、方向和深度 | 已实现 |
 | GET /api/v1/changes/{change_id} | 读取候选审核摘要 | 返回 Change Set、Binding、Diff 和 Lint Report 的已验证引用 | 待实现 |
-| POST /api/v1/runs | 创建 Query / Ingest / Update / Lint 任务 | 校验操作类型和任务输入；返回 run_id | 待实现 |
+| POST /api/v1/runs | 创建 Init / Query / Ingest / Update / Lint 任务 | 校验操作类型和任务输入；返回 run_id | 待实现 |
 | GET /api/v1/runs/{run_id} | 查询任务状态和结果摘要 | 同时展示 Runner 状态、Run outcome 和上游 Change 状态 | 待实现 |
 | GET /api/v1/runs/{run_id}/events?cursor=... | 读取增量事件 / 日志引用 | 使用单调递增 cursor；不要求固定 SSE / WebSocket | 待实现 |
 | GET /api/v1/artifacts/{artifact_id} | 读取已授权任务产物 | 校验所属用户、Knowledge Base、Registry 和摘要 | 待实现 |
@@ -533,6 +535,8 @@ Runner 接收的是解析后的执行上下文，至少包含：
 - 有界任务目标、允许的 Source 相对路径及权限上下文。
 
 ### 9.4 Runner 逻辑接口
+
+以下为逻辑接口，不要求采用特定进程通信协议；具体执行约束见 [Workflow Runner 执行契约](workflow-runner.md)。
 
 | 操作 | 输入 | 输出 / 行为 |
 |---|---|---|
@@ -753,6 +757,8 @@ Backend 收到该发布确认后，必须先验证同一 Binding 的 approve、�
 该表描述当前仓库实现，不改变本文件的逻辑架构边界。具体依赖范围以 pyproject.toml 和 frontend/package.json 为准。
 
 ### 12.5 后续技术决策
+
+Workflow Runner 的执行边界、Run 状态、工作区隔离、事件、恢复和 Agent Host Adapter 要求已单独定义，见 [Workflow Runner 执行契约](workflow-runner.md)。该文档不预先选定具体 Agent Host 或进程通信协议。
 
 以下内容仍需在对应功能启动前明确：
 
