@@ -179,6 +179,7 @@ npm run build 会先执行 TypeScript 检查，再生成生产构建产物。
 
 - [总体架构与接口契约](docs/architecture.md)
 - [Wiki Reader 实现契约](docs/wiki-reader.md)
+- [Published Snapshot 搜索与导航契约](docs/search-and-navigation.md)
 - [Issue #3：基础工程与 Knowledge Base 配置管理](https://github.com/SwartzMss/engineer-wiki-web/issues/3)
 - [Issue #5：已发布 Wiki Reader](https://github.com/SwartzMss/engineer-wiki-web/issues/5)
 
