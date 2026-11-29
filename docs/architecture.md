@@ -224,6 +224,8 @@ product-a-wiki-records/
 │       ├── progress.yaml
 │       ├── lint-report.md
 │       └── human-decision.yaml
+├── authorizations/
+│   └── <authorization-id>.yaml
 └── publications/
     └── <publication-id>/
         ├── progress.yaml
@@ -423,6 +425,8 @@ Published Snapshot 是 Web 的读取视图，不是上游新增 Schema。它至�
 - 每个 Publication Record 的 Binding 摘要、完成状态和目标历史验证结果。
 
 不能仅凭页面 content_status: accepted、Change Set status: published 或 Git commit 存在就认定可见。每个 Change Set 都必须有匹配的 publication_record_ref；回执中的 Binding 引用 / 摘要必须匹配，completed 必须为 true，且 observed_finalization_commit 必须在选定目标历史中验证通过。
+
+Reader 还必须校验 Wiki 工作区使用的规范存储代际：Source Manifest v4、Evidence v2 和 Page-Source Map v2。必需产物缺失、版本不受支持或记录版本不匹配时，不得自动迁移或回退；受影响范围应阻止读取并明确报告。
 
 若某个 Change Set 的发布回执缺失、损坏、未完成或目标历史不匹配，应隐藏该变更拥有的页面；其他无关且已验证的发布知识仍可查询。stale 或 contradicted 知识不得作为无条件的当前事实展示。
 
@@ -656,6 +660,7 @@ Backend 收到该发布确认后，必须先验证同一 Binding 的 approve、�
 
 - 同一 idempotency_key 和相同请求摘要重复提交，返回同一个 Run，不创建重复任务。
 - 同一幂等键对应不同请求摘要，返回 IDEMPOTENCY_CONFLICT。
+- 发布请求的幂等键绑定精确 Change、Binding、Human Decision、Publication Plan 和目标；同键重试返回同一 Publication 结果，不得创建第二个 Publication ID。
 - Query 是只读任务，可在确认无副作用后重试。
 - Ingest / Update 中断后，先检查 Change Set、Snapshot Binding、Change Progress 和已生成报告；不得仅因 Run 失败就重新生成一套候选。
 - Publication 重试必须复用原 Publication ID 和进度记录，先观察实际 Git 目标状态，再执行缺失步骤；禁止重复纳入内容或重复写发布事件。
