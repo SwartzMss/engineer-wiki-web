@@ -9,7 +9,7 @@ from typing import Any
 
 from .models import KnowledgeBase
 
-INDEX_VERSION = 1
+INDEX_VERSION = 2
 MAX_QUERY_LENGTH = 200
 DEFAULT_LIMIT = 20
 MAX_LIMIT = 100
@@ -181,6 +181,9 @@ def _build_index_once(
             CREATE TABLE IF NOT EXISTS search_documents (
                 page_id TEXT PRIMARY KEY,
                 title TEXT NOT NULL,
+                claims TEXT NOT NULL,
+                body TEXT NOT NULL,
+                evidence TEXT NOT NULL,
                 page_type TEXT NOT NULL,
                 path TEXT NOT NULL,
                 content_status TEXT NOT NULL,
@@ -224,6 +227,26 @@ def _build_index_once(
             return connection, index_mode
 
         connection.execute("DROP TABLE IF EXISTS page_fts")
+        connection.execute("DROP TABLE IF EXISTS search_documents")
+        connection.execute(
+            """
+            CREATE TABLE search_documents (
+                page_id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                claims TEXT NOT NULL,
+                body TEXT NOT NULL,
+                evidence TEXT NOT NULL,
+                page_type TEXT NOT NULL,
+                path TEXT NOT NULL,
+                content_status TEXT NOT NULL,
+                change_id TEXT NOT NULL,
+                title_norm TEXT NOT NULL,
+                claims_norm TEXT NOT NULL,
+                body_norm TEXT NOT NULL,
+                evidence_norm TEXT NOT NULL
+            )
+            """
+        )
         if fts_available:
             connection.execute(
                 """
@@ -257,6 +280,9 @@ def _build_index_once(
                 (
                     page_id,
                     fields["title"],
+                    fields["claims"],
+                    fields["body"],
+                    fields["evidence"],
                     page_type,
                     str(page.get("path") or ""),
                     content_status,
@@ -287,9 +313,9 @@ def _build_index_once(
         connection.executemany(
             """
             INSERT INTO search_documents (
-                page_id, title, page_type, path, content_status, change_id,
-                title_norm, claims_norm, body_norm, evidence_norm
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                page_id, title, claims, body, evidence, page_type, path,
+                content_status, change_id, title_norm, claims_norm, body_norm, evidence_norm
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             documents,
         )

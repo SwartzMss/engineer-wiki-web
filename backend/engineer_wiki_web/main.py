@@ -120,8 +120,6 @@ def get_published_snapshot(knowledge_base_id: str) -> dict:
         raise _reader_error(error) from error
 
 
-
-
 def _search_error(error: SearchError) -> HTTPException:
     status_code = {
         "invalid_query": 422,
