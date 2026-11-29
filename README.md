@@ -33,8 +33,10 @@ engineering-wiki/
 │   ├── product-a-code/      # 业务代码
 │   └── product-a-design/    # 需求与设计文档
 └── knowledge/
-    ├── qnx-knowledge/       # 独立 Git 仓库，包含 wiki/
-    └── product-a-wiki/      # 独立 Git 仓库，包含 wiki/
+    ├── qnx-knowledge/       # 独立 Wiki Git 仓库
+    ├── qnx-knowledge-records/ # 对应的外部 Records Registry
+    ├── product-a-wiki/      # 独立 Wiki Git 仓库
+    └── product-a-wiki-records/ # 对应的外部 Records Registry
 ```
 
 Web 后端按知识库配置解析来源仓库、目标 Wiki 和 Skill 版本。本地布局里的这些目录都是独立检出的仓库，通过路径配置关联。当前可执行 Source Adapter 为 Git；纯文档知识库也应以 Git 仓库提供文档来源，独立非 Git 来源尚未接入。后台执行器需要能访问对应目录、固定的 Git commit，以及验证发布状态所需的记录 Registry。搜索和图谱索引可从已验证的发布快照重建。
