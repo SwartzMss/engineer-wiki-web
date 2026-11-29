@@ -13,6 +13,7 @@ from .reader import (
     read_published_snapshot,
 )
 from .search import SearchError, search_published_snapshot
+from .graph import GraphError, build_published_graph
 
 app = FastAPI(
     title="Engineer Wiki Web API",
@@ -169,6 +170,57 @@ def search_pages(
         raise _reader_error(error) from error
     except SearchError as error:
         raise _search_error(error) from error
+
+
+
+
+def _graph_error(error: GraphError) -> HTTPException:
+    status_code = {
+        "invalid_query": 422,
+        "page_not_found": 404,
+        "snapshot_changed": 409,
+    }.get(error.code, 503)
+    return HTTPException(
+        status_code=status_code,
+        detail={"code": error.code, "message": str(error)},
+    )
+
+
+@app.get("/api/v1/knowledge-bases/{knowledge_base_id}/graph")
+def graph_pages(
+    knowledge_base_id: str,
+    page_id: str | None = Query(None, max_length=128),
+    direction: str = "both",
+    depth: int = Query(1, ge=1, le=2),
+    limit: int = Query(100, ge=1, le=200),
+    snapshot_id: str | None = Query(None, max_length=128),
+) -> dict:
+    settings, knowledge_base = _load_reader_knowledge_base(knowledge_base_id)
+    try:
+        if snapshot_id is not None and (
+            not snapshot_id.strip()
+            or len(snapshot_id) > 128
+            or any(ord(char) < 32 for char in snapshot_id)
+        ):
+            raise GraphError("snapshot_id 参数无效", "invalid_query")
+        snapshot = load_published_snapshot_data(knowledge_base, settings.workspace_root)
+        if snapshot_id is not None and snapshot_id != snapshot["snapshot_id"]:
+            raise GraphError(
+                "Published Snapshot 已变化，请刷新快照后重新获取图谱",
+                "snapshot_changed",
+            )
+        return build_published_graph(
+            knowledge_base,
+            snapshot,
+            page_id=page_id,
+            direction=direction,
+            depth=depth,
+            limit=limit,
+        )
+    except ReaderError as error:
+        raise _reader_error(error) from error
+    except GraphError as error:
+        raise _graph_error(error) from error
 
 
 @app.get("/api/v1/knowledge-bases/{knowledge_base_id}/pages/{page_id}")

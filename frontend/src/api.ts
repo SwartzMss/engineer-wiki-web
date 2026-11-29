@@ -1,4 +1,12 @@
-import type { KnowledgeBaseCatalog, PublishedSnapshot, SearchResponse, WikiPage } from './types';
+import type {
+  GraphDirection,
+  GraphRequest,
+  GraphResponse,
+  KnowledgeBaseCatalog,
+  PublishedSnapshot,
+  SearchResponse,
+  WikiPage,
+} from './types';
 
 export class ApiError extends Error {
   code?: string;
@@ -86,4 +94,26 @@ export async function fetchPublishedSearch(
   );
   if (!response.ok) throw await readApiError(response);
   return (await response.json()) as SearchResponse;
+}
+
+
+export async function fetchPublishedGraph(
+  knowledgeBaseId: string,
+  request: GraphRequest,
+  signal?: AbortSignal,
+): Promise<GraphResponse> {
+  const params = new URLSearchParams({
+    direction: request.direction ?? 'both',
+    depth: String(request.depth ?? 1),
+    limit: String(request.limit ?? 100),
+    snapshot_id: request.snapshotId,
+  });
+  if (request.pageId) params.set('page_id', request.pageId);
+
+  const response = await fetch(
+    '/api/v1/knowledge-bases/' + encodeURIComponent(knowledgeBaseId) + '/graph?' + params.toString(),
+    { signal },
+  );
+  if (!response.ok) throw await readApiError(response);
+  return (await response.json()) as GraphResponse;
 }
