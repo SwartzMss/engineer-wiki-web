@@ -50,3 +50,75 @@ export interface KnowledgeBaseCatalog {
   errors: string[];
   knowledge_bases: KnowledgeBase[];
 }
+
+export interface WikiPageSummary {
+  page_id: string;
+  title: string;
+  page_type: string;
+  path: string;
+  content_status: 'accepted' | 'stale';
+  change_id: string;
+  claim_count: number;
+  source_count: number;
+}
+
+export interface ReaderWarning {
+  page_id?: string;
+  change_id?: string;
+  message: string;
+}
+
+export interface PublishedSnapshot {
+  knowledge_base_id: string;
+  display_name: string;
+  snapshot_id: string;
+  wiki_repository_id: string;
+  target_branch: string;
+  wiki_commit_sha: string;
+  repository_head_sha: string;
+  page_count: number;
+  hidden_page_count: number;
+  warning_count: number;
+  pages: WikiPageSummary[];
+  warnings: ReaderWarning[];
+}
+
+export interface EvidenceView {
+  evidence_id: string;
+  source_id: string;
+  source_name: string;
+  revision_id: string;
+  locator: {
+    type: string;
+    value: unknown;
+  };
+  evidence_type?: string | null;
+  status: 'valid' | 'unverified' | 'stale' | 'inaccessible' | 'conflicting' | 'redacted';
+  excerpt?: string | null;
+}
+
+export interface ClaimEvidenceRef {
+  evidence_id: string;
+  relation: 'supports' | 'contradicts' | 'qualifies';
+}
+
+export interface ClaimView {
+  claim_id: string;
+  statement: string;
+  scope_type?: string | null;
+  scope_id?: string | null;
+  status: 'verified' | 'inferred' | 'unknown' | 'stale' | 'contradicted';
+  reasoning?: string | null;
+  limitations?: string | null;
+  evidence_refs: ClaimEvidenceRef[];
+}
+
+export interface WikiPage extends WikiPageSummary {
+  knowledge_base_id: string;
+  snapshot_id: string;
+  wiki_commit_sha: string;
+  markdown: string;
+  claims: ClaimView[];
+  evidence: EvidenceView[];
+  source_revisions: Array<{ source_id: string; revision_id: string }>;
+}

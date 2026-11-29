@@ -16,9 +16,13 @@
 - 将 Source Revision Selector 解析为完整 commit SHA；不自动 fetch，也不静默回退。
 - 检查 Registry 目录的读写权限，并提示尚未初始化的 Registry。
 - 管理首页展示配置状态和资源校验结果。
+- Wiki Reader 固定读取 Wiki target branch 的完整 commit，只展示通过 Published Snapshot 校验的页面。
+- 校验 Source Manifest v4、Page-Source Map v2、Snapshot Binding、Publication Progress、人工批准、发布授权、发布事件和目标 Git 历史。
+- 展示已发布 Markdown 页面、Claims / Evidence、Source ID、Revision ID 和原生 Locator；相对页面链接仅允许跳转到当前可见快照。
+- Markdown 不启用原始 HTML，并经过 sanitize 过滤。
 - 提供后端测试、前端构建检查和 GitHub Actions CI。
 
-Wiki 阅读、搜索、图谱、AI 问答和工作流 Runner 尚未实现。当前页面是配置管理入口，不代表已具备完整 Wiki 阅读能力。
+全文搜索、图谱、AI 问答、图片资产预览、源文件行级预览和工作流 Runner 尚未实现。
 
 ## 项目结构
 
@@ -28,7 +32,7 @@ Wiki 阅读、搜索、图谱、AI 问答和工作流 Runner 尚未实现。当�
 │   ├── engineer_wiki_web/     # FastAPI、配置模型、路径与 Git 校验
 │   └── tests/                 # 后端测试
 ├── frontend/
-│   └── src/                   # React 管理界面
+│   └── src/                   # React 管理界面与 Wiki Reader
 ├── config/
 │   └── knowledge-bases.example.yaml
 ├── docs/
@@ -174,6 +178,8 @@ npm run build 会先执行 TypeScript 检查，再生成生产构建产物。
 ## 架构与后续实现
 
 - [总体架构与接口契约](docs/architecture.md)
+- [Wiki Reader 实现契约](docs/wiki-reader.md)
 - [Issue #3：基础工程与 Knowledge Base 配置管理](https://github.com/SwartzMss/engineer-wiki-web/issues/3)
+- [Issue #5：已发布 Wiki Reader](https://github.com/SwartzMss/engineer-wiki-web/issues/5)
 
-后续按顺序实现 Wiki Reader、全文搜索与页面关系图，再接入上游 wiki-query 和知识维护工作流。当前实现不包含 Agent Runner、RAG、Embedding 或向量数据库。
+后续再实现全文搜索与页面关系图，最后接入上游 wiki-query 和知识维护工作流。当前实现不包含 Agent Runner、RAG、Embedding 或向量数据库。

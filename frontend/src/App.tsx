@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { fetchKnowledgeBases } from './api';
 import type { KnowledgeBase, KnowledgeBaseCatalog, ResourceCheck } from './types';
+import ReaderView from './Reader';
 
 function shortSha(value?: string | null): string {
   return value ? value.slice(0, 7) + '…' + value.slice(-5) : '尚未解析';
@@ -118,6 +119,7 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+  const [readerKnowledgeBase, setReaderKnowledgeBase] = useState<KnowledgeBase | null>(null);
 
   const load = async (signal?: AbortSignal) => {
     setLoading(true);
@@ -156,6 +158,16 @@ export default function App() {
       sources: knowledgeBases.reduce((sum, kb) => sum + kb.sources.length, 0),
     };
   }, [catalog]);
+
+  if (readerKnowledgeBase) {
+    return (
+      <ReaderView
+        knowledgeBaseId={readerKnowledgeBase.knowledge_base_id}
+        displayName={readerKnowledgeBase.display_name}
+        onBack={() => setReaderKnowledgeBase(null)}
+      />
+    );
+  }
 
   return (
     <div className="app-shell">
@@ -242,6 +254,13 @@ export default function App() {
                       <div><span>目标分支</span><strong><GitBranch size={13} /> {selected.wiki.target_branch}</strong></div>
                       <div><span>Skill 版本</span><strong className="mono">{shortSha(selected.skill.commit_sha)}</strong></div>
                     </div>
+                    <button
+                      className="open-reader-button"
+                      type="button"
+                      onClick={() => setReaderKnowledgeBase(selected)}
+                    >
+                      <BookOpen size={15} /> 打开 Wiki Reader <ChevronRight size={15} />
+                    </button>
                     <div className="checks-heading"><strong>资源检查</strong><span>{selected.validation.checks.length} 项</span></div>
                     <div className="resource-list">
                       {selected.validation.checks.map((check) => <ResourceRow key={check.resource + '-' + check.locator} check={check} />)}
