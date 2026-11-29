@@ -247,6 +247,59 @@ h1 { margin: 0; font-size: 30px; letter-spacing: -1px; color: #1a2940; font-weig
 .reader-search-result-path { display: block; margin-top: 5px; color: #a0aaba; font: 8px monospace; overflow-wrap: anywhere; }
 .reader-search-empty { justify-content: center; border: 1px dashed #e5eaf1; border-radius: 5px; }
 
+
+
+.reader-graph-toggle { display: inline-flex; align-items: center; gap: 5px; margin-left: 8px; padding: 5px 8px; border: 1px solid #e0e7f4; border-radius: 5px; background: #fff; color: #65799d; font-size: 9px; cursor: pointer; }
+.reader-graph-toggle:hover, .reader-graph-toggle.is-active { border-color: #cbd8f6; background: #f3f6ff; color: #4664bd; }
+.reader-graph-panel { max-width: 850px; margin: 16px auto 18px; padding: 15px; border: 1px solid #e7edf4; border-radius: 9px; background: #fff; box-shadow: 0 3px 12px #1e365205; }
+.reader-graph-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding-bottom: 12px; border-bottom: 1px solid #edf0f4; }
+.reader-graph-toolbar > div:first-child { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.reader-graph-toolbar strong { color: #34445b; font-size: 12px; }
+.reader-graph-toolbar span { color: #9aa5b3; font-size: 9px; }
+.reader-graph-controls { display: flex; gap: 8px; flex: 0 0 auto; }
+.reader-graph-controls label { display: flex; align-items: center; gap: 5px; color: #8b98aa; font-size: 9px; }
+.reader-graph-controls select { height: 29px; padding: 0 7px; border: 1px solid #e5eaf1; border-radius: 5px; background: #fff; color: #53647a; font-size: 9px; }
+.reader-graph-meta { display: flex; flex-wrap: wrap; gap: 12px; padding: 10px 2px; color: #8997aa; font-size: 9px; }
+.reader-graph-canvas { max-height: 560px; overflow: auto; border: 1px solid #edf0f4; border-radius: 7px; background: #fbfcfe; }
+.reader-graph-canvas svg { display: block; min-width: 1040px; background-image: radial-gradient(#e8edf5 1px, transparent 1px); background-size: 18px 18px; }
+.reader-graph-edges path { fill: none; stroke: #b6c4dc; stroke-width: 1.6; }
+#reader-graph-arrow path { fill: #9cacc9; }
+.reader-graph-node { cursor: pointer; outline: none; }
+.reader-graph-node rect { fill: #fff; stroke: #dce5f0; stroke-width: 1.2; }
+.reader-graph-node:hover rect, .reader-graph-node:focus rect { stroke: #8da5e5; stroke-width: 2; }
+.reader-graph-node.is-center rect { fill: #f1f4ff; stroke: #8199df; stroke-width: 1.8; }
+.reader-graph-node.is-stale rect { fill: #fffaf0; stroke: #e5c98d; }
+.reader-graph-node-title { fill: #40536d; font-size: 12px; font-weight: 650; }
+.reader-graph-node-type { fill: #98a4b4; font-size: 9px; }
+.reader-graph-node.is-center .reader-graph-node-title { fill: #3e5db7; }
+.reader-graph-node.is-stale .reader-graph-node-type { fill: #aa813b; }
+.reader-graph-message, .reader-graph-error, .reader-graph-empty, .reader-graph-truncated { display: flex; align-items: center; gap: 7px; margin-top: 10px; padding: 10px; border-radius: 6px; color: #8997aa; background: #f8f9fc; font-size: 10px; line-height: 1.5; }
+.reader-graph-error { color: #a85c56; background: #fff5f3; }
+.reader-graph-empty { justify-content: center; border: 1px dashed #e4eaf2; }
+.reader-graph-truncated { color: #9a793f; background: #fffaf1; }
+.reader-graph-warnings { margin-top: 10px; padding: 9px 10px; border: 1px solid #f0e6d4; border-radius: 6px; background: #fffaf1; color: #9a793f; font-size: 9px; }
+.reader-graph-warnings summary { display: flex; align-items: center; gap: 6px; cursor: pointer; list-style: none; }
+.reader-graph-warnings ul { display: grid; gap: 6px; margin: 8px 0 0; padding-left: 18px; color: #8c8068; }
+.reader-graph-warnings li { line-height: 1.5; }
+.reader-graph-warnings li strong { margin-right: 7px; font-family: monospace; }
+.reader-graph-warnings li code { margin-right: 7px; overflow-wrap: anywhere; }
+.reader-graph-edge-list { display: grid; gap: 5px; margin-top: 10px; max-height: 210px; overflow: auto; }
+.reader-graph-edge-list > div { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 6px 8px; border-bottom: 1px solid #f0f2f6; color: #8895a7; font-size: 9px; }
+.reader-graph-edge-list button { padding: 0; border: 0; background: transparent; color: #5069b2; font-size: 9px; cursor: pointer; }
+.reader-graph-edge-list button:hover { text-decoration: underline; }
+.reader-graph-edge-list span { color: #6f7e93; }
+.reader-graph-edge-list code { color: #9aa5b3; font-size: 8px; }
+.reader-graph-edge-list small { padding: 4px 8px; color: #a0aaba; font-size: 8px; }
+
+@media (max-width: 650px) {
+  .reader-graph-panel { margin: 12px 0; padding: 11px; }
+  .reader-graph-toolbar { align-items: flex-start; flex-direction: column; }
+  .reader-graph-controls { width: 100%; }
+  .reader-graph-controls label { flex: 1; justify-content: space-between; }
+  .reader-graph-controls select { flex: 1; }
+  .reader-graph-toggle { margin-left: 0; }
+}
+
 .reader-main { min-width: 0; max-width: 1120px; width: 100%; margin: 0 auto; padding: 24px 38px 50px; }
 .snapshot-strip { min-height: 36px; display: flex; align-items: center; gap: 12px; padding: 0 12px; border: 1px solid #e7edf4; border-radius: 7px; background: #fff; color: #6d7d91; font-size: 9px; }
 .snapshot-strip > div { display: flex; align-items: center; gap: 6px; color: #378c70; font-weight: 650; }

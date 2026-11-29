@@ -1,6 +1,6 @@
 # Published Snapshot 搜索与导航契约
 
-> 文档状态：Phase 3 实施设计基线  
+> 文档状态：Phase 3 实施契约  
 > 适用范围：已发布 Wiki 的全文搜索与页面交叉引用导航  
 > 上游知识模型：[Engineer LLM Wiki](https://github.com/SwartzMss/engineer-llm-wiki)
 
@@ -194,6 +194,8 @@ HTTP 200：
 - 指向不存在、隐藏页面或无法解析路径的链接只产生 warning，不创建虚构节点或边。
 
 解析行为必须与 Reader 的相对链接解析规则一致，支持 CommonMark inline link 和 reference link；不解析或执行原始 HTML。不能把图片资源、外部 URL、mailto 链接识别为页面边。
+
+Backend 使用 `markdown-it-py` 4.x CommonMark AST（依赖范围 `>=4.0,<5.0`），并关闭原始 HTML 解析。使用 AST 是为了可靠区分 inline / reference link、图片、代码和 HTML 内容，避免用单一正则表达式误识别链接。
 
 ### 5.2 图谱 API
 

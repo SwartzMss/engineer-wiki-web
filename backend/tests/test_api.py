@@ -182,3 +182,127 @@ def test_search_endpoint_rejects_blank_queries(tmp_path, monkeypatch):
 
     assert response.status_code == 422
     assert response.json()["detail"]["code"] == "invalid_query"
+
+
+
+def _graph_snapshot():
+    return {
+        "knowledge_base_id": "demo",
+        "wiki_repository_id": "wiki",
+        "snapshot_id": "snapshot-current",
+        "wiki_commit_sha": "b" * 40,
+        "page_details": {
+            "runtime.startup": {
+                "page_id": "runtime.startup",
+                "title": "系统启动时序",
+                "page_type": "process",
+                "path": "wiki/processes/startup.md",
+                "content_status": "accepted",
+                "change_id": "change-001",
+                "markdown": "[电源管理](../power/power.md#startup)",
+            },
+            "runtime.power": {
+                "page_id": "runtime.power",
+                "title": "电源管理",
+                "page_type": "module",
+                "path": "wiki/power/power.md",
+                "content_status": "accepted",
+                "change_id": "change-001",
+                "markdown": "[启动流程](../processes/startup.md)",
+            },
+        },
+    }
+
+
+def _prepare_graph_endpoint(tmp_path, monkeypatch):
+    import engineer_wiki_web.main as main_module
+
+    _write_search_config(tmp_path)
+    monkeypatch.setenv("ENGINEER_WIKI_WORKSPACE_ROOT", str(tmp_path))
+    monkeypatch.delenv("ENGINEER_WIKI_CONFIG", raising=False)
+    monkeypatch.setattr(
+        main_module,
+        "load_published_snapshot_data",
+        lambda knowledge_base, workspace_root: _graph_snapshot(),
+    )
+
+
+def test_graph_endpoint_returns_reader_snapshot_relationships(tmp_path, monkeypatch):
+    _prepare_graph_endpoint(tmp_path, monkeypatch)
+
+    response = TestClient(app).get(
+        "/api/v1/knowledge-bases/demo/graph",
+        params={
+            "page_id": "runtime.startup",
+            "direction": "outgoing",
+            "depth": 1,
+            "snapshot_id": "snapshot-current",
+        },
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["snapshot_id"] == "snapshot-current"
+    assert body["wiki_commit_sha"] == "b" * 40
+    assert [node["page_id"] for node in body["nodes"]] == [
+        "runtime.power",
+        "runtime.startup",
+    ]
+    assert body["edges"] == [
+        {
+            "source_page_id": "runtime.startup",
+            "target_page_id": "runtime.power",
+            "link_text": "电源管理",
+            "target_path": "../power/power.md",
+            "anchor": "startup",
+        }
+    ]
+    assert body["truncated"] is False
+
+
+def test_graph_endpoint_rejects_a_changed_snapshot(tmp_path, monkeypatch):
+    _prepare_graph_endpoint(tmp_path, monkeypatch)
+
+    response = TestClient(app).get(
+        "/api/v1/knowledge-bases/demo/graph",
+        params={"snapshot_id": "snapshot-old"},
+    )
+
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "snapshot_changed"
+
+
+def test_graph_endpoint_validates_direction_depth_and_page_id(tmp_path, monkeypatch):
+    _prepare_graph_endpoint(tmp_path, monkeypatch)
+    client = TestClient(app)
+
+    invalid_direction = client.get(
+        "/api/v1/knowledge-bases/demo/graph",
+        params={"direction": "sideways"},
+    )
+    invalid_depth = client.get(
+        "/api/v1/knowledge-bases/demo/graph",
+        params={"depth": 3},
+    )
+    missing_page = client.get(
+        "/api/v1/knowledge-bases/demo/graph",
+        params={"page_id": "not-visible"},
+    )
+    invalid_page_id = client.get(
+        "/api/v1/knowledge-bases/demo/graph",
+        params={"page_id": "../startup"},
+    )
+
+    assert invalid_direction.status_code == 422
+    assert invalid_depth.status_code == 422
+    assert missing_page.status_code == 404
+    assert missing_page.json()["detail"]["code"] == "page_not_found"
+    assert invalid_page_id.status_code == 422
+
+
+def test_graph_endpoint_returns_404_for_unknown_knowledge_base(tmp_path, monkeypatch):
+    _prepare_graph_endpoint(tmp_path, monkeypatch)
+
+    response = TestClient(app).get("/api/v1/knowledge-bases/missing/graph")
+
+    assert response.status_code == 404

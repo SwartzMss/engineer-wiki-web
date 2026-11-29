@@ -146,3 +146,45 @@ export interface SearchResponse {
   offset: number;
   results: SearchResult[];
 }
+
+
+export type GraphDirection = 'outgoing' | 'incoming' | 'both';
+
+export interface GraphNode {
+  page_id: string;
+  title: string;
+  page_type: string;
+  content_status: 'accepted' | 'stale';
+}
+
+export interface GraphEdge {
+  source_page_id: string;
+  target_page_id: string;
+  link_text: string;
+  target_path: string;
+  anchor: string | null;
+}
+
+export interface GraphWarning {
+  page_id: string | null;
+  target: string | null;
+  reason: string;
+}
+
+export interface GraphResponse {
+  knowledge_base_id: string;
+  snapshot_id: string;
+  wiki_commit_sha: string;
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+  warnings: GraphWarning[];
+  truncated: boolean;
+}
+
+export interface GraphRequest {
+  pageId?: string;
+  direction?: GraphDirection;
+  depth?: 1 | 2;
+  limit?: number;
+  snapshotId: string;
+}
