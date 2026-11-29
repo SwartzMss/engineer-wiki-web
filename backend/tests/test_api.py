@@ -306,3 +306,143 @@ def test_graph_endpoint_returns_404_for_unknown_knowledge_base(tmp_path, monkeyp
     response = TestClient(app).get("/api/v1/knowledge-bases/missing/graph")
 
     assert response.status_code == 404
+
+
+def _prepare_run_api(tmp_path, monkeypatch):
+    _write_search_config(tmp_path)
+    monkeypatch.setenv("ENGINEER_WIKI_WORKSPACE_ROOT", str(tmp_path))
+    monkeypatch.delenv("ENGINEER_WIKI_CONFIG", raising=False)
+    return TestClient(app)
+
+
+def _ingest_run_payload(idempotency_key="run-request-001"):
+    return {
+        "contract_version": "1",
+        "idempotency_key": idempotency_key,
+        "knowledge_base_id": "demo",
+        "operation": "ingest",
+        "input": {
+            "goal": "梳理启动主流程",
+            "source_scope": [
+                {"source_binding_id": "demo-source", "paths": ["src/runtime/"]}
+            ],
+        },
+    }
+
+
+def test_create_run_persists_control_plane_record_without_executing_skill(
+    tmp_path, monkeypatch
+):
+    client = _prepare_run_api(tmp_path, monkeypatch)
+
+    response = client.post("/api/v1/runs", json=_ingest_run_payload())
+
+    assert response.status_code == 202
+    body = response.json()
+    assert body["execution_status"] == "queued"
+    assert body["stage"] == "awaiting_runner"
+    assert body["runner_available"] is False
+    assert "不会自动执行 Skill" in body["message"]
+    assert (tmp_path / "runtime/state/runs.sqlite3").is_file()
+
+    loaded = client.get(f"/api/v1/runs/{body['run_id']}")
+    assert loaded.status_code == 200
+    assert loaded.json()["run_id"] == body["run_id"]
+    assert loaded.json()["request"]["input"]["goal"] == "梳理启动主流程"
+
+
+def test_create_run_is_idempotent_and_detects_conflicting_payloads(
+    tmp_path, monkeypatch
+):
+    client = _prepare_run_api(tmp_path, monkeypatch)
+    payload = _ingest_run_payload()
+
+    first = client.post("/api/v1/runs", json=payload)
+    repeated = client.post("/api/v1/runs", json=payload)
+    changed = _ingest_run_payload()
+    changed["input"]["goal"] = "不同的任务目标"
+    conflict = client.post("/api/v1/runs", json=changed)
+
+    assert first.status_code == 202
+    assert repeated.status_code == 202
+    assert repeated.json()["created"] is False
+    assert repeated.json()["run_id"] == first.json()["run_id"]
+    assert conflict.status_code == 409
+    assert conflict.json()["detail"]["code"] == "IDEMPOTENCY_CONFLICT"
+
+
+def test_create_run_rejects_source_binding_outside_knowledge_base(
+    tmp_path, monkeypatch
+):
+    client = _prepare_run_api(tmp_path, monkeypatch)
+    payload = _ingest_run_payload()
+    payload["input"]["source_scope"][0]["source_binding_id"] = "other-source"
+
+    response = client.post("/api/v1/runs", json=payload)
+
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "INVALID_RUN_INPUT"
+
+
+def test_run_events_are_cursor_based_and_cancel_is_idempotent(
+    tmp_path, monkeypatch
+):
+    client = _prepare_run_api(tmp_path, monkeypatch)
+    created = client.post("/api/v1/runs", json=_ingest_run_payload()).json()
+
+    first_page = client.get(
+        f"/api/v1/runs/{created['run_id']}/events",
+        params={"cursor": 0, "limit": 1},
+    )
+    cancelled = client.post(f"/api/v1/runs/{created['run_id']}/cancel")
+    repeated = client.post(f"/api/v1/runs/{created['run_id']}/cancel")
+    second_page = client.get(
+        f"/api/v1/runs/{created['run_id']}/events",
+        params={"cursor": first_page.json()["next_cursor"], "limit": 1},
+    )
+
+    assert first_page.status_code == 200
+    assert first_page.json()["events"][0]["cursor"] == 1
+    assert cancelled.json()["execution_status"] == "cancelled"
+    assert repeated.json()["execution_status"] == "cancelled"
+    assert second_page.json()["events"][0]["cursor"] == 2
+
+
+def test_run_endpoints_return_not_found_for_unknown_run(tmp_path, monkeypatch):
+    client = _prepare_run_api(tmp_path, monkeypatch)
+
+    response = client.get("/api/v1/runs/run_missing")
+
+    assert response.status_code == 404
+    assert response.json()["detail"]["code"] == "RUN_NOT_FOUND"
+
+
+def test_run_creation_rejects_unbounded_or_unknown_input(tmp_path, monkeypatch):
+    client = _prepare_run_api(tmp_path, monkeypatch)
+    payload = _ingest_run_payload()
+    payload["input"]["source_scope"][0]["paths"] = ["../../outside"]
+
+    response = client.post("/api/v1/runs", json=payload)
+
+    assert response.status_code == 422
+
+
+def test_idempotent_retry_uses_original_run_after_kb_config_changes(
+    tmp_path, monkeypatch
+):
+    import yaml
+
+    client = _prepare_run_api(tmp_path, monkeypatch)
+    payload = _ingest_run_payload()
+    first = client.post("/api/v1/runs", json=payload)
+    config_path = tmp_path / "runtime/config/knowledge-bases.yaml"
+    config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    config["knowledge_bases"][0]["sources"][0]["source_binding_id"] = "renamed-source"
+    config_path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
+
+    repeated = client.post("/api/v1/runs", json=payload)
+
+    assert first.status_code == 202
+    assert repeated.status_code == 202
+    assert repeated.json()["created"] is False
+    assert repeated.json()["run_id"] == first.json()["run_id"]

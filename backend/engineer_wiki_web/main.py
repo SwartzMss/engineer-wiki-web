@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import sqlite3
+
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -14,6 +16,14 @@ from .reader import (
 )
 from .graph import GraphError, build_published_graph
 from .search import SearchError, search_published_snapshot
+from .run_models import RunCreateRequest
+from .run_store import (
+    IdempotencyConflict,
+    RunNotFound,
+    RunStateConflict,
+    RunStore,
+    RunStoreError,
+)
 
 app = FastAPI(
     title="Engineer Wiki Web API",
@@ -25,7 +35,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
     allow_credentials=False,
-    allow_methods=["GET"],
+    allow_methods=["GET", "POST"],
     allow_headers=["Content-Type"],
 )
 
@@ -228,3 +238,146 @@ def get_published_page(knowledge_base_id: str, page_id: str) -> dict:
         return read_published_page(knowledge_base, settings.workspace_root, page_id)
     except ReaderError as error:
         raise _reader_error(error) from error
+
+
+def _validate_run_source_bindings(request: RunCreateRequest, knowledge_base) -> None:
+    configured = {source.source_binding_id for source in knowledge_base.sources}
+    selected: set[str] = set()
+    if request.operation == "init":
+        selected = set(request.input.source_binding_ids or configured)
+    elif request.operation == "query":
+        selected = set(request.input.source_binding_ids or [])
+    elif request.operation in {"ingest", "update"}:
+        selected = {
+            item.source_binding_id for item in (request.input.source_scope or [])
+        }
+
+    unknown = sorted(selected - configured)
+    if unknown:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "INVALID_RUN_INPUT",
+                "message": f"Source Binding 不属于该 Knowledge Base：{', '.join(unknown)}",
+            },
+        )
+
+
+def _load_run_store(settings: Settings) -> RunStore:
+    try:
+        return RunStore.for_workspace(settings.workspace_root)
+    except (RunStoreError, OSError, sqlite3.Error) as error:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "RUN_STORE_UNAVAILABLE",
+                "message": "Run Store 不可用，请检查授权工作区的 runtime/state 目录及数据库权限。",
+            },
+        ) from error
+
+
+def _run_store_http_error(error: Exception) -> HTTPException:
+    if isinstance(error, RunNotFound):
+        return HTTPException(
+            status_code=404,
+            detail={"code": "RUN_NOT_FOUND", "message": str(error)},
+        )
+    if isinstance(error, IdempotencyConflict):
+        return HTTPException(
+            status_code=409,
+            detail={"code": "IDEMPOTENCY_CONFLICT", "message": str(error)},
+        )
+    if isinstance(error, RunStateConflict):
+        return HTTPException(
+            status_code=409,
+            detail={"code": error.code, "message": str(error)},
+        )
+    return HTTPException(
+        status_code=503,
+        detail={
+            "code": "RUN_STORE_UNAVAILABLE",
+            "message": "Run Store 不可用，请检查授权工作区的 runtime/state 目录及数据库权限。",
+        },
+    )
+
+
+_RUNNER_NOT_CONNECTED_MESSAGE = (
+    "任务已持久化；当前版本尚未接入 Agent Host，不会自动执行 Skill。"
+)
+
+
+@app.post("/api/v1/runs", status_code=202)
+def create_run(request: RunCreateRequest) -> dict:
+    settings = Settings.from_env()
+    store = _load_run_store(settings)
+    try:
+        existing = store.find_idempotent_run(request)
+        if existing is not None:
+            return {
+                **existing,
+                "created": False,
+                "runner_available": False,
+                "message": _RUNNER_NOT_CONNECTED_MESSAGE,
+            }
+
+        settings, knowledge_base = _load_reader_knowledge_base(request.knowledge_base_id)
+        _validate_run_source_bindings(request, knowledge_base)
+        run, created = store.create_run(
+            request,
+            config_snapshot=knowledge_base.model_dump(mode="json"),
+        )
+    except IdempotencyConflict as error:
+        raise _run_store_http_error(error) from error
+    except (RunStoreError, OSError, sqlite3.Error) as error:
+        raise _run_store_http_error(error) from error
+    return {
+        **run,
+        "created": created,
+        "runner_available": False,
+        "message": _RUNNER_NOT_CONNECTED_MESSAGE,
+    }
+
+
+@app.get("/api/v1/runs/{run_id}")
+def get_run(run_id: str) -> dict:
+    settings = Settings.from_env()
+    store = _load_run_store(settings)
+    try:
+        return {
+            **store.get_run(run_id),
+            "runner_available": False,
+            "message": _RUNNER_NOT_CONNECTED_MESSAGE,
+        }
+    except (RunStoreError, OSError, sqlite3.Error) as error:
+        raise _run_store_http_error(error) from error
+
+
+@app.get("/api/v1/runs/{run_id}/events")
+def get_run_events(
+    run_id: str,
+    cursor: int = Query(0, ge=0),
+    limit: int = Query(100, ge=1, le=500),
+) -> dict:
+    settings = Settings.from_env()
+    store = _load_run_store(settings)
+    try:
+        return {
+            **store.list_events(run_id, cursor=cursor, limit=limit),
+            "runner_available": False,
+        }
+    except (RunStoreError, OSError, sqlite3.Error) as error:
+        raise _run_store_http_error(error) from error
+
+
+@app.post("/api/v1/runs/{run_id}/cancel")
+def cancel_run(run_id: str) -> dict:
+    settings = Settings.from_env()
+    store = _load_run_store(settings)
+    try:
+        return {
+            **store.request_cancel(run_id),
+            "runner_available": False,
+            "message": _RUNNER_NOT_CONNECTED_MESSAGE,
+        }
+    except (RunStoreError, OSError, sqlite3.Error) as error:
+        raise _run_store_http_error(error) from error
