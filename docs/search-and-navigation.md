@@ -205,7 +205,7 @@ HTTP 200：
 | direction | 否 | outgoing / incoming / both，默认 both |
 | depth | 否 | 默认 1，首版最大 2 |
 | limit | 否 | 默认 100，最大 200 个节点 |
-| snapshot_id | 否 | 固定分页 / 导航快照；不匹配返回 409 |
+| snapshot_id | 否 | 固定导航快照；不匹配返回 409 |
 
 成功响应：
 
@@ -231,9 +231,12 @@ HTTP 200：
       "anchor": null
     }
   ],
-  "warnings": []
+  "warnings": [],
+  "truncated": false
 }
 ~~~
+
+当 page_id 缺省时，按 page_id 稳定排序后最多返回 limit 个节点；有中心页面时按 direction / depth 做有界遍历，邻接节点按 page_id 稳定排序。只返回两个端点都包含在 nodes 中的边。达到 limit 且仍有未返回节点时 truncated=true，并在 warnings 中说明截断；不能静默丢失关系。
 
 首版不生成语义关系，不自动推断调用、依赖、流程先后或概念包含关系。后续如需展示这些关系，必须由上游 Wiki 提供明确关系类型、端点和 Evidence。
 
