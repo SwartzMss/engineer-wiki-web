@@ -181,28 +181,35 @@ Run Store 必须在启动外部执行前持久化任务和幂等信息，并持�
 
 ### 11.1 已实现：Run Control Plane
 
-- SQLite Run Store 位于授权工作区的 `runtime/state/runs.sqlite3`，使用 schema version 1；POSIX 环境下数据库文件权限限制为 0600；不支持的版本或不完整数据库结构会失败关闭。
+- SQLite Run Store 位于授权工作区的 `runtime/state/runs.sqlite3`，使用 schema version 2；POSIX 环境下数据库文件权限限制为 0600；支持从 schema version 1 原地迁移，其他不支持的版本或不完整数据库结构会失败关闭。
 - `POST /api/v1/runs` 校验 operation-specific input、Knowledge Base 存在性和 Source Binding 引用，并保存请求及提交时的 Knowledge Base 配置快照。
 - 同一 Knowledge Base 下，相同幂等键和请求摘要返回原 Run；相同幂等键对应不同请求时返回 `IDEMPOTENCY_CONFLICT`。
 - `GET /api/v1/runs/{run_id}` 查询 Run；事件接口使用每个 Run 独立的递增 cursor 和 limit 分页。
 - queued Run 可立即取消；starting / running Run 只记录 `cancel_requested`，必须由持有有效执行租约的 Runner 在安全检查点确认。
-- Store 内部已提供 claim、heartbeat、progress、complete、fail、cancel acknowledgement 和过期租约中断标记能力，供后续 Runner 接入。
-- **当前没有 Worker 消费队列，也没有 Agent Host**。新建 Run 保持 `queued / awaiting_runner`，API 明确返回 `runner_available: false`，不得将其描述为已经开始执行。
+- Store 已提供 claim、heartbeat、progress、complete、fail、cancel acknowledgement 和过期租约中断标记；RunWorkspaceCoordinator 通过这些能力管理工作区生命周期。
+- **当前没有常驻 Worker 消费队列，也没有 Agent Host**。新建 Run 保持 `queued / awaiting_runner`，API 明确返回 `runner_available: false`，不得将其描述为已经开始执行。
 
-### 11.2 已实现：Workspace Manager 基础模块
+### 11.2 已实现：Workspace Manager 与 Run 生命周期集成
 
 - `WorkspaceManager.prepare()` 为单个 Run 创建独立目录 `runtime/workspaces/<run_id>/`，拒绝复用已存在目录。
 - Skill checkout 固定到配置的完整 commit SHA；Source、Wiki 和 Registry 必须由调用方传入已解析的完整 commit SHA，不在准备阶段追随可变 branch / tag。
 - 每个仓库使用独立 detached Git Worktree；Source / Skill 通过只读文件权限位准备，Wiki / Registry 使用独立候选 Worktree。
 - 每个 Run 写入 manifest，记录仓库角色、配置 Locator、相对目录、固定 commit 和访问模式；清理只接受符合 Run ID 的目录和 manifest 中白名单相对路径。
 - 清理前检查符号链接，并通过原始仓库的 `git worktree remove` 移除登记的 Worktree；不接受浏览器传入清理路径。
-- 当前只实现工作区生命周期模块，尚未从 Run Store 自动触发，也没有 Worker、Agent Host 或 API 暴露。
+- `WorkspaceManager.resolve_execution_plan()` 在 Claim 后将 Source selector、Wiki target branch 和 Registry HEAD 解析为完整 commit SHA；后续准备和恢复只使用这份固定计划，不重新追随分支。
+- `RunStore` schema version 2 持久化 Execution Context、Workspace 状态、工作区相对路径、manifest SHA-256、清理状态和清理租约；不向 API 暴露本机绝对路径。
+- 支持 `not_created → preparing → ready` 状态流转；manifest 生成后、SQLite ready 引用写入前发生进程中断时，可验证现有 manifest 和 Worktree 后补齐引用。
+- `RunWorkspaceCoordinator.claim_next_run()` 将 Claim、固定 Revision、Workspace 准备、引用持久化和 Run running 串成一个 Worker 入口；重复轮询不会再次 Claim 同一个 Run。
+- `recover_interrupted_run()` 只允许恢复拥有 ready Workspace 和 manifest 摘要的 Run；恢复时验证摘要、Knowledge Base / operation、仓库身份、固定 commit 和访问模式，复用原工作区，不重新解析 branch / tag。
+- Run 完成、失败或确认取消后进入 `cleanup_pending`；独立清理租约支持超时接管和重试。清理失败会保留引用和错误，不会静默删除未知路径。
+- Workspace Coordinator 暂时只 Claim `init`、`query`、`ingest`、`update`；Lint 需要绑定已冻结候选，当前继续留在队列中等待后续 Candidate / Lint 契约接入。
+- 当前已实现的是 Worker 可调用的生命周期协调模块，不是后台 Worker 进程；Run API 不会自动 Claim，仍返回 `runner_available: false`。
 
 **重要边界：** POSIX 只读权限位是基础防误写措施，不是对同一操作系统账户运行的恶意进程的安全隔离。Agent Host 接入前，必须再用独立低权限账户、容器 / mount namespace 或等效 OS sandbox 强制执行只读 Source / Skill 和候选写入边界。当前不宣称已经具备强隔离。
 
 ### 11.3 后续实施
 
-1. 将 Workspace Manager 接入 Run claim / lease 生命周期，并持久化 Workspace 引用及恢复状态。
+1. **Worker 生命周期**：实现常驻 / 可启动的 Worker 进程，启动时调用待清理工作区重试，定期心跳并支持受控停机；当前只有可调用的 Coordinator。Coordinator 的 Claim 默认租约为 300 秒，执行期间 Worker 仍必须持续调用 heartbeat。
 2. **Agent Host Adapter**：先通过小型 POC 验证实际宿主能否固定 Skill commit、维持会话、提供事件和取消，再接入具体实现；不在 Web Core 中绑定某个 Agent 产品。
 3. **只读 Query**：优先接入 `wiki-query`，验证端到端会话、引用和产物回收。
 4. **候选工作流**：接入 Init、Ingest、Update、Lint、候选审核和进度恢复。

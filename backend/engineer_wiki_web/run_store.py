@@ -128,11 +128,12 @@ class RunStore:
     def _initialize(self) -> None:
         with self._connection() as connection:
             version = int(connection.execute("PRAGMA user_version").fetchone()[0])
-            if version not in {0, 1}:
+            if version not in {0, 1, 2}:
                 raise RunStoreError(
-                    f"Run Store schema 版本不受支持：{version}；当前支持版本为 1"
+                    f"Run Store schema 版本不受支持：{version}；当前支持版本为 2"
                 )
-            if version == 1:
+
+            if version in {1, 2}:
                 tables = {
                     row["name"]
                     for row in connection.execute(
@@ -141,7 +142,60 @@ class RunStore:
                 }
                 if not {"runs", "run_events"}.issubset(tables):
                     raise RunStoreError("Run Store 数据库结构不完整")
+
+            if version == 2:
+                columns = {
+                    row["name"]
+                    for row in connection.execute("PRAGMA table_info(runs)").fetchall()
+                }
+                required = {
+                    "execution_context_json",
+                    "workspace_status",
+                    "workspace_relative_path",
+                    "workspace_manifest_sha256",
+                    "workspace_error",
+                    "workspace_created_at",
+                    "workspace_cleaned_at",
+                    "workspace_cleanup_owner",
+                    "workspace_cleanup_expires_at",
+                }
+                if not required.issubset(columns):
+                    raise RunStoreError("Run Store schema version 2 数据库结构不完整")
                 return
+
+            if version == 1:
+                connection.executescript(
+                    """
+                    BEGIN IMMEDIATE;
+                    ALTER TABLE runs ADD COLUMN execution_context_json TEXT;
+                    ALTER TABLE runs ADD COLUMN workspace_status TEXT NOT NULL
+                        DEFAULT 'not_created'
+                        CHECK (workspace_status IN (
+                            'not_created', 'preparing', 'ready', 'failed',
+                            'cleanup_pending', 'cleaning', 'cleaned'
+                        ));
+                    ALTER TABLE runs ADD COLUMN workspace_relative_path TEXT;
+                    ALTER TABLE runs ADD COLUMN workspace_manifest_sha256 TEXT
+                        CHECK (
+                            workspace_manifest_sha256 IS NULL
+                            OR (
+                                length(workspace_manifest_sha256) = 64
+                                AND workspace_manifest_sha256 NOT GLOB '*[^0-9a-f]*'
+                            )
+                        );
+                    ALTER TABLE runs ADD COLUMN workspace_error TEXT;
+                    ALTER TABLE runs ADD COLUMN workspace_created_at TEXT;
+                    ALTER TABLE runs ADD COLUMN workspace_cleaned_at TEXT;
+                    ALTER TABLE runs ADD COLUMN workspace_cleanup_owner TEXT;
+                    ALTER TABLE runs ADD COLUMN workspace_cleanup_expires_at TEXT;
+                    CREATE INDEX IF NOT EXISTS idx_runs_workspace_cleanup
+                        ON runs (workspace_status, execution_status, updated_at);
+                    PRAGMA user_version = 2;
+                    COMMIT;
+                    """
+                )
+                return
+
             connection.executescript(
                 """
                 BEGIN IMMEDIATE;
@@ -156,6 +210,26 @@ class RunStore:
                     request_digest TEXT NOT NULL,
                     request_json TEXT NOT NULL,
                     config_snapshot_json TEXT NOT NULL,
+                    execution_context_json TEXT,
+                    workspace_status TEXT NOT NULL DEFAULT 'not_created' CHECK (
+                        workspace_status IN (
+                            'not_created', 'preparing', 'ready', 'failed',
+                            'cleanup_pending', 'cleaning', 'cleaned'
+                        )
+                    ),
+                    workspace_relative_path TEXT,
+                    workspace_manifest_sha256 TEXT CHECK (
+                        workspace_manifest_sha256 IS NULL
+                        OR (
+                            length(workspace_manifest_sha256) = 64
+                            AND workspace_manifest_sha256 NOT GLOB '*[^0-9a-f]*'
+                        )
+                    ),
+                    workspace_error TEXT,
+                    workspace_created_at TEXT,
+                    workspace_cleaned_at TEXT,
+                    workspace_cleanup_owner TEXT,
+                    workspace_cleanup_expires_at TEXT,
                     execution_status TEXT NOT NULL CHECK (
                         execution_status IN (
                             'queued', 'starting', 'running', 'cancel_requested',
@@ -190,6 +264,8 @@ class RunStore:
 
                 CREATE INDEX IF NOT EXISTS idx_runs_status_created
                     ON runs (execution_status, created_at);
+                CREATE INDEX IF NOT EXISTS idx_runs_workspace_cleanup
+                    ON runs (workspace_status, execution_status, updated_at);
 
                 CREATE TABLE IF NOT EXISTS run_events (
                     event_id TEXT PRIMARY KEY,
@@ -206,7 +282,7 @@ class RunStore:
                 CREATE INDEX IF NOT EXISTS idx_run_events_run_cursor
                     ON run_events (run_id, cursor);
 
-                PRAGMA user_version = 1;
+                PRAGMA user_version = 2;
                 COMMIT;
                 """
             )
@@ -290,13 +366,21 @@ class RunStore:
             },
             "human_decision_ref": row["human_decision_ref"],
             "publication_ref": row["publication_ref"],
+            "workspace": {
+                "status": row["workspace_status"],
+                "relative_path": row["workspace_relative_path"],
+                "manifest_sha256": row["workspace_manifest_sha256"],
+                "created_at": row["workspace_created_at"],
+                "cleaned_at": row["workspace_cleaned_at"],
+                "error": row["workspace_error"],
+            },
             "cancel_requested_at": row["cancel_requested_at"],
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
             "started_at": row["started_at"],
             "completed_at": row["completed_at"],
         }
-
+    
     def find_idempotent_run(self, request: RunCreateRequest) -> dict | None:
         request_payload = {
             "contract_version": request.contract_version,
@@ -324,6 +408,394 @@ class RunStore:
         if existing["request_digest"] != request_digest:
             raise IdempotencyConflict("相同 idempotency_key 已用于不同请求内容")
         return self._public_run(existing)
+
+
+    def get_execution_context(self, run_id: str, worker_id: str) -> dict:
+        with self._connection() as connection:
+            row = self._get_row(connection, run_id)
+            self._require_worker_lease(
+                connection, run_id, worker_id,
+                {"starting", "running", "cancel_requested"},
+            )
+            return {
+                "run": self._public_run(row),
+                "request": json.loads(row["request_json"]),
+                "config_snapshot": json.loads(row["config_snapshot_json"]),
+                "execution_context": (
+                    json.loads(row["execution_context_json"])
+                    if row["execution_context_json"] is not None else None
+                ),
+            }
+
+    def begin_workspace_preparation(
+        self,
+        run_id: str,
+        worker_id: str,
+        *,
+        execution_context: dict,
+        relative_path: str,
+    ) -> dict:
+        expected_path = f"runtime/workspaces/{run_id}"
+        if relative_path != expected_path:
+            raise ValueError("Workspace 相对路径必须由 Run ID 确定")
+        if (
+            not isinstance(execution_context, dict)
+            or execution_context.get("plan_version") != 1
+            or not re.fullmatch(r"[0-9a-f]{40}", str(execution_context.get("skill_commit_sha", "")))
+            or not re.fullmatch(r"[0-9a-f]{40}", str(execution_context.get("wiki_base_commit", "")))
+            or not isinstance(execution_context.get("source_revisions"), dict)
+            or any(
+                not isinstance(binding_id, str)
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", binding_id)
+                or not isinstance(commit, str)
+                or not re.fullmatch(r"[0-9a-f]{40}", commit)
+                for binding_id, commit in execution_context.get("source_revisions", {}).items()
+            )
+            or (
+                execution_context.get("registry_base_commit") is not None
+                and not re.fullmatch(
+                    r"[0-9a-f]{40}",
+                    str(execution_context.get("registry_base_commit")),
+                )
+            )
+        ):
+            raise ValueError("Execution Context 格式或固定 Revision 无效")
+        encoded = json.dumps(
+            execution_context, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        )
+        now = _timestamp()
+        with self._transaction() as connection:
+            row = self._require_worker_lease(
+                connection, run_id, worker_id, {"starting"}
+            )
+            existing = row["execution_context_json"]
+            if existing is not None:
+                if json.loads(existing) != execution_context:
+                    raise RunStateConflict(
+                        "Run 已固定不同的 Execution Context，拒绝重新解析 Revision。",
+                        code="EXECUTION_CONTEXT_CONFLICT",
+                    )
+                if row["workspace_status"] in {"preparing", "ready"}:
+                    return self._public_run(row)
+                raise RunStateConflict(
+                    "Run Workspace 当前状态不允许重新准备。",
+                    code="WORKSPACE_STATE_CONFLICT",
+                )
+            if row["workspace_status"] != "not_created":
+                raise RunStateConflict(
+                    "Run Workspace 已进入其他状态，拒绝重复准备。",
+                    code="WORKSPACE_STATE_CONFLICT",
+                )
+            connection.execute(
+                """
+                UPDATE runs
+                SET execution_context_json = ?, workspace_status = 'preparing',
+                    workspace_relative_path = ?, workspace_created_at = ?,
+                    stage = 'preparing_workspace', workspace_error = NULL,
+                    updated_at = ?
+                WHERE run_id = ?
+                """,
+                (encoded, relative_path, now, now, run_id),
+            )
+            self._append_event(
+                connection,
+                run_id=run_id,
+                event_type="workspace.preparing",
+                stage="preparing_workspace",
+                message="已固定本次 Run 的 Source、Wiki、Skill 和 Registry Revision，正在准备隔离工作区。",
+                created_at=now,
+            )
+            return self._public_run(self._get_row(connection, run_id))
+
+    def mark_workspace_ready(
+        self,
+        run_id: str,
+        worker_id: str,
+        *,
+        relative_path: str,
+        manifest_sha256: str,
+    ) -> dict:
+        if relative_path != f"runtime/workspaces/{run_id}":
+            raise ValueError("Workspace 相对路径必须由 Run ID 确定")
+        if not re.fullmatch(r"[0-9a-f]{64}", manifest_sha256):
+            raise ValueError("Workspace manifest SHA-256 格式无效")
+        now = _timestamp()
+        with self._transaction() as connection:
+            row = self._require_worker_lease(
+                connection, run_id, worker_id, {"starting"}
+            )
+            if row["workspace_status"] == "ready":
+                if (
+                    row["workspace_relative_path"] == relative_path
+                    and row["workspace_manifest_sha256"] == manifest_sha256
+                ):
+                    return self._public_run(row)
+                raise RunStateConflict(
+                    "Workspace 已就绪但引用不一致，拒绝覆盖。",
+                    code="WORKSPACE_REFERENCE_CONFLICT",
+                )
+            if row["workspace_status"] != "preparing":
+                raise RunStateConflict(
+                    "Workspace 尚未进入准备状态。",
+                    code="WORKSPACE_STATE_CONFLICT",
+                )
+            connection.execute(
+                """
+                UPDATE runs
+                SET workspace_status = 'ready', workspace_relative_path = ?,
+                    workspace_manifest_sha256 = ?, stage = 'workspace_ready',
+                    workspace_error = NULL, updated_at = ?
+                WHERE run_id = ?
+                """,
+                (relative_path, manifest_sha256, now, run_id),
+            )
+            self._append_event(
+                connection,
+                run_id=run_id,
+                event_type="workspace.ready",
+                stage="workspace_ready",
+                message="隔离工作区已创建并完成固定版本校验。",
+                created_at=now,
+            )
+            return self._public_run(self._get_row(connection, run_id))
+
+    def mark_workspace_failed(
+        self, run_id: str, worker_id: str, *, message: str
+    ) -> dict:
+        if not message.strip() or len(message) > 500:
+            raise ValueError("message 必须为 1 到 500 个字符")
+        now = _timestamp()
+        with self._transaction() as connection:
+            row = self._require_worker_lease(
+                connection, run_id, worker_id, {"starting"}
+            )
+            if row["workspace_status"] not in {"preparing", "failed"}:
+                raise RunStateConflict(
+                    "当前 Workspace 状态不能标记为准备失败。",
+                    code="WORKSPACE_STATE_CONFLICT",
+                )
+            connection.execute(
+                """
+                UPDATE runs
+                SET workspace_status = 'failed', workspace_error = ?, updated_at = ?
+                WHERE run_id = ?
+                """,
+                (message, now, run_id),
+            )
+            self._append_event(
+                connection,
+                run_id=run_id,
+                event_type="workspace.failed",
+                stage="workspace_failed",
+                message=message,
+                level="error",
+                created_at=now,
+            )
+            return self._public_run(self._get_row(connection, run_id))
+
+    def claim_interrupted_run(
+        self,
+        run_id: str,
+        worker_id: str,
+        *,
+        lease_seconds: int = 30,
+    ) -> dict:
+        if not _WORKER_ID_RE.fullmatch(worker_id):
+            raise ValueError("worker_id 格式无效")
+        if not 5 <= lease_seconds <= 3600:
+            raise ValueError("lease_seconds 必须在 5 到 3600 秒之间")
+        now_dt = _now()
+        now = _timestamp(now_dt)
+        expires = _timestamp(now_dt + timedelta(seconds=lease_seconds))
+        with self._transaction() as connection:
+            row = self._get_row(connection, run_id)
+            if (
+                row["execution_status"] != "interrupted"
+                or row["workspace_status"] != "ready"
+                or row["workspace_manifest_sha256"] is None
+                or row["execution_context_json"] is None
+            ):
+                raise RunStateConflict(
+                    "只有具有完整、已登记 Workspace 的中断 Run 才能恢复。",
+                    code="RUN_NOT_RECOVERABLE",
+                )
+            connection.execute(
+                """
+                UPDATE runs
+                SET execution_status = 'starting', stage = 'recovery_check',
+                    outcome = NULL, completed_at = NULL,
+                    lease_owner = ?, lease_expires_at = ?, updated_at = ?
+                WHERE run_id = ? AND execution_status = 'interrupted'
+                """,
+                (worker_id, expires, now, run_id),
+            )
+            self._append_event(
+                connection,
+                run_id=run_id,
+                event_type="run.recovery_claimed",
+                stage="recovery_check",
+                message="Runner 正在验证中断前的 Workspace 和固定 Revision。",
+                created_at=now,
+            )
+            return self._public_run(self._get_row(connection, run_id))
+
+    @staticmethod
+    def _require_cleanup_lease(
+        row: sqlite3.Row,
+        cleanup_owner: str,
+    ) -> None:
+        expires = row["workspace_cleanup_expires_at"]
+        if (
+            row["workspace_status"] != "cleaning"
+            or row["workspace_cleanup_owner"] != cleanup_owner
+            or expires is None
+            or expires <= _timestamp()
+        ):
+            raise RunStateConflict(
+                "Workspace 清理租约已失效。",
+                code="WORKSPACE_CLEANUP_LEASE_LOST",
+            )
+
+    def claim_next_workspace_cleanup(
+        self,
+        cleanup_owner: str,
+        *,
+        lease_seconds: int = 300,
+    ) -> dict | None:
+        if not _WORKER_ID_RE.fullmatch(cleanup_owner):
+            raise ValueError("cleanup_owner 格式无效")
+        if not 5 <= lease_seconds <= 3600:
+            raise ValueError("lease_seconds 必须在 5 到 3600 秒之间")
+        now_dt = _now()
+        now = _timestamp(now_dt)
+        expires = _timestamp(now_dt + timedelta(seconds=lease_seconds))
+        with self._transaction() as connection:
+            row = connection.execute(
+                """
+                SELECT * FROM runs
+                WHERE execution_status IN ('completed', 'failed', 'cancelled')
+                  AND workspace_status IN ('cleanup_pending', 'cleaning')
+                  AND (
+                    workspace_status = 'cleanup_pending'
+                    OR workspace_cleanup_expires_at IS NULL
+                    OR workspace_cleanup_expires_at <= ?
+                  )
+                ORDER BY completed_at ASC, run_id ASC
+                LIMIT 1
+                """,
+                (now,),
+            ).fetchone()
+            if row is None:
+                return None
+            connection.execute(
+                """
+                UPDATE runs
+                SET workspace_status = 'cleaning',
+                    workspace_cleanup_owner = ?,
+                    workspace_cleanup_expires_at = ?,
+                    updated_at = ?
+                WHERE run_id = ?
+                """,
+                (cleanup_owner, expires, now, row["run_id"]),
+            )
+            self._append_event(
+                connection,
+                run_id=row["run_id"],
+                event_type="workspace.cleanup_started",
+                stage="workspace_cleanup",
+                message="Run 已结束，正在清理其隔离工作区。",
+                created_at=now,
+            )
+            updated = self._get_row(connection, row["run_id"])
+            return {
+                "run_id": updated["run_id"],
+                "relative_path": updated["workspace_relative_path"],
+                "manifest_sha256": updated["workspace_manifest_sha256"],
+            }
+
+    def heartbeat_workspace_cleanup(
+        self,
+        run_id: str,
+        cleanup_owner: str,
+        *,
+        lease_seconds: int = 300,
+    ) -> dict:
+        if not 5 <= lease_seconds <= 3600:
+            raise ValueError("lease_seconds 必须在 5 到 3600 秒之间")
+        now_dt = _now()
+        now = _timestamp(now_dt)
+        expires = _timestamp(now_dt + timedelta(seconds=lease_seconds))
+        with self._transaction() as connection:
+            row = self._get_row(connection, run_id)
+            self._require_cleanup_lease(row, cleanup_owner)
+            connection.execute(
+                """
+                UPDATE runs
+                SET workspace_cleanup_expires_at = ?, updated_at = ?
+                WHERE run_id = ?
+                """,
+                (expires, now, run_id),
+            )
+            return self._public_run(self._get_row(connection, run_id))
+
+    def mark_workspace_cleaned(self, run_id: str, cleanup_owner: str) -> dict:
+        now = _timestamp()
+        with self._transaction() as connection:
+            row = self._get_row(connection, run_id)
+            self._require_cleanup_lease(row, cleanup_owner)
+            connection.execute(
+                """
+                UPDATE runs
+                SET workspace_status = 'cleaned', workspace_cleaned_at = ?,
+                    workspace_error = NULL, workspace_cleanup_owner = NULL,
+                    workspace_cleanup_expires_at = NULL, updated_at = ?
+                WHERE run_id = ?
+                """,
+                (now, now, run_id),
+            )
+            self._append_event(
+                connection,
+                run_id=run_id,
+                event_type="workspace.cleaned",
+                stage="workspace_cleaned",
+                message="Run 隔离工作区已清理。",
+                created_at=now,
+            )
+            return self._public_run(self._get_row(connection, run_id))
+
+    def release_workspace_cleanup(
+        self,
+        run_id: str,
+        cleanup_owner: str,
+        *,
+        message: str,
+    ) -> dict:
+        if not message.strip() or len(message) > 500:
+            raise ValueError("message 必须为 1 到 500 个字符")
+        now = _timestamp()
+        with self._transaction() as connection:
+            row = self._get_row(connection, run_id)
+            self._require_cleanup_lease(row, cleanup_owner)
+            connection.execute(
+                """
+                UPDATE runs
+                SET workspace_status = 'cleanup_pending', workspace_error = ?,
+                    workspace_cleanup_owner = NULL,
+                    workspace_cleanup_expires_at = NULL, updated_at = ?
+                WHERE run_id = ?
+                """,
+                (message, now, run_id),
+            )
+            self._append_event(
+                connection,
+                run_id=run_id,
+                event_type="workspace.cleanup_deferred",
+                stage="workspace_cleanup",
+                message=message,
+                level="warning",
+                created_at=now,
+            )
+            return self._public_run(self._get_row(connection, run_id))
 
     def create_run(
         self,
@@ -484,7 +956,13 @@ class RunStore:
                 )
             return self._public_run(self._get_row(connection, run_id))
 
-    def claim_next_run(self, worker_id: str, *, lease_seconds: int = 30) -> dict | None:
+    def claim_next_run(
+        self,
+        worker_id: str,
+        *,
+        lease_seconds: int = 30,
+        supported_operations: set[str] | None = None,
+    ) -> dict | None:
         if not _WORKER_ID_RE.fullmatch(worker_id):
             raise ValueError("worker_id 格式无效")
         if not 5 <= lease_seconds <= 3600:
@@ -492,15 +970,32 @@ class RunStore:
         now_dt = _now()
         now = _timestamp(now_dt)
         expires = _timestamp(now_dt + timedelta(seconds=lease_seconds))
+        if supported_operations is not None:
+            allowed_operations = {"init", "query", "ingest", "update", "lint"}
+            if not supported_operations or not supported_operations.issubset(allowed_operations):
+                raise ValueError("supported_operations 必须是非空的合法 operation 集合")
         with self._transaction() as connection:
-            row = connection.execute(
-                """
-                SELECT * FROM runs
-                WHERE execution_status = 'queued'
-                ORDER BY created_at ASC, run_id ASC
-                LIMIT 1
-                """
-            ).fetchone()
+            if supported_operations is None:
+                row = connection.execute(
+                    """
+                    SELECT * FROM runs
+                    WHERE execution_status = 'queued'
+                    ORDER BY created_at ASC, run_id ASC
+                    LIMIT 1
+                    """
+                ).fetchone()
+            else:
+                placeholders = ",".join("?" for _ in supported_operations)
+                row = connection.execute(
+                    f"""
+                    SELECT * FROM runs
+                    WHERE execution_status = 'queued'
+                      AND operation IN ({placeholders})
+                    ORDER BY created_at ASC, run_id ASC
+                    LIMIT 1
+                    """,
+                    tuple(sorted(supported_operations)),
+                ).fetchone()
             if row is None:
                 return None
             run_id = row["run_id"]
@@ -641,6 +1136,9 @@ class RunStore:
                 UPDATE runs
                 SET execution_status = 'completed', stage = 'finished',
                     outcome = ?, updated_at = ?, completed_at = ?,
+                    workspace_status = CASE
+                        WHEN workspace_status IN ('preparing', 'ready', 'failed')
+                        THEN 'cleanup_pending' ELSE workspace_status END,
                     lease_owner = NULL, lease_expires_at = NULL
                 WHERE run_id = ?
                 """,
@@ -673,6 +1171,9 @@ class RunStore:
                 UPDATE runs
                 SET execution_status = 'failed', stage = 'failed', outcome = 'FAIL',
                     updated_at = ?, completed_at = ?,
+                    workspace_status = CASE
+                        WHEN workspace_status IN ('preparing', 'ready', 'failed')
+                        THEN 'cleanup_pending' ELSE workspace_status END,
                     lease_owner = NULL, lease_expires_at = NULL
                 WHERE run_id = ?
                 """,
@@ -700,6 +1201,9 @@ class RunStore:
                 UPDATE runs
                 SET execution_status = 'cancelled', stage = 'cancelled',
                     updated_at = ?, completed_at = ?,
+                    workspace_status = CASE
+                        WHEN workspace_status IN ('preparing', 'ready', 'failed')
+                        THEN 'cleanup_pending' ELSE workspace_status END,
                     lease_owner = NULL, lease_expires_at = NULL
                 WHERE run_id = ?
                 """,

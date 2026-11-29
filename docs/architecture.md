@@ -724,13 +724,14 @@ Backend 收到该发布确认后，必须先验证同一 Binding 的 approve、�
 | 页面溯源 | Markdown、Claims / Evidence、Source ID、Revision ID 和原生 Locator |
 | 全文搜索 | 基于已验证快照的 SQLite FTS5 trigram 索引及字面扫描回退 |
 | 页面关系图 | 基于 CommonMark AST 的内部 Markdown 链接提取和有界图遍历 |
-| Run Control Plane | SQLite Run Store、幂等创建、状态查询、cursor 事件、取消请求和执行租约；当前不启动 Agent |
-| Workspace Manager | Run 级 detached Git Worktree、固定 commit、manifest 和受控清理；尚未接入 Worker |
+| Run Control Plane | SQLite Run Store schema v2、幂等创建、状态查询、cursor 事件、取消请求、执行租约及 Workspace 引用 / 清理租约 |
+| Workspace Manager | Run 级 detached Git Worktree、固定 commit、manifest 校验、恢复和受控清理 |
+| RunWorkspaceCoordinator | 串联 Claim、Execution Context 固定、Workspace 准备 / 恢复、终态清理；当前尚无常驻 Worker 调用 |
 | 前端交互 | Knowledge Base 管理、Reader、搜索和关系图 |
 
 ### 12.2 尚未实现
 
-- Workspace Manager 与 Run Worker 的自动衔接、强制 OS sandbox、Agent Host 执行集成；当前 Run 只排队，不执行 Skill；
+- 常驻 Run Worker、强制 OS sandbox、Agent Host 执行集成；当前 Run API 仍只排队，不执行 Skill；
 - 基于上游 wiki-query Skill 的 AI 问答及 Evidence 跳转；
 - Ingest / Update / Lint 任务执行、候选 Diff 和审核报告展示；
 - 精确快照绑定的人工决策、独立发布授权和 Publication 恢复界面；
@@ -766,7 +767,7 @@ Workflow Runner 的执行边界、Run 状态、工作区隔离、事件、恢复
 
 1. Agent Host 的集成方式，以及 Runner 是独立进程还是 Backend 管理的本地服务；
 2. Backend 与 Runner 的 IPC / HTTP 通信协议；
-3. Run / 事件已使用 SQLite 持久化；剩余决策是 Worker 租约恢复策略、任务产物存储和跨进程执行恢复；
+3. Run / 事件、固定 Execution Context 和 Workspace 引用已使用 SQLite 持久化；剩余决策是常驻 Worker 的进程管理、任务产物存储和 Agent Host 跨进程执行恢复；
 4. 本地单用户模式与未来多用户身份认证的实现方式；
 5. 日志 / 事件采用轮询、SSE 或其他传输方式。
 

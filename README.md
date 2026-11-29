@@ -15,7 +15,8 @@ Web 负责知识库配置、已发布知识的阅读与检索，以及后续工�
 - **全文搜索**：基于 SQLite FTS5 trigram 建立快照绑定索引；不支持 trigram 的 SQLite 环境回退到字面子串扫描。
 - **页面关系图**：基于 Markdown CommonMark AST 提取内部页面链接，支持入链、出链、双向和有界深度导航。
 - **Run Control Plane**：基于 SQLite 持久化 Run，支持幂等创建、事件游标、状态查询和取消；当前只管理任务，不启动 Agent。
-- **Workspace Manager**：按 Run 创建固定 commit 的隔离 Git Worktree；Source / Skill 以只读权限位准备，Wiki / Registry 候选独立可写，并通过 Run manifest 管理清理。
+- **Workspace Manager**：按 Run 创建固定 commit 的隔离 Git Worktree；Source / Skill 以只读权限位准备，Wiki / Registry 候选独立可写，并通过 manifest 校验和清理。
+- **Run / Workspace 生命周期协调**：Run Claim 后固定 Revision、创建 Workspace、将相对路径和 manifest 摘要持久化到 SQLite；支持中断后验证复用，以及终态清理队列。
 - **安全与一致性**：Reader、搜索和图谱共用 Published Snapshot；Markdown 不启用原始 HTML，并经过 sanitize 过滤。
 - **自动化检查**：提供后端测试、前端 TypeScript 检查、生产构建和 GitHub Actions CI。
 
@@ -23,7 +24,7 @@ Web 负责知识库配置、已发布知识的阅读与检索，以及后续工�
 
 - 基于上游 wiki-query Skill 的 AI 问答及 Evidence 跳转。
 - Source 文件内容和行级预览、图片资产预览。
-- Workspace Manager 已提供可调用的工作区准备 / 清理模块，但尚未接入 Run Worker；Runner Worker 和 Agent Host 尚未实现，创建的 Run 仍保持 queued。
+- 当前尚无后台 Worker 消费 Run 队列，API 创建的 Run 仍保持 queued；RunWorkspaceCoordinator 已提供 Worker 可调用的 Claim / Workspace / Recovery / Cleanup 生命周期入口，但尚未由常驻 Worker 自动驱动。Agent Host 和 Skill 执行尚未实现。
 - Ingest、Update、Lint 的实际 Skill 执行，以及候选 Diff、人工审核、批准和独立发布的 Web 工作流界面。
 
 ## 技术栈
@@ -51,6 +52,7 @@ Web 负责知识库配置、已发布知识的阅读与检索，以及后续工�
 │   │   ├── run_models.py      # Run 请求与输入契约
 │   │   ├── run_store.py       # SQLite Run Store 与状态 / 事件管理
 │   │   ├── workspace.py       # Run 隔离 Git Worktree 管理
+│   │   ├── run_workspace.py   # Run Claim、Workspace、恢复与清理协调
 │   │   └── main.py            # FastAPI 路由
 │   └── tests/
 ├── frontend/
@@ -80,6 +82,7 @@ engineering-wiki/
 │   ├── qnx-wiki/
 │   └── qnx-wiki-records/
 └── runtime/
+    ├── workspaces/            # 按 Run 隔离的临时 Git Worktree
     ├── config/
     │   └── knowledge-bases.yaml
     └── state/
@@ -190,7 +193,7 @@ npm run dev
 | GET /api/v1/runs/{run_id}/events | 按 cursor 读取 Run 事件 |
 | POST /api/v1/runs/{run_id}/cancel | 取消排队任务或请求协作式取消 |
 
-Run Control Plane 将数据保存在授权工作区的 `runtime/state/runs.sqlite3`（POSIX 环境下数据库文件权限为 0600）。当前版本尚未接入 Runner / Agent Host：新任务会保持 `queued`，API 会明确返回这一限制；排队任务可立即取消，运行中的任务取消则需要 Runner 在安全检查点确认。Workspace Manager 当前是后端内部模块，尚未由 Run Worker 自动调用。人工决策和 Publication 接口尚未实现。
+Run Control Plane 将数据保存在授权工作区的 `runtime/state/runs.sqlite3`（POSIX 环境下数据库文件权限为 0600，当前 schema version 2）。`RunWorkspaceCoordinator` 已提供 Worker 内部调用入口：Claim 后固定 Revision 并准备 Workspace，SQLite 记录相对路径和 manifest SHA-256；中断恢复会校验原 Workspace，不重新解析分支；Run 终态后通过独立清理租约回收工作区。当前尚无后台 Worker 消费队列，因此 API 新建任务仍保持 `queued` 并返回 `runner_available: false`；Lint 暂不由 Workspace Coordinator Claim，因为它必须绑定已冻结候选。人工决策和 Publication 接口尚未实现。
 
 ## 测试与构建
 
