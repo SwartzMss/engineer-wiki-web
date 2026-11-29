@@ -37,26 +37,35 @@ engineering-wiki/
     └── product-a-wiki/      # 独立 Git 仓库，包含 wiki/
 ```
 
-Web 后端按知识库配置解析来源仓库、目标 Wiki 和 Skill 版本。本地布局里的这些目录都是独立检出的仓库，通过路径配置关联。后台执行器需要能访问对应目录、固定的 Git commit，以及验证发布状态所需的记录 Registry。搜索和图谱索引可从已发布知识重建。
+Web 后端按知识库配置解析来源仓库、目标 Wiki 和 Skill 版本。本地布局里的这些目录都是独立检出的仓库，通过路径配置关联。当前可执行 Source Adapter 为 Git；纯文档知识库也应以 Git 仓库提供文档来源，独立非 Git 来源尚未接入。后台执行器需要能访问对应目录、固定的 Git commit，以及验证发布状态所需的记录 Registry。搜索和图谱索引可从已验证的发布快照重建。
 
 ## Web 如何使用 Skill
 
 ```mermaid
 flowchart LR
     UI[浏览器] --> API[Web 后端]
-    API --> Wiki[已发布 Wiki]
+    API --> Wiki[已验证的发布快照]
     API --> Agent[后台 Agent 执行器]
     Skill[固定版本的 Skill 包] --> Agent
-    Source[固定版本的代码和文档] --> Agent
+    Source[固定版本的 Git 来源] --> Agent
     Wiki --> Agent
     Agent --> Candidate[候选更新]
-    Candidate --> Review[检查、人工批准和发布]
-    Review --> Wiki
+    Candidate --> Lint[wiki-lint]
+    Lint --> Human[人工批准]
+    Human --> Auth[显式发布授权]
+    Auth --> Publish[发布执行与回执验证]
+    Publish --> Wiki
+    Registry[外部 Records Registry] <--> Agent
+    Registry --> API
 ```
 
-浏览器通过后端提交请求。问答任务调用 `wiki-query`，默认只读。入库和更新任务调用 `wiki-ingest` 或 `wiki-update`，在知识仓库中产生候选变更，并按 Skill 的流程检查、审核和发布。Web 的阅读、图谱和检索以已发布的 Wiki 快照为准。
+浏览器通过后端提交请求。问答任务调用 `wiki-query`，默认只读。入库和更新任务调用 `wiki-ingest` 或 `wiki-update` 产生候选，再对冻结候选执行 `wiki-lint`。AI Review PASS 后仍需人工批准；批准与显式发布授权分离。发布后还要验证 Registry 回执和目标 Git 历史，Reader 才会将新知识纳入发布快照。Web 的阅读、图谱和搜索以同一个已验证发布快照为准。
 
 首个接入案例计划使用 `QNX_Wiki/raw/` 中的一组 QNX SDP 8.0 文档，打通入库、阅读、页面关系、带原文引用的问答和更新流程。
+
+## 架构设计
+
+- [总体架构与接口契约](docs/architecture.md)
 
 ## 相关仓库
 
