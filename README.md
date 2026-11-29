@@ -14,6 +14,7 @@ Web 负责知识库配置、已发布知识的阅读与检索，以及后续工�
 - **知识溯源展示**：展示 Markdown 页面、Claims、Evidence、Source ID、Revision ID 和原生 Locator；页面内部链接只允许跳转到当前可见快照。
 - **全文搜索**：基于 SQLite FTS5 trigram 建立快照绑定索引；不支持 trigram 的 SQLite 环境回退到字面子串扫描。
 - **页面关系图**：基于 Markdown CommonMark AST 提取内部页面链接，支持入链、出链、双向和有界深度导航。
+- **Run Control Plane**：基于 SQLite 持久化 Run，支持幂等创建、事件游标、状态查询和取消；当前只管理任务，不启动 Agent。
 - **安全与一致性**：Reader、搜索和图谱共用 Published Snapshot；Markdown 不启用原始 HTML，并经过 sanitize 过滤。
 - **自动化检查**：提供后端测试、前端 TypeScript 检查、生产构建和 GitHub Actions CI。
 
@@ -21,8 +22,8 @@ Web 负责知识库配置、已发布知识的阅读与检索，以及后续工�
 
 - 基于上游 wiki-query Skill 的 AI 问答及 Evidence 跳转。
 - Source 文件内容和行级预览、图片资产预览。
-- Workflow Runner / Agent Host 集成及任务生命周期管理。
-- Ingest、Update、Lint、人工审核、批准和独立发布的 Web 工作流界面。
+- Workspace Manager、Runner Worker 和 Agent Host 集成；当前创建的 Run 保持 queued，不会自动执行。
+- Ingest、Update、Lint 的实际 Skill 执行，以及候选 Diff、人工审核、批准和独立发布的 Web 工作流界面。
 
 ## 技术栈
 
@@ -46,6 +47,8 @@ Web 负责知识库配置、已发布知识的阅读与检索，以及后续工�
 │   │   ├── reader.py          # Published Snapshot 校验与页面读取
 │   │   ├── search.py          # 快照绑定全文搜索
 │   │   ├── graph.py           # Markdown 页面关系提取与图谱
+│   │   ├── run_models.py      # Run 请求与输入契约
+│   │   ├── run_store.py       # SQLite Run Store 与状态 / 事件管理
 │   │   └── main.py            # FastAPI 路由
 │   └── tests/
 ├── frontend/
@@ -75,8 +78,10 @@ engineering-wiki/
 │   ├── qnx-wiki/
 │   └── qnx-wiki-records/
 └── runtime/
-    └── config/
-        └── knowledge-bases.yaml
+    ├── config/
+    │   └── knowledge-bases.yaml
+    └── state/
+        └── runs.sqlite3
 ~~~
 
 目录名和布局可以不同，实际关联由配置文件决定。Source、Wiki、Skill 和 Registry 的路径必须是相对于授权工作区根目录的路径。
@@ -167,7 +172,7 @@ npm run dev
 
 浏览器打开 http://127.0.0.1:5173。Vite 开发服务器会将 /api 请求代理到 http://127.0.0.1:8000。后端 API 文档位于 http://127.0.0.1:8000/docs。
 
-## 当前只读 API
+## 当前 API
 
 | 方法与路径 | 用途 |
 |---|---|
@@ -178,8 +183,12 @@ npm run dev
 | GET /api/v1/knowledge-bases/{knowledge_base_id}/pages/{page_id} | 已发布页面正文与溯源信息 |
 | GET /api/v1/knowledge-bases/{knowledge_base_id}/search | 当前快照全文搜索 |
 | GET /api/v1/knowledge-bases/{knowledge_base_id}/graph | 当前快照页面关系图 |
+| POST /api/v1/runs | 创建 Run（仅持久化，不执行 Skill） |
+| GET /api/v1/runs/{run_id} | 查询 Run 状态 |
+| GET /api/v1/runs/{run_id}/events | 按 cursor 读取 Run 事件 |
+| POST /api/v1/runs/{run_id}/cancel | 取消排队任务或请求协作式取消 |
 
-当前 API 以只读能力为主，尚未提供 Run 创建、任务事件、人工决策或 Publication 写接口。
+Run Control Plane 将数据保存在授权工作区的 `runtime/state/runs.sqlite3`（POSIX 环境下数据库文件权限为 0600）。当前版本尚未接入 Runner / Agent Host：新任务会保持 `queued`，API 会明确返回这一限制；排队任务可立即取消，运行中的任务取消则需要 Runner 在安全检查点确认。人工决策和 Publication 接口尚未实现。
 
 ## 测试与构建
 
@@ -216,6 +225,6 @@ npm run build 会先执行 TypeScript 检查，再生成生产构建产物。
 
 ## 后续路线
 
-下一阶段建议先建立受控 Workflow Runner / Agent Host 执行边界，再接入上游 wiki-query，实现带 Evidence 引用的 AI 问答；随后逐步实现 Ingest、Update、Lint、人工审核和独立发布工作流。
+下一阶段先实现 Workspace Manager，再验证 Agent Host Adapter；随后接入上游 wiki-query，实现带 Evidence 引用的 AI 问答，并逐步实现 Ingest、Update、Lint、人工审核和独立发布工作流。
 
-当前版本不包含 Agent Runner、RAG、Embedding 或向量数据库。
+当前版本尚未执行 Agent Skill，不包含 RAG、Embedding 或向量数据库。

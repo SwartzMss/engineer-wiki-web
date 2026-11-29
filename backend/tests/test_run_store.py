@@ -1,4 +1,6 @@
 from datetime import datetime, timedelta, timezone
+import os
+import stat
 
 import pytest
 
@@ -154,3 +156,11 @@ def test_run_store_rejects_workspace_symlink_escape(tmp_path):
 
     with pytest.raises(RunStoreError):
         RunStore.for_workspace(workspace)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file mode assertion")
+def test_run_store_database_permissions_are_private(tmp_path):
+    database = tmp_path / "runs.sqlite3"
+    RunStore(database)
+
+    assert stat.S_IMODE(database.stat().st_mode) == 0o600

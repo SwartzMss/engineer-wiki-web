@@ -491,15 +491,15 @@ Runner 的执行生命周期、Agent Host Adapter、Run Store、工作区隔离�
 | GET /api/v1/knowledge-bases/{knowledge_base_id}/search?q=... | 全文搜索 | SQLite 派生索引；支持 limit / offset、page_type、content_status、source_id；分页绑定 snapshot_id | 已实现 |
 | GET /api/v1/knowledge-bases/{knowledge_base_id}/graph | 获取页面交叉引用图 | 仅包含当前快照可见页面和可解析 Markdown 内部链接；支持中心页面、方向和深度 | 已实现 |
 | GET /api/v1/changes/{change_id} | 读取候选审核摘要 | 返回 Change Set、Binding、Diff 和 Lint Report 的已验证引用 | 待实现 |
-| POST /api/v1/runs | 创建 Init / Query / Ingest / Update / Lint 任务 | 校验操作类型和任务输入；返回 run_id | 待实现 |
-| GET /api/v1/runs/{run_id} | 查询任务状态和结果摘要 | 同时展示 Runner 状态、Run outcome 和上游 Change 状态 | 待实现 |
-| GET /api/v1/runs/{run_id}/events?cursor=... | 读取增量事件 / 日志引用 | 使用单调递增 cursor；不要求固定 SSE / WebSocket | 待实现 |
+| POST /api/v1/runs | 创建 Init / Query / Ingest / Update / Lint 任务 | 校验输入、Source Binding 引用并幂等持久化；当前不执行 Skill | 已实现（仅 Control Plane） |
+| GET /api/v1/runs/{run_id} | 查询任务状态和结果摘要 | 返回 Runner 生命周期、Run outcome、Review 和上游 Change 引用 | 已实现 |
+| GET /api/v1/runs/{run_id}/events?cursor=... | 读取增量事件 / 日志引用 | SQLite 追加事件；单调递增 cursor，支持 limit 分页 | 已实现 |
 | GET /api/v1/artifacts/{artifact_id} | 读取已授权任务产物 | 校验所属用户、Knowledge Base、Registry 和摘要 | 待实现 |
-| POST /api/v1/runs/{run_id}/cancel | 请求取消任务 | 协作式取消，不承诺回滚已发生的副作用 | 待实现 |
+| POST /api/v1/runs/{run_id}/cancel | 请求取消任务 | queued 任务立即取消；starting / running 任务记录协作式取消请求 | 已实现 |
 | POST /api/v1/changes/{change_id}/decisions | 记录人工决策 | 必须绑定精确 Binding、Lint Report 和候选范围 | 待实现 |
 | POST /api/v1/publications | 发起独立发布操作 | 必须有已验证 approve、Publication Plan 和明确授权 | 待实现 |
 
-当前实际暴露的只读路由以本表“已实现”项为准；其余条目是目标接口契约，不代表后端已经提供对应能力。
+Run 相关接口当前仅实现 Control Plane：持久化请求、幂等、状态 / 事件读取和取消请求。尚无 Runner Worker 或 Agent Host，因此新建 Run 保持 queued，不会调用任何 Skill。人工决策、产物读取和 Publication 接口仍未实现。
 
 ### 9.3 创建任务请求
 
@@ -523,9 +523,9 @@ Runner 的执行生命周期、Agent Host Adapter、Run Store、工作区隔离�
 }
 ~~~
 
-Backend 根据 knowledge_base_id 解析授权路径、Source ID、revision selector、Wiki 目标、Registry 和 Skill commit。客户端不能通过请求体覆盖这些配置，也不能指定任意 Agent 命令。
+Backend 根据 knowledge_base_id 读取服务端 Knowledge Base 配置，并将配置快照与 Run 请求一起持久化；客户端不能通过请求体覆盖 Source、Wiki、Registry、Skill 配置，也不能指定任意 Agent 命令。当前 Control Plane 尚不解析 Git Revision、不创建 Worktree，也不调用 Skill；这些步骤由后续 Runner / Workspace Manager 在执行前完成。
 
-Runner 接收的是解析后的执行上下文，至少包含：
+未来 Runner 接收的是解析后的执行上下文，至少包含：
 
 - run_id、knowledge_base_id、operation 和请求摘要；
 - 固定的 Skill repository + commit SHA；
@@ -640,7 +640,7 @@ reviewer 和时间戳由 Backend 根据已认证用户和服务端时钟写入�
 }
 ~~~
 
-Backend 收到该发布确认后，必须先验证同一 Binding 的 approve、已绑定 Publication Plan 和目标信息，再以当前认证用户、服务端时间、精确候选 / 计划 / 目标和预期起始 commit 创建不可变的 publication authorization 记录。Backend 随后把生成的 publication_authorization_ref 传给 Runner.publish；发布响应应返回该授权引用、Publication ID 和进度记录引用。不得用一个可由浏览器任意设置的 authorized: true 布尔值代替授权记录。
+Backend 收到该发布确认后，必须先验证同一 Binding 的 approve、已绑定 Publication Plan 和目标信息，再以当前认证用户、服务端时间、精确候选 / 计划 / 目标和预期起始 commit 创建不可变的 publication authorization 记录。Backend 随后把生成的 publication_authorization_ref 传给 Runner.publish；发布响应应返回该授权引用、Publication ID 和进度记录引用。不得用一个可由浏览器任意设置的 authorized: true 布尔值代替授权记录。该接口当前尚未实现。
 
 ### 9.7 错误语义
 
@@ -729,7 +729,7 @@ Backend 收到该发布确认后，必须先验证同一 Binding 的 approve、�
 
 ### 12.2 尚未实现
 
-- Workflow Runner / Agent Host 的执行集成和持久化任务生命周期；
+- Workspace Manager、Runner Worker 和 Agent Host 的执行集成；当前 Run 只排队，不执行 Skill；
 - 基于上游 wiki-query Skill 的 AI 问答及 Evidence 跳转；
 - Ingest / Update / Lint 任务执行、候选 Diff 和审核报告展示；
 - 精确快照绑定的人工决策、独立发布授权和 Publication 恢复界面；

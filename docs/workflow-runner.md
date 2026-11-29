@@ -181,7 +181,7 @@ Run Store 必须在启动外部执行前持久化任务和幂等信息，并持�
 
 ### 11.1 已实现：Run Control Plane
 
-- SQLite Run Store 位于授权工作区的 `runtime/state/runs.sqlite3`，使用 schema version 1；不支持的版本或不完整数据库结构会失败关闭。
+- SQLite Run Store 位于授权工作区的 `runtime/state/runs.sqlite3`，使用 schema version 1；POSIX 环境下数据库文件权限限制为 0600；不支持的版本或不完整数据库结构会失败关闭。
 - `POST /api/v1/runs` 校验 operation-specific input、Knowledge Base 存在性和 Source Binding 引用，并保存请求及提交时的 Knowledge Base 配置快照。
 - 同一 Knowledge Base 下，相同幂等键和请求摘要返回原 Run；相同幂等键对应不同请求时返回 `IDEMPOTENCY_CONFLICT`。
 - `GET /api/v1/runs/{run_id}` 查询 Run；事件接口使用每个 Run 独立的递增 cursor 和 limit 分页。

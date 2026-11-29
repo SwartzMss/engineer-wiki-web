@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import sqlite3
 import uuid
@@ -105,6 +106,7 @@ class RunStore:
             if self.database_path.exists() and not self.database_path.is_file():
                 raise RunStoreError("Run Store 数据库路径不是普通文件")
             self._initialize()
+            os.chmod(self.database_path, 0o600)
         except RunStoreError:
             raise
         except (OSError, sqlite3.Error) as error:
