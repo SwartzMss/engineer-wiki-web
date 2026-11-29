@@ -122,3 +122,27 @@ export interface WikiPage extends WikiPageSummary {
   evidence: EvidenceView[];
   source_revisions: Array<{ source_id: string; revision_id: string }>;
 }
+
+
+export interface SearchResult {
+  page_id: string;
+  title: string;
+  page_type: string;
+  path: string;
+  content_status: 'accepted' | 'stale';
+  change_id: string;
+  snippet: string;
+  matched_fields: Array<'title' | 'claims' | 'body' | 'evidence'>;
+  source_ids: string[];
+}
+
+export interface SearchResponse {
+  knowledge_base_id: string;
+  snapshot_id: string;
+  wiki_commit_sha: string;
+  query: string;
+  total: number;
+  limit: number;
+  offset: number;
+  results: SearchResult[];
+}

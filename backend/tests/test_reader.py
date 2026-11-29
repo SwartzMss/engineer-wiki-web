@@ -6,7 +6,13 @@ import yaml
 import pytest
 
 from engineer_wiki_web.models import KnowledgeBase
-from engineer_wiki_web.reader import ReaderError, _safe_relative_path, read_published_page, read_published_snapshot
+from engineer_wiki_web.reader import (
+    ReaderError,
+    _safe_relative_path,
+    load_published_snapshot_data,
+    read_published_page,
+    read_published_snapshot,
+)
 
 
 def _git(path: Path, *args: str) -> str:
@@ -475,3 +481,31 @@ def test_reader_rejects_candidate_patch_that_does_not_match_content_commit(tmp_p
     assert snapshot["page_count"] == 0
     assert snapshot["hidden_page_count"] == 1
     assert any("patch 摘要" in warning["message"] for warning in snapshot["warnings"])
+
+
+
+def test_reader_internal_snapshot_data_is_not_exposed_by_public_snapshot(tmp_path: Path):
+    workspace, kb, _ = _make_workspace(tmp_path)
+
+    internal = load_published_snapshot_data(kb, workspace)
+    public = read_published_snapshot(kb, workspace)
+
+    assert set(internal["page_details"]) == {"knowledge.overview"}
+    assert internal["page_details"]["knowledge.overview"]["claims"]
+    assert internal["page_details"]["knowledge.overview"]["evidence"]
+    assert "page_details" not in public
+
+
+def test_snapshot_id_changes_when_a_validated_publication_record_changes(tmp_path: Path):
+    workspace, kb, _ = _make_workspace(tmp_path)
+    first = load_published_snapshot_data(kb, workspace)
+
+    progress_path = workspace / "knowledge/records/publications/publish-001/progress.yaml"
+    progress = yaml.safe_load(progress_path.read_text(encoding="utf-8"))
+    progress["updated_at"] = "2026-11-29T10:02:00+08:00"
+    _write_yaml(progress_path, progress)
+
+    second = load_published_snapshot_data(kb, workspace)
+
+    assert first["wiki_commit_sha"] == second["wiki_commit_sha"]
+    assert first["snapshot_id"] != second["snapshot_id"]

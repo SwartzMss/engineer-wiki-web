@@ -371,7 +371,7 @@ def _validate_publication(
         raise ReaderError("Publication Progress 的 Binding 摘要不匹配")
 
     change_progress_path = f"changes/{change_id}/progress.yaml"
-    change_progress, _ = _registry_record(registry_root, change_progress_path, "Change Progress")
+    change_progress, change_progress_bytes = _registry_record(registry_root, change_progress_path, "Change Progress")
     _require_schema(change_progress, 1, "Change Progress")
     if change_progress.get("change_id") != change_id or change_progress.get("status") != "published":
         raise ReaderError("Change Progress 未记录该 Change Set 的 published 状态")
@@ -651,7 +651,7 @@ def _validate_publication(
     expected_event_ref = f"publications/{publication_id}/publish-event.yaml"
     if event_id != f"{publication_id}.publish" or event_ref != expected_event_ref:
         raise ReaderError("Publication Event ID / 路径不符合规范")
-    event, _ = _registry_record(registry_root, event_ref, "Publication Event")
+    event, event_bytes = _registry_record(registry_root, event_ref, "Publication Event")
     if (
         event.get("event_id") != event_id
         or event.get("publication_id") != publication_id
@@ -661,8 +661,26 @@ def _validate_publication(
     ):
         raise ReaderError("Publication Event 与已观察到的发布结果不匹配")
 
+    fingerprint_material = json.dumps(
+        {
+            "binding_sha256": binding_digest,
+            "progress_sha256": _sha256(progress_bytes),
+            "change_progress_sha256": _sha256(change_progress_bytes),
+            "lint_report_sha256": lint_report_digest,
+            "plan_sha256": plan_digest,
+            "human_decision_sha256": decision_digest,
+            "authorization_sha256": _sha256(authorization_bytes),
+            "event_sha256": _sha256(event_bytes),
+            "candidate_patch_sha256": _sha256(patch_bytes),
+            "observed_content_commit": observed_content,
+            "observed_finalization_commit": observed_final,
+        },
+        sort_keys=True,
+    ).encode("utf-8")
+
     return {
         "publication_id": publication_id,
+        "fingerprint": _sha256(fingerprint_material),
         "binding_id": binding_id,
         "binding_sha256": binding_digest,
         "observed_content_commit": observed_content,
@@ -893,7 +911,13 @@ def _read_claims_and_evidence(
     return claims, evidence
 
 
-def _build_snapshot(knowledge_base: KnowledgeBase, workspace_root: Path) -> dict[str, Any]:
+def load_published_snapshot_data(knowledge_base: KnowledgeBase, workspace_root: Path) -> dict[str, Any]:
+    """Return Reader-validated internal data for backend derived views.
+
+    Search and Graph must use this interface rather than reading Wiki / Registry
+    data independently. The page_details member is internal and must not be
+    serialized by the public snapshot endpoint.
+    """
     try:
         wiki_path = resolve_workspace_path(workspace_root, knowledge_base.wiki.repository)
         registry_root = resolve_workspace_path(workspace_root, knowledge_base.wiki.registry)
@@ -1100,7 +1124,7 @@ def _build_snapshot(knowledge_base: KnowledgeBase, workspace_root: Path) -> dict
         for page in visible_pages
     ]
     verified_publications = sorted(
-        f'{change_id}:{details[2]["publication_id"]}'
+        f'{change_id}:{details[2]["publication_id"]}:{details[2]["fingerprint"]}'
         for change_id, details in change_cache.items()
         if details[0] and details[2] is not None
     )
@@ -1128,13 +1152,13 @@ def _build_snapshot(knowledge_base: KnowledgeBase, workspace_root: Path) -> dict
         "warning_count": len(warnings),
         "pages": visible_summaries,
         "warnings": warnings,
-        "_page_details": {page["page_id"]: page for page in visible_pages},
+        "page_details": {page["page_id"]: page for page in visible_pages},
     }
 
 
 def read_published_snapshot(knowledge_base: KnowledgeBase, workspace_root: Path) -> dict[str, Any]:
-    result = _build_snapshot(knowledge_base, workspace_root)
-    result.pop("_page_details", None)
+    result = load_published_snapshot_data(knowledge_base, workspace_root)
+    result.pop("page_details", None)
     return result
 
 
@@ -1145,8 +1169,8 @@ def read_published_page(
 ) -> dict[str, Any]:
     if not _ID_RE.fullmatch(page_id):
         raise ReaderError("page_id 格式无效", "invalid_page_id")
-    result = _build_snapshot(knowledge_base, workspace_root)
-    page = result["_page_details"].get(page_id)
+    result = load_published_snapshot_data(knowledge_base, workspace_root)
+    page = result["page_details"].get(page_id)
     if page is None:
         raise ReaderError("页面不存在或未通过 Published Snapshot 验证", "page_not_found")
     return {

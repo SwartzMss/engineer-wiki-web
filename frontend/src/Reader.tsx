@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import type { MouseEvent } from 'react';
+import type { MouseEvent, ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
 import type { Components } from 'react-markdown';
 import rehypeSanitize from 'rehype-sanitize';
@@ -14,15 +14,30 @@ import {
   GitBranch,
   Link2,
   RefreshCw,
+  Search,
   ShieldCheck,
 } from 'lucide-react';
-import { fetchPublishedPage, fetchPublishedSnapshot } from './api';
-import type { PublishedSnapshot, WikiPage, WikiPageSummary } from './types';
+import { ApiError, fetchPublishedPage, fetchPublishedSearch, fetchPublishedSnapshot } from './api';
+import type { PublishedSnapshot, SearchResponse, SearchResult, WikiPage, WikiPageSummary } from './types';
 
 interface ReaderProps {
   knowledgeBaseId: string;
   displayName: string;
   onBack: () => void;
+}
+
+function highlightQuery(text: string, query: string): ReactNode {
+  const trimmed = query.trim();
+  if (!trimmed) return text;
+  const escaped = Array.from(trimmed, (character) =>
+    '.^$*+?()[]{}|\\'.includes(character) ? '\\' + character : character,
+  ).join('');
+  const parts = text.split(new RegExp('(' + escaped + ')', 'ig'));
+  return parts.map((part, index) =>
+    part.toLocaleLowerCase() === trimmed.toLocaleLowerCase()
+      ? <mark key={index}>{part}</mark>
+      : <span key={index}>{part}</span>,
+  );
 }
 
 function shortSha(value: string): string {
@@ -154,6 +169,13 @@ export default function ReaderView({ knowledgeBaseId, displayName, onBack }: Rea
   const [pageLoading, setPageLoading] = useState(false);
   const [snapshotError, setSnapshotError] = useState<string | null>(null);
   const [pageError, setPageError] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchPageType, setSearchPageType] = useState('');
+  const [searchContentStatus, setSearchContentStatus] = useState('');
+  const [searchSourceId, setSearchSourceId] = useState('');
+  const [searchResults, setSearchResults] = useState<SearchResponse | null>(null);
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
 
   const loadSnapshot = async (signal?: AbortSignal) => {
     setSnapshotLoading(true);
@@ -182,6 +204,76 @@ export default function ReaderView({ knowledgeBaseId, displayName, onBack }: Rea
     return () => controller.abort();
   }, [knowledgeBaseId]);
 
+
+  useEffect(() => {
+    const query = searchQuery.trim();
+    if (!snapshot || !query) {
+      setSearchResults(null);
+      setSearchError(null);
+      setSearchLoading(false);
+      return;
+    }
+    if (query.length > 200) {
+      setSearchResults(null);
+      setSearchError('搜索内容不能超过 200 个字符');
+      setSearchLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => {
+      setSearchLoading(true);
+      setSearchError(null);
+      setSearchResults(null);
+      void fetchPublishedSearch(
+        knowledgeBaseId,
+        {
+          query,
+          snapshotId: snapshot.snapshot_id,
+          limit: 20,
+          pageType: searchPageType || undefined,
+          contentStatus: searchContentStatus
+            ? searchContentStatus as 'accepted' | 'stale'
+            : undefined,
+          sourceId: searchSourceId.trim() || undefined,
+        },
+        controller.signal,
+      )
+        .then((result) => {
+          if (result.snapshot_id !== snapshot.snapshot_id) {
+            setSearchError('搜索结果所属快照已变化，请刷新后重新搜索');
+            void loadSnapshot();
+            return;
+          }
+          setSearchResults(result);
+        })
+        .catch((error: unknown) => {
+          if (error instanceof DOMException && error.name === 'AbortError') return;
+          if (error instanceof ApiError && error.code === 'snapshot_changed') {
+            setSearchError('发布快照已变化，正在刷新；请重新搜索');
+            void loadSnapshot();
+            return;
+          }
+          setSearchError(error instanceof Error ? error.message : '搜索失败');
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setSearchLoading(false);
+        });
+    }, 300);
+
+    return () => {
+      window.clearTimeout(timeoutId);
+      controller.abort();
+    };
+  }, [
+    knowledgeBaseId,
+    snapshot?.snapshot_id,
+    searchQuery,
+    searchPageType,
+    searchContentStatus,
+    searchSourceId,
+  ]);
+
   useEffect(() => {
     if (!selectedPageId) {
       setPage(null);
@@ -192,7 +284,14 @@ export default function ReaderView({ knowledgeBaseId, displayName, onBack }: Rea
     setPageError(null);
     setPage(null);
     void fetchPublishedPage(knowledgeBaseId, selectedPageId, controller.signal)
-      .then(setPage)
+      .then((result) => {
+        if (snapshot && result.snapshot_id !== snapshot.snapshot_id) {
+          setPageError('Published Snapshot 已变化，正在刷新快照…');
+          void loadSnapshot();
+          return;
+        }
+        setPage(result);
+      })
       .catch((error: unknown) => {
         if (error instanceof DOMException && error.name === 'AbortError') return;
         setPageError(error instanceof Error ? error.message : '无法读取 Wiki 页面');
@@ -207,6 +306,20 @@ export default function ReaderView({ knowledgeBaseId, displayName, onBack }: Rea
     setSelectedPageId(pageId);
     window.history.replaceState(null, '', '#page=' + encodeURIComponent(pageId));
   };
+
+  const handleSearchNavigate = (result: SearchResult) => {
+    if (!snapshot || !searchResults || searchResults.snapshot_id !== snapshot.snapshot_id) {
+      setSearchError('搜索结果已过期，请刷新快照后重新搜索');
+      void loadSnapshot();
+      return;
+    }
+    handleNavigate(result.page_id);
+  };
+
+  const pageTypes = useMemo(
+    () => [...new Set((snapshot?.pages ?? []).map((item) => item.page_type))].sort(),
+    [snapshot?.pages],
+  );
 
   return (
     <div className="reader-shell">
@@ -238,6 +351,89 @@ export default function ReaderView({ knowledgeBaseId, displayName, onBack }: Rea
             <div><span>KNOWLEDGE BASE</span><strong>{displayName}</strong></div>
             <BookOpen size={18} />
           </div>
+
+          {snapshot && (
+            <section className="reader-search-panel" aria-label="全文搜索">
+              <label className="reader-search-label" htmlFor="reader-search-input">搜索已发布知识</label>
+              <div className="reader-search-input-wrap">
+                <Search size={15} />
+                <input
+                  id="reader-search-input"
+                  type="search"
+                  value={searchQuery}
+                  onChange={(event) => setSearchQuery(event.target.value)}
+                  placeholder="搜索中文、英文、路径或标识符"
+                  maxLength={200}
+                />
+              </div>
+              <div className="reader-search-filters">
+                <select
+                  aria-label="页面类型筛选"
+                  value={searchPageType}
+                  onChange={(event) => setSearchPageType(event.target.value)}
+                >
+                  <option value="">全部类型</option>
+                  {pageTypes.map((type) => <option value={type} key={type}>{type}</option>)}
+                </select>
+                <select
+                  aria-label="内容状态筛选"
+                  value={searchContentStatus}
+                  onChange={(event) => setSearchContentStatus(event.target.value)}
+                >
+                  <option value="">全部状态</option>
+                  <option value="accepted">已接受</option>
+                  <option value="stale">待复核</option>
+                </select>
+                <input
+                  aria-label="Source ID 筛选"
+                  value={searchSourceId}
+                  onChange={(event) => setSearchSourceId(event.target.value)}
+                  placeholder="Source ID（可选）"
+                  maxLength={128}
+                />
+              </div>
+              {searchLoading && <div className="reader-search-message"><RefreshCw size={12} className="spin" /> 正在搜索…</div>}
+              {searchError && <div className="reader-search-error">{searchError}</div>}
+              {searchResults && searchResults.query === searchQuery.trim() && (
+                <div className="reader-search-results">
+                  <div className="reader-search-results-heading">
+                    <span>搜索结果</span><strong>{searchResults.total}</strong>
+                  </div>
+                  {searchResults.results.length === 0 ? (
+                    <div className="reader-search-empty">没有找到匹配的已发布页面</div>
+                  ) : (
+                    searchResults.results.map((result) => (
+                      <button
+                        type="button"
+                        className="reader-search-result"
+                        key={result.page_id}
+                        onClick={() => handleSearchNavigate(result)}
+                      >
+                        <span className="reader-search-result-top">
+                          <strong>{highlightQuery(result.title, searchQuery)}</strong>
+                          <small className={result.content_status === 'stale' ? 'is-stale' : ''}>
+                            {result.content_status === 'stale' ? '待复核' : '已接受'}
+                          </small>
+                        </span>
+                        <span className="reader-search-result-meta">
+                          {result.page_type} · {result.matched_fields.map((field) => ({
+                            title: '标题',
+                            claims: 'Claims',
+                            body: '正文',
+                            evidence: 'Evidence',
+                          })[field]).join(' / ')} · Source: {result.source_ids.join(', ') || '无'}
+                        </span>
+                        <span className="reader-search-result-snippet">
+                          {highlightQuery(result.snippet, searchQuery)}
+                        </span>
+                        <span className="reader-search-result-path">{result.path}</span>
+                      </button>
+                    ))
+                  )}
+                </div>
+              )}
+            </section>
+          )}
           {snapshotLoading && !snapshot ? (
             <div className="reader-sidebar-loading">正在验证发布快照…</div>
           ) : snapshot ? (
