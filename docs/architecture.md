@@ -725,11 +725,12 @@ Backend 收到该发布确认后，必须先验证同一 Binding 的 approve、�
 | 全文搜索 | 基于已验证快照的 SQLite FTS5 trigram 索引及字面扫描回退 |
 | 页面关系图 | 基于 CommonMark AST 的内部 Markdown 链接提取和有界图遍历 |
 | Run Control Plane | SQLite Run Store、幂等创建、状态查询、cursor 事件、取消请求和执行租约；当前不启动 Agent |
+| Workspace Manager | Run 级 detached Git Worktree、固定 commit、manifest 和受控清理；尚未接入 Worker |
 | 前端交互 | Knowledge Base 管理、Reader、搜索和关系图 |
 
 ### 12.2 尚未实现
 
-- Workspace Manager、Runner Worker 和 Agent Host 的执行集成；当前 Run 只排队，不执行 Skill；
+- Workspace Manager 与 Run Worker 的自动衔接、强制 OS sandbox、Agent Host 执行集成；当前 Run 只排队，不执行 Skill；
 - 基于上游 wiki-query Skill 的 AI 问答及 Evidence 跳转；
 - Ingest / Update / Lint 任务执行、候选 Diff 和审核报告展示；
 - 精确快照绑定的人工决策、独立发布授权和 Publication 恢复界面；
