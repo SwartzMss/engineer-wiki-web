@@ -500,6 +500,9 @@ def _validate_publication(
         raise ReaderError("Change Progress 引用的 Human Decision 与 Publication Progress 不匹配")
     if _sha_matches(change_progress_decision.get("sha256"), "change_progress.human_decision.sha256") != decision_digest:
         raise ReaderError("Change Progress 的 Human Decision 摘要不匹配")
+    _require_string(decision.get("human_decision_id"), "decision.human_decision_id")
+    _require_string(decision.get("reviewer"), "decision.reviewer")
+    _require_string(decision.get("timestamp"), "decision.timestamp")
     if decision.get("decision") != "approve" or decision.get("change_id") != change_id:
         raise ReaderError("Human Decision 不是针对该 Change Set 的 approve")
     lint_report_id = _require_string(decision.get("lint_report_id"), "decision.lint_report_id")
@@ -554,6 +557,8 @@ def _validate_publication(
         raise ReaderError("Publication Authorization 摘要不匹配")
     if authorization.get("change_id") != change_id:
         raise ReaderError("Publication Authorization 的 Change ID 不匹配")
+    _require_string(authorization.get("human_authorizer"), "authorization.human_authorizer")
+    _require_string(authorization.get("authorized_at"), "authorization.authorized_at")
     auth_binding_id, auth_binding_path = _binding_ref(authorization.get("snapshot_binding_ref"), registry_id)
     if auth_binding_id != binding_id or auth_binding_path != binding_path:
         raise ReaderError("Publication Authorization 引用了不同的 Snapshot Binding")
@@ -677,20 +682,29 @@ def _validate_map_page(row: dict[str, Any], manifest: dict[str, dict[str, Any]])
     if content_status not in {"candidate", "accepted", "stale", "superseded"}:
         raise ReaderError(f"Page {page_id} content_status 无效")
     claim_ids = row.get("claim_ids")
-    if not isinstance(claim_ids, list) or any(not isinstance(item, str) for item in claim_ids):
-        raise ReaderError(f"Page {page_id} claim_ids 必须是字符串数组")
+    if not isinstance(claim_ids, list) or any(not isinstance(item, str) or not _ID_RE.fullmatch(item) for item in claim_ids):
+        raise ReaderError(f"Page {page_id} claim_ids 必须是有效 ID 字符串数组")
+    if len(claim_ids) != len(set(claim_ids)):
+        raise ReaderError(f"Page {page_id} claim_ids 存在重复项")
     source_refs = row.get("source_refs")
     if not isinstance(source_refs, list):
         raise ReaderError(f"Page {page_id} source_refs 必须是数组")
+    seen_source_revisions: set[tuple[str, str]] = set()
     for source_ref in source_refs:
         source_ref = _require_mapping(source_ref, f"Page {page_id} source_ref")
         source_id = _require_string(source_ref.get("source_id"), "source_ref.source_id")
         revision_id = _require_string(source_ref.get("revision_id"), "source_ref.revision_id")
+        pair = (source_id, revision_id)
+        if pair in seen_source_revisions:
+            raise ReaderError(f"Page {page_id} source_refs 存在重复 Source / Revision 对")
+        seen_source_revisions.add(pair)
         if source_id not in manifest or revision_id not in manifest[source_id]["revisions"]:
             raise ReaderError(f"Page {page_id} 引用了 Manifest 中不存在的 Source / Revision")
         evidence_ids = source_ref.get("evidence_ids")
-        if not isinstance(evidence_ids, list) or any(not isinstance(item, str) for item in evidence_ids):
-            raise ReaderError(f"Page {page_id} evidence_ids 必须是字符串数组")
+        if not isinstance(evidence_ids, list) or any(not isinstance(item, str) or not _ID_RE.fullmatch(item) for item in evidence_ids):
+            raise ReaderError(f"Page {page_id} evidence_ids 必须是有效 ID 字符串数组")
+        if len(evidence_ids) != len(set(evidence_ids)):
+            raise ReaderError(f"Page {page_id} evidence_ids 存在重复项")
     return page_id, path, content_status
 
 
@@ -722,9 +736,16 @@ def _read_claims_and_evidence(
             claim = _parse_yaml(_read_git_blob(repository, entries, claim_path), f"Claim {claim_id}")
             if claim.get("claim_id") != claim_id or not isinstance(claim.get("status"), str) or claim.get("status") not in _CLAIM_STATUSES:
                 raise ReaderError("Claim ID 或 status 无效")
+            statement = _require_string(claim.get("statement"), "Claim statement")
+            scope_type = _require_string(claim.get("scope_type"), "Claim scope_type")
+            scope_id = _require_string(claim.get("scope_id"), "Claim scope_id")
             refs = claim.get("evidence_refs")
             if not isinstance(refs, list):
                 raise ReaderError("Claim evidence_refs 必须是数组")
+            if not refs and claim["status"] != "unknown":
+                raise ReaderError("只有明确标记为 unknown 的 Claim 才允许没有 Evidence")
+            if claim["status"] == "inferred" and not _require_string(claim.get("reasoning"), "inferred Claim reasoning"):
+                raise ReaderError("inferred Claim 缺少 reasoning")
             normalized_refs = []
             for ref in refs:
                 ref = _require_mapping(ref, "Claim evidence_ref")
@@ -738,9 +759,9 @@ def _read_claims_and_evidence(
                 normalized_refs.append({"evidence_id": evidence_id, "relation": relation})
             claims.append({
                 "claim_id": claim_id,
-                "statement": claim.get("statement", ""),
-                "scope_type": claim.get("scope_type"),
-                "scope_id": claim.get("scope_id"),
+                "statement": statement,
+                "scope_type": scope_type,
+                "scope_id": scope_id,
                 "status": claim["status"],
                 "reasoning": claim.get("reasoning"),
                 "limitations": claim.get("limitations"),
@@ -783,6 +804,7 @@ def _read_claims_and_evidence(
             status = item.get("status")
             if not isinstance(status, str) or status not in _EVIDENCE_STATUSES:
                 raise ReaderError("Evidence status 无效")
+            evidence_type = _require_string(item.get("evidence_type"), "Evidence evidence_type")
             source = manifest[source_id]["source"]
             evidence.append({
                 "evidence_id": evidence_id,
@@ -790,7 +812,7 @@ def _read_claims_and_evidence(
                 "source_name": source.get("name", source_id),
                 "revision_id": revision_id,
                 "locator": {"type": locator_type, "value": locator_value},
-                "evidence_type": item.get("evidence_type"),
+                "evidence_type": evidence_type,
                 "status": status,
                 "excerpt": item.get("excerpt"),
             })
@@ -816,6 +838,9 @@ def _build_snapshot(knowledge_base: KnowledgeBase, workspace_root: Path) -> dict
     manifest_bytes = _read_git_blob(wiki_path, entries, MANIFEST_PATH)
     manifest = _parse_yaml(manifest_bytes, "Source Manifest")
     manifest_sources = _validate_manifest(manifest)
+    for source_binding in knowledge_base.sources:
+        if source_binding.source_id and source_binding.source_id not in manifest_sources:
+            raise ReaderError(f"Knowledge Base Source ID 不存在于 Manifest：{source_binding.source_id}")
 
     map_bytes = _read_git_blob(wiki_path, entries, PAGE_MAP_PATH)
     page_map = _parse_yaml(map_bytes, "Page-Source Map")
@@ -837,8 +862,13 @@ def _build_snapshot(knowledge_base: KnowledgeBase, workspace_root: Path) -> dict
     hidden_pages = 0
 
     for raw_row in rows:
-        row = _require_mapping(raw_row, "Page-Source Map page")
-        page_id, path, map_status = _validate_map_page(row, manifest_sources)
+        try:
+            row = _require_mapping(raw_row, "Page-Source Map page")
+            page_id, path, map_status = _validate_map_page(row, manifest_sources)
+        except ReaderError as error:
+            hidden_pages += 1
+            warnings.append({"message": f"Page-Source Map 条目无效，已隐藏：{error}"})
+            continue
         if page_id in page_ids or path in page_paths:
             raise ReaderError("Page-Source Map 存在重复 page_id 或 path")
         page_ids.add(page_id)

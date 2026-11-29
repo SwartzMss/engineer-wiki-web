@@ -223,8 +223,11 @@ def _make_workspace(tmp_path: Path) -> tuple[Path, KnowledgeBase, str]:
 
     decision_ref = "changes/change-001/human-decision.yaml"
     decision = {
+        "human_decision_id": "decision-001",
         "change_id": "change-001",
         "decision": "approve",
+        "reviewer": "Test Reviewer",
+        "timestamp": "2026-11-29T10:00:30+08:00",
         "snapshot_binding_ref": binding_ref,
         "snapshot_binding_sha256": binding_digest,
         "lint_report_id": lint_report_id,
@@ -256,6 +259,8 @@ def _make_workspace(tmp_path: Path) -> tuple[Path, KnowledgeBase, str]:
         "schema_version": 1,
         "authorization_id": "authorization-001",
         "change_id": "change-001",
+        "human_authorizer": "Test Reviewer",
+        "authorized_at": "2026-11-29T10:00:45+08:00",
         "snapshot_binding_ref": binding_ref,
         "snapshot_binding_sha256": binding_digest,
         "human_decision_ref": decision_ref,
@@ -406,3 +411,21 @@ def test_candidate_page_is_not_exposed(tmp_path: Path):
 
     assert snapshot["page_count"] == 0
     assert snapshot["hidden_page_count"] == 1
+
+
+
+def test_reader_hides_page_if_finalization_changes_candidate_content(tmp_path: Path):
+    workspace, kb, _ = _make_workspace(tmp_path)
+    wiki = workspace / "knowledge/wiki"
+    page_path = wiki / "wiki/knowledge/overview.md"
+    page_path.write_text(
+        page_path.read_text(encoding="utf-8").replace("这是已发布页面正文", "最终化阶段被修改的内容"),
+        encoding="utf-8",
+    )
+    _commit(wiki, "unexpected page content mutation")
+
+    snapshot = read_published_snapshot(kb, workspace)
+
+    assert snapshot["page_count"] == 0
+    assert snapshot["hidden_page_count"] == 1
+    assert any("Candidate 页面" in warning["message"] for warning in snapshot["warnings"])

@@ -315,3 +315,5 @@ h1 { margin: 0; font-size: 30px; letter-spacing: -1px; color: #1a2940; font-weig
   .snapshot-strip { flex-wrap: wrap; padding: 8px 10px; gap: 7px; }
   .snapshot-count { margin-left: 0; }
 }
+
+.reader-empty-warnings { max-width: 100%; margin-top: 16px; text-align: left; }

@@ -275,7 +275,15 @@ export default function ReaderView({ knowledgeBaseId, displayName, onBack }: Rea
             <section className="reader-empty-state">
               <BookOpen size={27} />
               <h2>当前没有可阅读的已发布页面</h2>
-              <p>候选页面不会出现在普通阅读视图中。请先完成上游审核和显式发布。</p>
+              <p>候选页面不会出现在普通阅读视图中。当前有 {snapshot.hidden_page_count} 个页面未进入普通阅读视图。</p>
+              {snapshot.warnings.length > 0 && (
+                <details className="reader-warnings reader-empty-warnings" open>
+                  <summary><AlertCircle size={14} /> {snapshot.warning_count} 项发布 / 溯源提醒</summary>
+                  <ul>{snapshot.warnings.map((warning, index) => (
+                    <li key={warning.page_id + '-' + warning.change_id + '-' + index}>{warning.message}</li>
+                  ))}</ul>
+                </details>
+              )}
             </section>
           ) : (
             <>
