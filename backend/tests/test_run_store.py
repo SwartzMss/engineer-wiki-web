@@ -164,3 +164,20 @@ def test_run_store_database_permissions_are_private(tmp_path):
     RunStore(database)
 
     assert stat.S_IMODE(database.stat().st_mode) == 0o600
+
+
+def test_query_run_has_no_ai_review_phase(tmp_path):
+    request = RunCreateRequest.model_validate(
+        {
+            "contract_version": "1",
+            "idempotency_key": "query-request-001",
+            "knowledge_base_id": "demo",
+            "operation": "query",
+            "input": {"question": "启动流程是什么？"},
+        }
+    )
+    store = RunStore(tmp_path / "runs.sqlite3")
+    run, created = store.create_run(request, config_snapshot={})
+
+    assert created is True
+    assert run["review"]["execution_status"] is None

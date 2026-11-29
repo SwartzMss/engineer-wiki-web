@@ -13,16 +13,6 @@ from typing import Iterator, Literal
 
 from .run_models import RunCreateRequest
 
-_RUN_STATUSES = {
-    "queued",
-    "starting",
-    "running",
-    "cancel_requested",
-    "completed",
-    "failed",
-    "cancelled",
-    "interrupted",
-}
 _RUN_OUTCOMES = {"PASS", "PARTIAL", "BLOCKED", "FAIL"}
 _WORKER_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 _STAGE_RE = re.compile(r"^[a-z][a-z0-9_.-]{0,63}$")
@@ -360,6 +350,9 @@ class RunStore:
             separators=(",", ":"),
         )
         now = _timestamp()
+        review_status = (
+            "NOT_RUN" if request.operation in {"ingest", "update", "lint"} else None
+        )
 
         with self._transaction() as connection:
             existing = connection.execute(
@@ -384,7 +377,7 @@ class RunStore:
                     request_digest, request_json, config_snapshot_json,
                     execution_status, stage, review_execution_status,
                     created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', 'awaiting_runner', 'NOT_RUN', ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', 'awaiting_runner', ?, ?, ?)
                 """,
                 (
                     run_id,
@@ -394,6 +387,7 @@ class RunStore:
                     request_digest,
                     request_json,
                     config_json,
+                    review_status,
                     now,
                     now,
                 ),
