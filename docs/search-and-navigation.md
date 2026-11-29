@@ -1,8 +1,10 @@
 # Published Snapshot 搜索与导航契约
 
-> 文档状态：Phase 3 实施契约  
+> 文档状态：Phase 3 已实现功能契约  
 > 适用范围：已发布 Wiki 的全文搜索与页面交叉引用导航  
 > 上游知识模型：[Engineer LLM Wiki](https://github.com/SwartzMss/engineer-llm-wiki)
+>
+> 实现状态：全文搜索和页面关系图已接入 Reader；本文定义当前实现遵循的 API、快照一致性和解析契约。
 
 ## 1. 目标与边界
 

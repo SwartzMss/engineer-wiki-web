@@ -2,41 +2,60 @@
 
 面向工程知识库的本地 Web 应用。一个 Web 实例可以管理多个 Knowledge Base；每个知识库绑定独立 Wiki、固定版本的 Engineer LLM Wiki Skill，以及一个或多个 Git Source。
 
-项目采用前后端分离结构：React + TypeScript + Vite 提供管理界面，Python + FastAPI 提供本地 API。知识抽取、查询和治理仍由 [Engineer LLM Wiki](https://github.com/SwartzMss/engineer-llm-wiki) 负责，Web 不重新实现 Wiki Core。
+Web 负责知识库配置、已发布知识的阅读与检索，以及后续工作流的交互入口。知识模型、知识抽取和治理规则由 [Engineer LLM Wiki](https://github.com/SwartzMss/engineer-llm-wiki) 提供，Web 不重新实现 Wiki Core。
 
-## 当前实现状态
+## 当前实现
 
-当前版本完成了基础工程和 Knowledge Base 配置管理：
+### 已实现
 
-- 加载多个 Knowledge Base 的 YAML 配置。
-- 校验配置字段、版本号、重复 ID 和 YAML 重复键。
-- 拒绝绝对路径、路径穿越、越界符号链接和工作区内部挂载点。
-- 检查 Wiki、Skill、Source 的 Git 工作区身份和版本可用性。
-- 检查 Git 元数据目录没有通过 worktree 指针逃出授权工作区。
-- 将 Source Revision Selector 解析为完整 commit SHA；不自动 fetch，也不静默回退。
-- 检查 Registry 目录的读写权限，并提示尚未初始化的 Registry。
-- 管理首页展示配置状态和资源校验结果。
-- Wiki Reader 固定读取 Wiki target branch 的完整 commit，只展示通过 Published Snapshot 校验的页面。
-- 校验 Source Manifest v4、Page-Source Map v2、Snapshot Binding、Publication Progress、人工批准、发布授权、发布事件和目标 Git 历史。
-- 展示已发布 Markdown 页面、Claims / Evidence、Source ID、Revision ID 和原生 Locator；相对页面链接仅允许跳转到当前可见快照。
-- Markdown 不启用原始 HTML，并经过 sanitize 过滤。
-- 提供后端测试、前端构建检查和 GitHub Actions CI。
+- **Knowledge Base 管理**：加载多个 YAML 配置，校验字段、重复 ID、YAML 重复键及版本约束。
+- **工作区与 Git 校验**：限制仓库路径在授权工作区内；检查符号链接、挂载点、Git worktree 元数据、仓库身份和版本可用性。
+- **Published Snapshot Reader**：固定读取 Wiki target branch 的完整 commit，只展示通过发布记录和目标 Git 历史校验的页面。
+- **知识溯源展示**：展示 Markdown 页面、Claims、Evidence、Source ID、Revision ID 和原生 Locator；页面内部链接只允许跳转到当前可见快照。
+- **全文搜索**：基于 SQLite FTS5 trigram 建立快照绑定索引；不支持 trigram 的 SQLite 环境回退到字面子串扫描。
+- **页面关系图**：基于 Markdown CommonMark AST 提取内部页面链接，支持入链、出链、双向和有界深度导航。
+- **安全与一致性**：Reader、搜索和图谱共用 Published Snapshot；Markdown 不启用原始 HTML，并经过 sanitize 过滤。
+- **自动化检查**：提供后端测试、前端 TypeScript 检查、生产构建和 GitHub Actions CI。
 
-全文搜索、图谱、AI 问答、图片资产预览、源文件行级预览和工作流 Runner 尚未实现。
+### 尚未实现
+
+- 基于上游 wiki-query Skill 的 AI 问答及 Evidence 跳转。
+- Source 文件内容和行级预览、图片资产预览。
+- Workflow Runner / Agent Host 集成及任务生命周期管理。
+- Ingest、Update、Lint、人工审核、批准和独立发布的 Web 工作流界面。
+
+## 技术栈
+
+| 层 | 当前实现 |
+|---|---|
+| 前端 | React、TypeScript、Vite |
+| 后端 | Python 3.11+、FastAPI、Pydantic、PyYAML |
+| Markdown | react-markdown、remark-gfm、rehype-sanitize |
+| 页面关系解析 | markdown-it-py CommonMark AST |
+| 搜索索引 | Python sqlite3、SQLite FTS5 trigram；不可用时回退字面扫描 |
+| 测试与 CI | pytest、httpx、TypeScript build、GitHub Actions |
 
 ## 项目结构
 
 ~~~text
 .
 ├── backend/
-│   ├── engineer_wiki_web/     # FastAPI、配置模型、路径与 Git 校验
-│   └── tests/                 # 后端测试
+│   ├── engineer_wiki_web/
+│   │   ├── config.py          # Knowledge Base 配置加载与校验
+│   │   ├── git.py             # Git 仓库与对象读取
+│   │   ├── reader.py          # Published Snapshot 校验与页面读取
+│   │   ├── search.py          # 快照绑定全文搜索
+│   │   ├── graph.py           # Markdown 页面关系提取与图谱
+│   │   └── main.py            # FastAPI 路由
+│   └── tests/
 ├── frontend/
-│   └── src/                   # React 管理界面与 Wiki Reader
+│   └── src/                   # React 管理界面、Reader、搜索与图谱
 ├── config/
 │   └── knowledge-bases.example.yaml
 ├── docs/
-│   └── architecture.md       # 总体架构与接口契约
+│   ├── architecture.md
+│   ├── wiki-reader.md
+│   └── search-and-navigation.md
 ├── .github/workflows/ci.yml
 └── pyproject.toml
 ~~~
@@ -145,9 +164,21 @@ npm install
 npm run dev
 ~~~
 
-浏览器打开：<http://127.0.0.1:5173>
+浏览器打开 http://127.0.0.1:5173。Vite 开发服务器会将 /api 请求代理到 http://127.0.0.1:8000。后端 API 文档位于 http://127.0.0.1:8000/docs。
 
-Vite 开发服务器会将 /api 请求代理到 http://127.0.0.1:8000。后端 API 文档位于 <http://127.0.0.1:8000/docs>。
+## 当前只读 API
+
+| 方法与路径 | 用途 |
+|---|---|
+| GET /api/v1/health | 服务健康状态 |
+| GET /api/v1/knowledge-bases | Knowledge Base 列表 |
+| GET /api/v1/knowledge-bases/{knowledge_base_id} | Knowledge Base 详情与校验状态 |
+| GET /api/v1/knowledge-bases/{knowledge_base_id}/snapshot | 当前 Published Snapshot |
+| GET /api/v1/knowledge-bases/{knowledge_base_id}/pages/{page_id} | 已发布页面正文与溯源信息 |
+| GET /api/v1/knowledge-bases/{knowledge_base_id}/search | 当前快照全文搜索 |
+| GET /api/v1/knowledge-bases/{knowledge_base_id}/graph | 当前快照页面关系图 |
+
+当前 API 以只读能力为主，尚未提供 Run 创建、任务事件、人工决策或 Publication 写接口。
 
 ## 测试与构建
 
@@ -175,12 +206,14 @@ npm run build 会先执行 TypeScript 检查，再生成生产构建产物。
 | ENGINEER_WIKI_WORKSPACE_ROOT | 当前工作目录 | 授权工作区根目录；所有配置中的仓库路径都必须位于该目录内 |
 | ENGINEER_WIKI_CONFIG | runtime/config/knowledge-bases.yaml | 配置文件路径；相对路径按授权工作区根目录解析 |
 
-## 架构与后续实现
+## 设计文档
 
 - [总体架构与接口契约](docs/architecture.md)
 - [Wiki Reader 实现契约](docs/wiki-reader.md)
 - [Published Snapshot 搜索与导航契约](docs/search-and-navigation.md)
-- [Issue #3：基础工程与 Knowledge Base 配置管理](https://github.com/SwartzMss/engineer-wiki-web/issues/3)
-- [Issue #5：已发布 Wiki Reader](https://github.com/SwartzMss/engineer-wiki-web/issues/5)
 
-后续再实现全文搜索与页面关系图，最后接入上游 wiki-query 和知识维护工作流。当前实现不包含 Agent Runner、RAG、Embedding 或向量数据库。
+## 后续路线
+
+下一阶段建议先建立受控 Workflow Runner / Agent Host 执行边界，再接入上游 wiki-query，实现带 Evidence 引用的 AI 问答；随后逐步实现 Ingest、Update、Lint、人工审核和独立发布工作流。
+
+当前版本不包含 Agent Runner、RAG、Embedding 或向量数据库。
