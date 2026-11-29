@@ -368,6 +368,13 @@ def _validate_publication(
     if _sha_matches(progress.get("snapshot_binding_sha256"), "progress.snapshot_binding_sha256") != binding_digest:
         raise ReaderError("Publication Progress 的 Binding 摘要不匹配")
 
+    lint_report_ref = _require_mapping(progress.get("lint_report"), "progress.lint_report")
+    lint_report_path = _safe_relative_path(lint_report_ref.get("path"), "progress.lint_report.path")
+    lint_report_bytes = _read_registry_file(registry_root, lint_report_path, limit=MAX_METADATA_BYTES)
+    lint_report_digest = _sha256(lint_report_bytes)
+    if _sha_matches(lint_report_ref.get("sha256"), "progress.lint_report.sha256") != lint_report_digest:
+        raise ReaderError("统一 Lint Report 摘要不匹配")
+
     plan_binding = _require_mapping(binding.get("publication_plan"), "binding.publication_plan")
     plan_path = _safe_relative_path(plan_binding.get("path"), "binding.publication_plan.path")
     progress_plan_path = _safe_relative_path(progress.get("plan_ref"), "progress.plan_ref")
@@ -445,6 +452,42 @@ def _validate_publication(
         raise ReaderError("Human Decision 摘要不匹配")
     if decision.get("decision") != "approve" or decision.get("change_id") != change_id:
         raise ReaderError("Human Decision 不是针对该 Change Set 的 approve")
+    lint_report_id = _require_string(decision.get("lint_report_id"), "decision.lint_report_id")
+    if _sha_matches(decision.get("lint_report_digest"), "decision.lint_report_digest") != lint_report_digest:
+        raise ReaderError("Human Decision 未绑定当前统一 Lint Report")
+    try:
+        lint_report_text = lint_report_bytes.decode("utf-8")
+    except UnicodeError as error:
+        raise ReaderError("统一 Lint Report 不是 UTF-8 文本") from error
+    if lint_report_id not in lint_report_text or change_id not in lint_report_text or binding_digest not in lint_report_text:
+        raise ReaderError("统一 Lint Report 未标识匹配的 Change Set / Snapshot Binding")
+    decision_base = _verify_commit(repository, decision.get("base_wiki_commit"), "decision.base_wiki_commit")
+    binding_base_for_decision = _verify_commit(repository, binding.get("base_wiki_commit"), "binding.base_wiki_commit")
+    if decision_base != binding_base_for_decision:
+        raise ReaderError("Human Decision 的基础 Wiki commit 与 Binding 不匹配")
+    expected_candidate = binding.get("candidate_wiki_commit")
+    decision_candidate = decision.get("candidate_wiki_commit")
+    if (decision_candidate.lower() if isinstance(decision_candidate, str) else decision_candidate) != expected_candidate:
+        raise ReaderError("Human Decision 的候选 Wiki commit 与 Binding 不匹配")
+    if type(decision.get("source_manifest_version")) is not int or decision.get("source_manifest_version") != 4 or _sha_matches(decision.get("source_manifest_digest"), "decision.source_manifest_digest") != _sha256(manifest_bytes):
+        raise ReaderError("Human Decision 的 Source Manifest 版本 / 摘要不匹配")
+    if _sha_matches(decision.get("diff_digest"), "decision.diff_digest") != _sha_matches(patch.get("sha256"), "binding.patch.sha256"):
+        raise ReaderError("Human Decision 的 Diff 摘要与候选 patch 不匹配")
+    decision_pages = decision.get("changed_page_ids")
+    binding_pages = binding.get("changed_page_ids")
+    if not isinstance(decision_pages, list) or any(not isinstance(item, str) for item in decision_pages) or not isinstance(binding_pages, list) or any(not isinstance(item, str) for item in binding_pages) or set(decision_pages) != set(binding_pages):
+        raise ReaderError("Human Decision 的页面范围与 Binding 不匹配")
+    decision_revisions = decision.get("source_revisions")
+    if not isinstance(decision_revisions, list):
+        raise ReaderError("Human Decision 缺少 Source Revision 范围")
+    def revision_pairs(items: list[Any]) -> set[tuple[str, str]]:
+        pairs = set()
+        for item in items:
+            item = _require_mapping(item, "source_revision")
+            pairs.add((_require_string(item.get("source_id"), "source_revision.source_id"), _require_string(item.get("revision_id"), "source_revision.revision_id")))
+        return pairs
+    if revision_pairs(decision_revisions) != revision_pairs(binding.get("source_revisions", [])):
+        raise ReaderError("Human Decision 的 Source Revision 范围与 Binding 不匹配")
     decision_binding_id, decision_binding_path = _binding_ref(decision.get("snapshot_binding_ref"), registry_id)
     if decision_binding_id != binding_id or decision_binding_path != binding_path:
         raise ReaderError("Human Decision 引用了不同的 Snapshot Binding")
@@ -623,7 +666,7 @@ def _read_claims_and_evidence(
         claim_path = f"wiki/_meta/claims/{claim_id}.yaml"
         try:
             claim = _parse_yaml(_read_git_blob(repository, entries, claim_path), f"Claim {claim_id}")
-            if claim.get("claim_id") != claim_id or claim.get("status") not in _CLAIM_STATUSES:
+            if claim.get("claim_id") != claim_id or not isinstance(claim.get("status"), str) or claim.get("status") not in _CLAIM_STATUSES:
                 raise ReaderError("Claim ID 或 status 无效")
             refs = claim.get("evidence_refs")
             if not isinstance(refs, list):
@@ -674,7 +717,7 @@ def _read_claims_and_evidence(
             if "value" not in locator:
                 raise ReaderError("Evidence locator.value 缺失")
             status = item.get("status")
-            if status not in _EVIDENCE_STATUSES:
+            if not isinstance(status, str) or status not in _EVIDENCE_STATUSES:
                 raise ReaderError("Evidence status 无效")
             source = manifest[source_id]["source"]
             evidence.append({

@@ -202,12 +202,35 @@ def _make_workspace(tmp_path: Path) -> tuple[Path, KnowledgeBase, str]:
     binding_bytes = _write_yaml(registry / "bindings/binding-001/binding.yaml", binding)
     binding_digest = _sha(binding_bytes)
 
+    lint_report_id = "lint-001"
+    lint_report_ref = "changes/change-001/lint-report.md"
+    lint_report_bytes = (
+        f"Lint Report ID: {lint_report_id}\\n"
+        f"Change ID: change-001\\n"
+        f"Snapshot Binding SHA256: {binding_digest}\\n"
+        "Overall quality gate: PASS\\n"
+        "AI Review execution status: COMPLETED\\n"
+        "AI Review decision: PASS\\n"
+    ).encode("utf-8")
+    lint_report_path = registry / lint_report_ref
+    lint_report_path.parent.mkdir(parents=True, exist_ok=True)
+    lint_report_path.write_bytes(lint_report_bytes)
+
     decision_ref = "changes/change-001/human-decision.yaml"
     decision = {
         "change_id": "change-001",
         "decision": "approve",
         "snapshot_binding_ref": binding_ref,
         "snapshot_binding_sha256": binding_digest,
+        "lint_report_id": lint_report_id,
+        "lint_report_digest": _sha(lint_report_bytes),
+        "base_wiki_commit": base,
+        "candidate_wiki_commit": content_commit,
+        "diff_digest": _sha(patch),
+        "changed_page_ids": ["knowledge.overview"],
+        "source_manifest_version": 4,
+        "source_manifest_digest": _sha(manifest_bytes),
+        "source_revisions": [{"source_id": "source-demo", "revision_id": source_commit}],
     }
     decision_bytes = _write_yaml(registry / decision_ref, decision)
 
@@ -248,6 +271,7 @@ def _make_workspace(tmp_path: Path) -> tuple[Path, KnowledgeBase, str]:
         "snapshot_binding_sha256": binding_digest,
         "plan_ref": "publication-plan.yaml",
         "plan_sha256": _sha(plan_bytes),
+        "lint_report": {"path": lint_report_ref, "sha256": _sha(lint_report_bytes)},
         "human_decision_ref": decision_ref,
         "human_decision_sha256": _sha(decision_bytes),
         "publication_authorization_ref": authorization_ref,
