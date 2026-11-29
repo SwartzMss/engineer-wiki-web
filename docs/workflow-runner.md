@@ -1,6 +1,6 @@
 # Workflow Runner 执行契约
 
-> 文档状态：执行架构设计基线，尚未实现 Runner  
+> 文档状态：执行架构设计基线；Run Control Plane 已实现，Agent Host、Workspace Manager 和 Skill 执行尚未实现  
 > 适用范围：本地 Engineer Wiki Web、多个 Knowledge Base、固定版本 Engineer LLM Wiki Skills  
 > 上游规范：[Engineer LLM Wiki](https://github.com/SwartzMss/engineer-llm-wiki)
 
@@ -179,12 +179,23 @@ Run Store 必须在启动外部执行前持久化任务和幂等信息，并持�
 
 ## 11. 分阶段实施
 
-1. **Run Control Plane**：实现 Run 请求模型、状态模型、持久化 Run Store、幂等提交、状态 / 事件查询和协作式取消；暂不启动真实 Agent。
-2. **Workspace Manager**：实现受控目录、只读 Source、固定 Skill checkout、候选 worktree、路径隔离和清理规则。
-3. **Agent Host Adapter**：先通过小型 POC 验证实际宿主能否固定 Skill commit、维持会话、提供事件和取消，再接入具体实现；不在 Web Core 中绑定某个 Agent 产品。
-4. **只读 Query**：优先接入 `wiki-query`，验证端到端会话、引用和产物回收。
-5. **候选工作流**：接入 Init、Ingest、Update、Lint、候选审核和进度恢复。
-6. **独立 Publication**：最后接入人工批准后的显式授权、目标写入和安全恢复。
+### 11.1 已实现：Run Control Plane
+
+- SQLite Run Store 位于授权工作区的 `runtime/state/runs.sqlite3`，使用 schema version 1；不支持的版本或不完整数据库结构会失败关闭。
+- `POST /api/v1/runs` 校验 operation-specific input、Knowledge Base 存在性和 Source Binding 引用，并保存请求及提交时的 Knowledge Base 配置快照。
+- 同一 Knowledge Base 下，相同幂等键和请求摘要返回原 Run；相同幂等键对应不同请求时返回 `IDEMPOTENCY_CONFLICT`。
+- `GET /api/v1/runs/{run_id}` 查询 Run；事件接口使用每个 Run 独立的递增 cursor 和 limit 分页。
+- queued Run 可立即取消；starting / running Run 只记录 `cancel_requested`，必须由持有有效执行租约的 Runner 在安全检查点确认。
+- Store 内部已提供 claim、heartbeat、progress、complete、fail、cancel acknowledgement 和过期租约中断标记能力，供后续 Runner 接入。
+- **当前没有 Worker 消费队列，也没有 Agent Host**。新建 Run 保持 `queued / awaiting_runner`，API 明确返回 `runner_available: false`，不得将其描述为已经开始执行。
+
+### 11.2 后续实施
+
+1. **Workspace Manager**：实现受控目录、只读 Source、固定 Skill checkout、候选 worktree、路径隔离和清理规则。
+2. **Agent Host Adapter**：先通过小型 POC 验证实际宿主能否固定 Skill commit、维持会话、提供事件和取消，再接入具体实现；不在 Web Core 中绑定某个 Agent 产品。
+3. **只读 Query**：优先接入 `wiki-query`，验证端到端会话、引用和产物回收。
+4. **候选工作流**：接入 Init、Ingest、Update、Lint、候选审核和进度恢复。
+5. **独立 Publication**：最后接入人工批准后的显式授权、目标写入和安全恢复。
 
 ## 12. 明确不做
 

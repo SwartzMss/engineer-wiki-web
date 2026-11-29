@@ -55,7 +55,8 @@ Web 负责知识库配置、已发布知识的阅读与检索，以及后续工�
 ├── docs/
 │   ├── architecture.md
 │   ├── wiki-reader.md
-│   └── search-and-navigation.md
+│   ├── search-and-navigation.md
+│   └── workflow-runner.md
 ├── .github/workflows/ci.yml
 └── pyproject.toml
 ~~~

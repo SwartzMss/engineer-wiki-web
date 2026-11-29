@@ -724,6 +724,7 @@ Backend 收到该发布确认后，必须先验证同一 Binding 的 approve、�
 | 页面溯源 | Markdown、Claims / Evidence、Source ID、Revision ID 和原生 Locator |
 | 全文搜索 | 基于已验证快照的 SQLite FTS5 trigram 索引及字面扫描回退 |
 | 页面关系图 | 基于 CommonMark AST 的内部 Markdown 链接提取和有界图遍历 |
+| Run Control Plane | SQLite Run Store、幂等创建、状态查询、cursor 事件、取消请求和执行租约；当前不启动 Agent |
 | 前端交互 | Knowledge Base 管理、Reader、搜索和关系图 |
 
 ### 12.2 尚未实现
@@ -764,7 +765,7 @@ Workflow Runner 的执行边界、Run 状态、工作区隔离、事件、恢复
 
 1. Agent Host 的集成方式，以及 Runner 是独立进程还是 Backend 管理的本地服务；
 2. Backend 与 Runner 的 IPC / HTTP 通信协议；
-3. Run、事件和任务产物的持久化方案及中断恢复机制；
+3. Run / 事件已使用 SQLite 持久化；剩余决策是 Worker 租约恢复策略、任务产物存储和跨进程执行恢复；
 4. 本地单用户模式与未来多用户身份认证的实现方式；
 5. 日志 / 事件采用轮询、SSE 或其他传输方式。
 
