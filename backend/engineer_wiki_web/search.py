@@ -112,6 +112,9 @@ def _is_recoverable_database_error(error: sqlite3.Error) -> bool:
             "not a database",
             "no such module: fts5",
             "no such tokenizer: trigram",
+            "no such table: page_fts",
+            "no such table: search_documents",
+            "no such table: page_sources",
             "file is encrypted",
         )
     )
@@ -171,6 +174,34 @@ def _build_index_once(
 
         if snapshot.get("knowledge_base_id") != knowledge_base.knowledge_base_id:
             raise SearchError("Reader Snapshot Knowledge Base ID 不匹配")
+        def index_is_current() -> bool:
+            table_names = {
+                row[0]
+                for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'"
+                ).fetchall()
+            }
+            required_tables = {"index_meta", "search_documents", "page_sources"}
+            if fts_available:
+                required_tables.add("page_fts")
+            if not required_tables.issubset(table_names):
+                return False
+            existing = dict(connection.execute("SELECT key, value FROM index_meta").fetchall())
+            document_count = connection.execute(
+                "SELECT COUNT(*) FROM search_documents"
+            ).fetchone()[0]
+            return (
+                all(existing.get(key) == value for key, value in expected.items())
+                and document_count == len(pages)
+            )
+
+        # Pin a read snapshot for the whole search. The common path stays
+        # read-only; stale indexes upgrade to a write transaction for rebuild.
+        connection.execute("BEGIN")
+        if index_is_current():
+            return connection, index_mode
+
+        connection.rollback()
         connection.execute("BEGIN IMMEDIATE")
         connection.execute(
             "CREATE TABLE IF NOT EXISTS index_meta "
@@ -205,25 +236,11 @@ def _build_index_once(
             )
             """
         )
-        existing = dict(connection.execute("SELECT key, value FROM index_meta").fetchall())
-        table_names = {
-            row[0]
-            for row in connection.execute(
-                "SELECT name FROM sqlite_master WHERE type = 'table'"
-            ).fetchall()
-        }
-        required_tables = {"index_meta", "search_documents", "page_sources"}
-        if fts_available:
-            required_tables.add("page_fts")
-        document_count = connection.execute(
-            "SELECT COUNT(*) FROM search_documents"
-        ).fetchone()[0]
-        if (
-            all(existing.get(key) == value for key, value in expected.items())
-            and required_tables.issubset(table_names)
-            and document_count == len(pages)
-        ):
+        # Another request may have rebuilt the index while this request waited.
+        if index_is_current():
             connection.commit()
+            connection.execute("BEGIN")
+            connection.execute("SELECT key FROM index_meta LIMIT 1").fetchall()
             return connection, index_mode
 
         connection.execute("DROP TABLE IF EXISTS page_fts")
@@ -338,6 +355,8 @@ def _build_index_once(
             sorted(metadata.items()),
         )
         connection.commit()
+        connection.execute("BEGIN")
+        connection.execute("SELECT key FROM index_meta LIMIT 1").fetchall()
         return connection, index_mode
     except SearchError:
         if connection.in_transaction:
@@ -548,6 +567,38 @@ def _search_substring(
     return total, rows[offset:offset + limit]
 
 
+def _execute_search(
+    connection: sqlite3.Connection,
+    index_mode: str,
+    normalized_query: str,
+    *,
+    page_type: str | None,
+    content_status: str | None,
+    source_id: str | None,
+    limit: int,
+    offset: int,
+) -> tuple[int, list[sqlite3.Row]]:
+    if index_mode == "fts5_trigram" and len(normalized_query) >= 3:
+        return _search_fts(
+            connection,
+            normalized_query,
+            page_type=page_type,
+            content_status=content_status,
+            source_id=source_id,
+            limit=limit,
+            offset=offset,
+        )
+    return _search_substring(
+        connection,
+        normalized_query,
+        page_type=page_type,
+        content_status=content_status,
+        source_id=source_id,
+        limit=limit,
+        offset=offset,
+    )
+
+
 def search_published_snapshot(
     knowledge_base: KnowledgeBase,
     workspace_root: Path,
@@ -572,9 +623,10 @@ def search_published_snapshot(
 
     connection, index_mode = _ensure_index(workspace_root, knowledge_base, snapshot)
     try:
-        if index_mode == "fts5_trigram" and len(normalized_query) >= 3:
-            total, rows = _search_fts(
+        try:
+            total, rows = _execute_search(
                 connection,
+                index_mode,
                 normalized_query,
                 page_type=page_type,
                 content_status=content_status,
@@ -582,16 +634,28 @@ def search_published_snapshot(
                 limit=limit,
                 offset=offset,
             )
-        else:
-            total, rows = _search_substring(
-                connection,
-                normalized_query,
-                page_type=page_type,
-                content_status=content_status,
-                source_id=source_id,
-                limit=limit,
-                offset=offset,
+        except sqlite3.Error as error:
+            if not _is_recoverable_database_error(error):
+                raise SearchError("搜索索引查询失败") from error
+            connection.close()
+            _, database_path = _ensure_index_directory(
+                workspace_root, knowledge_base.knowledge_base_id
             )
+            _remove_derived_database(database_path)
+            connection, index_mode = _ensure_index(workspace_root, knowledge_base, snapshot)
+            try:
+                total, rows = _execute_search(
+                    connection,
+                    index_mode,
+                    normalized_query,
+                    page_type=page_type,
+                    content_status=content_status,
+                    source_id=source_id,
+                    limit=limit,
+                    offset=offset,
+                )
+            except sqlite3.Error as retry_error:
+                raise SearchError("重建后仍无法查询搜索索引") from retry_error
         return {
             "knowledge_base_id": knowledge_base.knowledge_base_id,
             "snapshot_id": snapshot["snapshot_id"],
@@ -602,7 +666,5 @@ def search_published_snapshot(
             "offset": offset,
             "results": _format_results(connection, rows, normalized_query),
         }
-    except sqlite3.Error as error:
-        raise SearchError("搜索索引查询失败") from error
     finally:
         connection.close()

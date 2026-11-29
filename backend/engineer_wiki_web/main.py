@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from typing import Literal
-
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -134,16 +132,22 @@ def _search_error(error: SearchError) -> HTTPException:
 @app.get("/api/v1/knowledge-bases/{knowledge_base_id}/search")
 def search_pages(
     knowledge_base_id: str,
-    q: str = Query(..., min_length=1, max_length=200),
-    limit: int = Query(20, ge=1, le=100),
-    offset: int = Query(0, ge=0),
-    page_type: str | None = Query(None, max_length=128),
-    content_status: Literal["accepted", "stale"] | None = None,
-    source_id: str | None = Query(None, max_length=128),
-    snapshot_id: str | None = Query(None, max_length=128),
+    q: str = Query(...),
+    limit: int = 20,
+    offset: int = 0,
+    page_type: str | None = None,
+    content_status: str | None = None,
+    source_id: str | None = None,
+    snapshot_id: str | None = None,
 ) -> dict:
     settings, knowledge_base = _load_reader_knowledge_base(knowledge_base_id)
     try:
+        if snapshot_id is not None and (
+            not snapshot_id.strip()
+            or len(snapshot_id) > 128
+            or any(ord(char) < 32 for char in snapshot_id)
+        ):
+            raise SearchError("snapshot_id 参数无效", "invalid_query")
         snapshot = load_published_snapshot_data(knowledge_base, settings.workspace_root)
         if snapshot_id is not None and snapshot_id != snapshot["snapshot_id"]:
             raise SearchError(

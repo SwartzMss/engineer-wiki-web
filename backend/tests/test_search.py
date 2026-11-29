@@ -207,13 +207,16 @@ def test_fts_and_substring_modes_have_the_same_matching_semantics(tmp_path: Path
     if not fts_available:
         pytest.skip("当前 SQLite 构建不支持 FTS5 trigram")
 
-    fts_result = _search(tmp_path, snapshot, "startup")
-    monkeypatch.setattr(search_module, "_supports_fts5_trigram", lambda connection: False)
-    fallback_result = _search(tmp_path, snapshot, "startup")
+    fts_probe = search_module._supports_fts5_trigram
+    for query in ("startup", "系统启动", "startup.hpp"):
+        monkeypatch.setattr(search_module, "_supports_fts5_trigram", fts_probe)
+        fts_result = _search(tmp_path, snapshot, query)
+        monkeypatch.setattr(search_module, "_supports_fts5_trigram", lambda connection: False)
+        fallback_result = _search(tmp_path, snapshot, query)
 
-    assert [item["page_id"] for item in fts_result["results"]] == [
-        item["page_id"] for item in fallback_result["results"]
-    ]
+        assert [item["page_id"] for item in fts_result["results"]] == [
+            item["page_id"] for item in fallback_result["results"]
+        ]
 
 
 def test_search_rejects_blank_and_overlong_queries(tmp_path: Path):
@@ -236,3 +239,57 @@ def test_search_rejects_a_symlinked_runtime_directory(tmp_path: Path):
 
     with pytest.raises(SearchError):
         _search(tmp_path, snapshot, "startup")
+
+
+
+def test_search_treats_query_and_filter_values_as_literal_data(tmp_path: Path):
+    snapshot = _snapshot(
+        [
+            _page("plain", body="startup sequence"),
+            _page("literal", body='startup" OR * sequence'),
+        ]
+    )
+
+    result = _search(tmp_path, snapshot, 'startup" OR *')
+    injected_filter = _search(
+        tmp_path,
+        snapshot,
+        "startup",
+        page_type="process' OR 1=1 --",
+    )
+
+    assert [item["page_id"] for item in result["results"]] == ["literal"]
+    assert injected_filter["total"] == 0
+
+
+def test_search_rebuilds_a_malformed_derived_database(tmp_path: Path):
+    database_path = tmp_path / "runtime/search-index/demo.sqlite3"
+    database_path.parent.mkdir(parents=True)
+    database_path.write_bytes(b"not a SQLite database")
+    snapshot = _snapshot([_page("page-a", title="startup")])
+
+    result = _search(tmp_path, snapshot, "startup")
+
+    assert result["total"] == 1
+    assert result["results"][0]["page_id"] == "page-a"
+
+
+def test_search_rebuilds_when_the_fts_table_is_missing(tmp_path: Path):
+    snapshot = _snapshot([_page("page-a", title="startup")])
+    connection = sqlite3.connect(":memory:")
+    fts_available = _supports_fts5_trigram(connection)
+    connection.close()
+    if not fts_available:
+        pytest.skip("当前 SQLite 构建不支持 FTS5 trigram")
+
+    first = _search(tmp_path, snapshot, "startup")
+    database_path = tmp_path / "runtime/search-index/demo.sqlite3"
+    connection = sqlite3.connect(database_path)
+    connection.execute("DROP TABLE page_fts")
+    connection.commit()
+    connection.close()
+
+    second = _search(tmp_path, snapshot, "startup")
+
+    assert first["total"] == second["total"] == 1
+    assert second["results"][0]["page_id"] == "page-a"
