@@ -121,7 +121,7 @@ def _make_workspace(tmp_path: Path) -> tuple[Path, KnowledgeBase, str]:
     page_bytes = (
         b"---\n"
         + yaml.safe_dump(page_frontmatter, sort_keys=False, allow_unicode=True).encode("utf-8")
-        + b"---\n\n# 知识库概览\n\n这是已发布页面正文。\n"
+        + "---\n\n# 知识库概览\n\n这是已发布页面正文。\n".encode("utf-8")
     )
     page_file = wiki / page_path
     page_file.parent.mkdir(parents=True, exist_ok=True)
@@ -254,7 +254,7 @@ def _make_workspace(tmp_path: Path) -> tuple[Path, KnowledgeBase, str]:
     page_bytes = (
         b"---\n"
         + yaml.safe_dump(page_frontmatter, sort_keys=False, allow_unicode=True).encode("utf-8")
-        + b"---\n\n# 知识库概览\n\n这是已发布页面正文。\n"
+        + "---\n\n# 知识库概览\n\n这是已发布页面正文。\n".encode("utf-8")
     )
     page_file.write_bytes(page_bytes)
     page_map["pages"][0]["content_status"] = "accepted"
