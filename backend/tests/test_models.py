@@ -68,3 +68,11 @@ def test_duplicate_knowledge_base_ids_are_rejected():
 
     with pytest.raises(ValidationError):
         KnowledgeBaseConfig.model_validate(payload)
+
+
+def test_boolean_schema_version_is_rejected():
+    payload = _config()
+    payload["schema_version"] = True
+
+    with pytest.raises(ValidationError):
+        KnowledgeBaseConfig.model_validate(payload)

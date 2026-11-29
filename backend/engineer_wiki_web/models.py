@@ -89,6 +89,13 @@ class KnowledgeBaseConfig(StrictModel):
     schema_version: Literal[1]
     knowledge_bases: list[KnowledgeBase]
 
+    @field_validator("schema_version", mode="before")
+    @classmethod
+    def validate_schema_version(cls, value: object) -> object:
+        if type(value) is not int or value != 1:
+            raise ValueError("schema_version 必须是整数 1")
+        return value
+
     @model_validator(mode="after")
     def validate_unique_knowledge_bases(self) -> "KnowledgeBaseConfig":
         ids = [kb.knowledge_base_id for kb in self.knowledge_bases]
