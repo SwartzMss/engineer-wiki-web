@@ -5,7 +5,7 @@ import json
 import os
 import re
 import subprocess
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 import yaml
@@ -93,7 +93,7 @@ def _require_schema(value: dict[str, Any], expected: int, label: str) -> None:
 
 def _safe_relative_path(value: Any, label: str) -> str:
     path = _require_string(value, label)
-    if "\\" in path or "\x00" in path or path.startswith("/"):
+    if "\\" in path or "\x00" in path or path.startswith("/") or PureWindowsPath(path).drive:
         raise ReaderError(f"{label} 必须是安全的相对路径")
     parts = path.split("/")
     if any(part in {"", ".", ".."} for part in parts):

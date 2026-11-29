@@ -6,7 +6,7 @@ import yaml
 import pytest
 
 from engineer_wiki_web.models import KnowledgeBase
-from engineer_wiki_web.reader import ReaderError, read_published_page, read_published_snapshot
+from engineer_wiki_web.reader import ReaderError, _safe_relative_path, read_published_page, read_published_snapshot
 
 
 def _git(path: Path, *args: str) -> str:
@@ -429,3 +429,10 @@ def test_reader_hides_page_if_finalization_changes_candidate_content(tmp_path: P
     assert snapshot["page_count"] == 0
     assert snapshot["hidden_page_count"] == 1
     assert any("Candidate 页面" in warning["message"] for warning in snapshot["warnings"])
+
+
+
+@pytest.mark.parametrize("path", ["C:/outside/file.yaml", "C:relative.yaml", "../outside.yaml", "/etc/passwd"])
+def test_reader_rejects_absolute_and_traversal_record_paths(path: str):
+    with pytest.raises(ReaderError):
+        _safe_relative_path(path, "test record path")
