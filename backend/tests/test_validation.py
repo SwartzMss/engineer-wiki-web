@@ -81,3 +81,20 @@ def test_uninitialized_registry_is_a_warning(tmp_path: Path):
     assert result.status == "attention"
     assert result.error_count == 0
     assert result.warning_count == 1
+
+
+def test_registry_symlink_escape_is_rejected(tmp_path: Path):
+    (tmp_path / "knowledge").mkdir()
+    _repo(tmp_path / "knowledge/wiki")
+    skill_sha = _repo(tmp_path / "engineer-llm-wiki")
+    _repo(tmp_path / "sources/demo")
+    outside = tmp_path.parent / f"{tmp_path.name}-outside-registry"
+    outside.mkdir()
+    (outside / "registry.yaml").write_text("registry_id: outside\n", encoding="utf-8")
+    (tmp_path / "knowledge/records").symlink_to(outside, target_is_directory=True)
+
+    result = validate_knowledge_base(_knowledge_base(skill_sha), tmp_path)
+
+    assert result.status == "attention"
+    assert result.error_count == 1
+    assert "超出授权工作区" in result.checks[-1].message

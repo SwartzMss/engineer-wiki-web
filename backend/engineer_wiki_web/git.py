@@ -95,6 +95,8 @@ def _resolve_ref(repository: Path, ref: str) -> str | None:
 def resolve_commit(repository: Path, selector: str) -> str:
     """Resolve only a full SHA or an exact branch/tag ref to a commit."""
     selector = selector.strip()
+    if "@{" in selector:
+        raise GitValidationError("不支持依赖当前 Git 操作状态的 Revision selector")
     if _SHA1_RE.fullmatch(selector):
         commit = _resolve_ref(repository, selector.lower())
         if commit is None:

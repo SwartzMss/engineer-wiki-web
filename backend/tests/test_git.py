@@ -65,3 +65,11 @@ def test_reject_git_common_directory_outside_workspace(tmp_path: Path):
 
     with pytest.raises(GitValidationError, match="元数据目录超出授权工作区"):
         inspect_repository(linked_worktree, workspace_root=workspace)
+
+
+def test_state_dependent_revision_selector_is_rejected(tmp_path: Path):
+    repo = tmp_path / "repo"
+    _make_repo(repo)
+
+    with pytest.raises(GitValidationError, match="当前 Git 操作状态"):
+        resolve_commit(repo, "@{-1}")

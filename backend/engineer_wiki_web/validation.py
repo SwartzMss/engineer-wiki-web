@@ -92,7 +92,23 @@ def _validate_registry(workspace_root: Path, locator: str) -> ResourceCheck:
             return _error("Registry", locator, "当前进程没有 Registry 读取权限")
         if not os.access(path, os.W_OK):
             return _error("Registry", locator, "当前进程没有 Registry 写入权限")
+
         registry_file = path / "registry.yaml"
+        if registry_file.is_symlink() or registry_file.exists():
+            try:
+                resolved_registry_file = registry_file.resolve(strict=True)
+            except OSError:
+                return _error("Registry", locator, "registry.yaml 是失效链接或无法解析")
+            if not resolved_registry_file.is_relative_to(workspace_root.resolve()):
+                return _error("Registry", locator, "registry.yaml 解析后超出授权工作区")
+            if not resolved_registry_file.is_file():
+                return _error("Registry", locator, "registry.yaml 不是普通文件")
+            current = resolved_registry_file.parent
+            while current != workspace_root.resolve():
+                if current.is_mount():
+                    return _error("Registry", locator, "registry.yaml 路径经过工作区内部挂载点")
+                current = current.parent
+
         if not registry_file.is_file():
             return ResourceCheck(
                 resource="Registry",
