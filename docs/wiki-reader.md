@@ -38,8 +38,9 @@ Reader 对每个页面所属 Change Set 独立验证。发布验证失败只隐�
 1. Change Set 状态为 \`published\`，并且存在规范的 Snapshot Binding / Publication Record 引用。
 2. Registry ID、Wiki Repository ID、Binding ID、Change ID 和记录路径一致。
 3. Binding 文件、候选 patch、Publication Plan 的 SHA-256 与记录相符。
-4. Binding 的 Source Manifest 路径、Schema v4 和精确字节摘要与当前快照一致。
-5. Publication Progress 的 Binding / Plan 引用与摘要匹配，且 \`completed: true\`、\`event_written: true\`。
+4. Binding 的 Source Manifest 路径、Schema v4 和精确字节摘要与 Candidate / 当前快照一致；Candidate 页面、Map 与冻结 Change Set 在发布最终化前后保持知识内容不变。
+5. Change Progress（changes/<change-id>/progress.yaml）状态为 published，并验证其 Binding、Lint Report 和 Human Decision 引用及摘要。
+6. Publication Progress 的 Binding / Plan 引用与摘要匹配，且 \`completed: true\`、\`event_written: true\`。
 6. Human Decision 是针对相同 Binding 的 \`approve\`；Publication Authorization 的摘要、决策引用、Plan 摘要和目标一致。
 7. Publication 目标仓库 ID、branch 和 expected start commit 与 Plan、授权及 Knowledge Base 配置一致。
 8. Candidate / content / finalization commit 关系与 Binding tree 一致；观察到的 finalization commit 必须是当前 Snapshot commit 的祖先。

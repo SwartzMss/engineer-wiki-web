@@ -142,7 +142,7 @@ def _make_workspace(tmp_path: Path) -> tuple[Path, KnowledgeBase, str]:
             }],
         }],
     }
-    _write_yaml(wiki / map_path, page_map)
+    map_bytes = _write_yaml(wiki / map_path, page_map)
 
     change = {
         "change_id": "change-001",
@@ -196,7 +196,11 @@ def _make_workspace(tmp_path: Path) -> tuple[Path, KnowledgeBase, str]:
         "source_revisions": [{"source_id": "source-demo", "revision_id": source_commit}],
         "changed_page_ids": ["knowledge.overview"],
         "changed_claim_ids": ["claim-001"],
-        "files": [],
+        "files": [
+            {"path": manifest_path, "before": None, "after": {"mode": "100644", "sha256": _sha(manifest_bytes)}},
+            {"path": map_path, "before": None, "after": {"mode": "100644", "sha256": _sha(map_bytes)}},
+            {"path": page_path, "before": None, "after": {"mode": "100644", "sha256": _sha(page_bytes)}},
+        ],
         "analysis_plan": None,
         "publication_plan": {"path": "publication-plan.yaml", "sha256": _sha(plan_bytes)},
     }
@@ -234,6 +238,18 @@ def _make_workspace(tmp_path: Path) -> tuple[Path, KnowledgeBase, str]:
         "source_revisions": [{"source_id": "source-demo", "revision_id": source_commit}],
     }
     decision_bytes = _write_yaml(registry / decision_ref, decision)
+    _write_yaml(registry / "changes/change-001/progress.yaml", {
+        "schema_version": 1,
+        "change_id": "change-001",
+        "snapshot_binding_ref": binding_ref,
+        "snapshot_binding_sha256": binding_digest,
+        "sequence": 5,
+        "status": "published",
+        "deterministic_checkpoint": None,
+        "lint_report": {"path": lint_report_ref, "sha256": _sha(lint_report_bytes)},
+        "human_decision": {"path": decision_ref, "sha256": _sha(decision_bytes)},
+        "updated_at": "2026-11-29T10:01:00+08:00",
+    })
 
     authorization_ref = "publications/publish-001/authorization.yaml"
     authorization = {
@@ -272,7 +288,6 @@ def _make_workspace(tmp_path: Path) -> tuple[Path, KnowledgeBase, str]:
         "snapshot_binding_sha256": binding_digest,
         "plan_ref": "publication-plan.yaml",
         "plan_sha256": _sha(plan_bytes),
-        "lint_report": {"path": lint_report_ref, "sha256": _sha(lint_report_bytes)},
         "human_decision_ref": decision_ref,
         "human_decision_sha256": _sha(decision_bytes),
         "publication_authorization_ref": authorization_ref,

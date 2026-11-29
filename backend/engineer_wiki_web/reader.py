@@ -5,7 +5,7 @@ import json
 import os
 import re
 import subprocess
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any
 
 import yaml
@@ -231,14 +231,6 @@ def _registry_record(
     return _parse_yaml(raw, label), raw
 
 
-def _ref_equal(left: Any, right: Any) -> bool:
-    return isinstance(left, dict) and isinstance(right, dict) and (
-        left.get("registry_id") == right.get("registry_id")
-        and left.get("binding_id") == right.get("binding_id")
-        and left.get("record_path") == right.get("record_path")
-    )
-
-
 def _publication_ref(value: Any, registry_id: str, change_id: str) -> tuple[str, str]:
     ref = _require_mapping(value, "publication_record_ref")
     if ref.get("registry_id") != registry_id:
@@ -304,7 +296,6 @@ def _validate_publication(
     wiki_repository_id: str,
     target_branch: str,
     snapshot_commit: str,
-    entries: dict[str, tuple[str, str, str]],
     manifest_bytes: bytes,
     manifest_sources: dict[str, dict[str, Any]],
     change_id: str,
@@ -368,11 +359,21 @@ def _validate_publication(
     if _sha_matches(progress.get("snapshot_binding_sha256"), "progress.snapshot_binding_sha256") != binding_digest:
         raise ReaderError("Publication Progress 的 Binding 摘要不匹配")
 
-    lint_report_ref = _require_mapping(progress.get("lint_report"), "progress.lint_report")
-    lint_report_path = _safe_relative_path(lint_report_ref.get("path"), "progress.lint_report.path")
+    change_progress_path = f"changes/{change_id}/progress.yaml"
+    change_progress, _ = _registry_record(registry_root, change_progress_path, "Change Progress")
+    _require_schema(change_progress, 1, "Change Progress")
+    if change_progress.get("change_id") != change_id or change_progress.get("status") != "published":
+        raise ReaderError("Change Progress 未记录该 Change Set 的 published 状态")
+    change_binding_id, change_binding_path = _binding_ref(change_progress.get("snapshot_binding_ref"), registry_id)
+    if change_binding_id != binding_id or change_binding_path != binding_path:
+        raise ReaderError("Change Progress 引用了不同的 Snapshot Binding")
+    if _sha_matches(change_progress.get("snapshot_binding_sha256"), "change_progress.snapshot_binding_sha256") != binding_digest:
+        raise ReaderError("Change Progress 的 Binding 摘要不匹配")
+    lint_report_ref = _require_mapping(change_progress.get("lint_report"), "change_progress.lint_report")
+    lint_report_path = _safe_relative_path(lint_report_ref.get("path"), "change_progress.lint_report.path")
     lint_report_bytes = _read_registry_file(registry_root, lint_report_path, limit=MAX_METADATA_BYTES)
     lint_report_digest = _sha256(lint_report_bytes)
-    if _sha_matches(lint_report_ref.get("sha256"), "progress.lint_report.sha256") != lint_report_digest:
+    if _sha_matches(lint_report_ref.get("sha256"), "change_progress.lint_report.sha256") != lint_report_digest:
         raise ReaderError("统一 Lint Report 摘要不匹配")
 
     plan_binding = _require_mapping(binding.get("publication_plan"), "binding.publication_plan")
@@ -423,6 +424,7 @@ def _validate_publication(
     prepared_final = progress.get("prepared_finalization_commit")
     if prepared_final is not None and _verify_commit(repository, prepared_final, "progress.prepared_finalization_commit") != observed_final:
         raise ReaderError("Prepared finalization commit 与 observed finalization commit 不匹配")
+    _is_ancestor(repository, expected_start, observed_content, "Publication content commit")
     _is_ancestor(repository, observed_content, observed_final, "Publication content commit")
     _is_ancestor(repository, observed_final, snapshot_commit, "Publication finalization commit")
 
@@ -439,8 +441,47 @@ def _validate_publication(
         if _tree_oid(repository, candidate_commit) != candidate_tree:
             raise ReaderError("Candidate commit 与 Snapshot Binding tree 不匹配")
         _is_ancestor(repository, candidate_commit, observed_content, "Candidate commit")
-    elif _tree_oid(repository, observed_content) != candidate_tree:
-        raise ReaderError("Published content commit 与 patch-backed candidate tree 不匹配")
+        candidate_tree_commit = candidate_commit
+    else:
+        if _tree_oid(repository, observed_content) != candidate_tree:
+            raise ReaderError("Published content commit 与 patch-backed candidate tree 不匹配")
+        candidate_tree_commit = observed_content
+
+    candidate_entries = _tree_entries(repository, candidate_tree_commit)
+    candidate_manifest_bytes = _read_git_blob(repository, candidate_entries, MANIFEST_PATH)
+    if _sha256(candidate_manifest_bytes) != _sha256(manifest_bytes):
+        raise ReaderError("Candidate tree 的 Source Manifest 与 Published Snapshot 不一致")
+    candidate_change_path = f"wiki/_meta/changes/{change_id}/change-set.yaml"
+    candidate_change = _parse_yaml(
+        _read_git_blob(repository, candidate_entries, candidate_change_path),
+        f"Candidate Change Set {change_id}",
+    )
+    candidate_change_compare = dict(candidate_change)
+    published_change_compare = dict(change)
+    candidate_change_compare.pop("status", None)
+    candidate_change_compare.pop("publication", None)
+    published_change_compare.pop("status", None)
+    published_change_compare.pop("publication", None)
+    if candidate_change_compare != published_change_compare:
+        raise ReaderError("发布最终化修改了 Change Set 的冻结候选元数据")
+    changed_page_ids = binding.get("changed_page_ids")
+    if not isinstance(changed_page_ids, list) or any(not isinstance(item, str) for item in changed_page_ids):
+        raise ReaderError("Snapshot Binding changed_page_ids 必须是字符串数组")
+    changed_paths: set[str] = set()
+    file_records: dict[str, dict[str, Any]] = {}
+    raw_file_records = binding.get("files")
+    if not isinstance(raw_file_records, list):
+        raise ReaderError("Snapshot Binding files 必须是数组")
+    for raw_file_record in raw_file_records:
+        file_record = _require_mapping(raw_file_record, "binding.files entry")
+        file_path = _safe_relative_path(file_record.get("path"), "binding.files.path")
+        if file_path in changed_paths:
+            raise ReaderError("Snapshot Binding files 存在重复路径")
+        changed_paths.add(file_path)
+        file_records[file_path] = file_record
+    binding_source_revisions: set[tuple[str, str]] = set()
+    for source_revision in binding_sources:
+        binding_source_revisions.add((source_revision["source_id"], source_revision["revision_id"]))
 
     publication = _require_mapping(change.get("publication"), "Change Set publication")
     if publication.get("authorized") is not True or publication.get("published_commit") != observed_content:
@@ -448,8 +489,14 @@ def _validate_publication(
 
     decision_ref = _safe_relative_path(progress.get("human_decision_ref"), "progress.human_decision_ref")
     decision, decision_bytes = _registry_record(registry_root, decision_ref, "Human Decision")
-    if _sha_matches(progress.get("human_decision_sha256"), "progress.human_decision_sha256") != _sha256(decision_bytes):
+    decision_digest = _sha256(decision_bytes)
+    if _sha_matches(progress.get("human_decision_sha256"), "progress.human_decision_sha256") != decision_digest:
         raise ReaderError("Human Decision 摘要不匹配")
+    change_progress_decision = _require_mapping(change_progress.get("human_decision"), "change_progress.human_decision")
+    if _safe_relative_path(change_progress_decision.get("path"), "change_progress.human_decision.path") != decision_ref:
+        raise ReaderError("Change Progress 引用的 Human Decision 与 Publication Progress 不匹配")
+    if _sha_matches(change_progress_decision.get("sha256"), "change_progress.human_decision.sha256") != decision_digest:
+        raise ReaderError("Change Progress 的 Human Decision 摘要不匹配")
     if decision.get("decision") != "approve" or decision.get("change_id") != change_id:
         raise ReaderError("Human Decision 不是针对该 Change Set 的 approve")
     lint_report_id = _require_string(decision.get("lint_report_id"), "decision.lint_report_id")
@@ -544,7 +591,11 @@ def _validate_publication(
         "binding_sha256": binding_digest,
         "observed_content_commit": observed_content,
         "observed_finalization_commit": observed_final,
-        "record_sha256": _sha256(progress_bytes),
+        "changed_page_ids": set(changed_page_ids),
+        "changed_paths": changed_paths,
+        "file_records": file_records,
+        "candidate_entries": candidate_entries,
+        "source_revisions": binding_source_revisions,
     }
 
 
@@ -616,8 +667,8 @@ def _validate_map_page(row: dict[str, Any], manifest: dict[str, dict[str, Any]])
     if not _ID_RE.fullmatch(page_id):
         raise ReaderError("Page-Source Map page_id 格式无效")
     path = _safe_relative_path(row.get("path"), f"Page {page_id} path")
-    if not path.startswith("wiki/") or not path.endswith(".md"):
-        raise ReaderError(f"Page {page_id} 必须位于 wiki/ 下且使用 .md")
+    if not path.startswith("wiki/") or not path.endswith(".md") or path in {"wiki/index.md", "wiki/log.md"}:
+        raise ReaderError(f"Page {page_id} 必须是 wiki/ 下的知识 Markdown 页面，不能是管理文件")
     page_type = _require_string(row.get("page_type"), f"Page {page_id} page_type")
     content_status = _require_string(row.get("content_status"), f"Page {page_id} content_status")
     if content_status not in {"candidate", "accepted", "stale", "superseded"}:
@@ -679,6 +730,8 @@ def _read_claims_and_evidence(
                 if relation not in {"supports", "contradicts", "qualifies"}:
                     raise ReaderError("Claim Evidence relation 无效")
                 evidence_ids.add(evidence_id)
+                if evidence_id not in map_evidence:
+                    warnings.append({"page_id": page_id, "message": f"Claim {claim_id} 的 Evidence {evidence_id} 未登记在 Page-Source Map"})
                 normalized_refs.append({"evidence_id": evidence_id, "relation": relation})
             claims.append({
                 "claim_id": claim_id,
@@ -716,6 +769,14 @@ def _read_claims_and_evidence(
             locator_type = _require_string(locator.get("type"), "Evidence locator.type")
             if "value" not in locator:
                 raise ReaderError("Evidence locator.value 缺失")
+            locator_value = locator["value"]
+            if locator_type == "git.line_range":
+                line_range = _require_mapping(locator_value, "git.line_range locator")
+                _safe_relative_path(line_range.get("path"), "git.line_range.path")
+                start_line = line_range.get("start_line")
+                end_line = line_range.get("end_line")
+                if type(start_line) is not int or type(end_line) is not int or start_line < 1 or end_line < start_line:
+                    raise ReaderError("git.line_range 行号范围无效")
             status = item.get("status")
             if not isinstance(status, str) or status not in _EVIDENCE_STATUSES:
                 raise ReaderError("Evidence status 无效")
@@ -725,7 +786,7 @@ def _read_claims_and_evidence(
                 "source_id": source_id,
                 "source_name": source.get("name", source_id),
                 "revision_id": revision_id,
-                "locator": {"type": locator_type, "value": locator["value"]},
+                "locator": {"type": locator_type, "value": locator_value},
                 "evidence_type": item.get("evidence_type"),
                 "status": status,
                 "excerpt": item.get("excerpt"),
@@ -769,7 +830,7 @@ def _build_snapshot(knowledge_base: KnowledgeBase, workspace_root: Path) -> dict
     page_paths: set[str] = set()
     visible_pages: list[dict[str, Any]] = []
     warnings: list[dict[str, str]] = []
-    change_cache: dict[str, tuple[bool, str]] = {}
+    change_cache: dict[str, tuple[bool, str, dict[str, Any] | None]] = {}
     hidden_pages = 0
 
     for raw_row in rows:
@@ -817,23 +878,22 @@ def _build_snapshot(knowledge_base: KnowledgeBase, workspace_root: Path) -> dict
                 change_path = f"wiki/_meta/changes/{change_id}/change-set.yaml"
                 try:
                     change = _parse_yaml(_read_git_blob(wiki_path, entries, change_path), f"Change Set {change_id}")
-                    _validate_publication(
+                    publication_info = _validate_publication(
                         repository=wiki_path,
                         registry_root=registry_root,
                         registry_id=registry_id,
                         wiki_repository_id=wiki_repository_id,
                         target_branch=branch,
                         snapshot_commit=commit,
-                        entries=entries,
                         manifest_bytes=manifest_bytes,
                         manifest_sources=manifest_sources,
                         change_id=change_id,
                         change=change,
                     )
-                    change_cache[change_id] = (True, "")
+                    change_cache[change_id] = (True, "", publication_info)
                 except ReaderError as error:
-                    change_cache[change_id] = (False, str(error))
-            is_published, reason = change_cache[change_id]
+                    change_cache[change_id] = (False, str(error), None)
+            is_published, reason, publication_info = change_cache[change_id]
             if not is_published:
                 hidden_pages += 1
                 warnings.append({
@@ -842,6 +902,57 @@ def _build_snapshot(knowledge_base: KnowledgeBase, workspace_root: Path) -> dict
                     "message": f"所属 Change Set 未通过发布验证，页面已隐藏：{reason}",
                 })
                 continue
+            if publication_info is None or page_id not in publication_info["changed_page_ids"]:
+                hidden_pages += 1
+                warnings.append({"change_id": change_id, "page_id": page_id, "message": "页面不在所属 Snapshot Binding 的 changed_page_ids 范围内，已隐藏"})
+                continue
+            if path not in publication_info["changed_paths"]:
+                hidden_pages += 1
+                warnings.append({"change_id": change_id, "page_id": page_id, "message": "页面文件不在所属 Snapshot Binding 的文件范围内，已隐藏"})
+                continue
+            if not page_pairs.issubset(publication_info["source_revisions"]):
+                hidden_pages += 1
+                warnings.append({"change_id": change_id, "page_id": page_id, "message": "页面 Source Revision 超出所属 Snapshot Binding 范围，已隐藏"})
+                continue
+            candidate_file = publication_info["file_records"][path]
+            candidate_after = _require_mapping(candidate_file.get("after"), f"binding.files[{path}].after")
+            candidate_entry = publication_info["candidate_entries"].get(path)
+            if candidate_entry is None or candidate_entry[0] != candidate_after.get("mode"):
+                raise ReaderError("Candidate 页面文件模式与 Snapshot Binding 不匹配")
+            candidate_bytes = _read_git_blob(
+                wiki_path, publication_info["candidate_entries"], path, limit=MAX_PAGE_BYTES
+            )
+            if _sha_matches(candidate_after.get("sha256"), f"binding.files[{path}].after.sha256") != _sha256(candidate_bytes):
+                raise ReaderError("Candidate 页面文件摘要与 Snapshot Binding 不匹配")
+            candidate_frontmatter, candidate_body = _parse_frontmatter(candidate_bytes, path)
+            if candidate_frontmatter.get("id") != page_id or candidate_frontmatter.get("change_id") != change_id:
+                raise ReaderError("Candidate 页面 ID / Change ID 与当前页面不匹配")
+            candidate_frontmatter_compare = dict(candidate_frontmatter)
+            current_frontmatter_compare = dict(frontmatter)
+            candidate_frontmatter_compare.pop("content_status", None)
+            current_frontmatter_compare.pop("content_status", None)
+            if candidate_frontmatter_compare != current_frontmatter_compare or candidate_body != body:
+                raise ReaderError("发布最终化修改了 Candidate 页面知识内容或非状态元数据")
+            candidate_map = _parse_yaml(
+                _read_git_blob(wiki_path, publication_info["candidate_entries"], PAGE_MAP_PATH),
+                "Candidate Page-Source Map",
+            )
+            _require_schema(candidate_map, 2, "Candidate Page-Source Map")
+            candidate_map_rows = candidate_map.get("pages")
+            if not isinstance(candidate_map_rows, list):
+                raise ReaderError("Candidate Page-Source Map pages 必须是数组")
+            candidate_rows = [item for item in candidate_map_rows if isinstance(item, dict) and item.get("page_id") == page_id]
+            if len(candidate_rows) != 1:
+                raise ReaderError("Candidate Page-Source Map 缺少唯一页面记录")
+            candidate_row = candidate_rows[0]
+            if candidate_row.get("path") != path or candidate_row.get("page_type") != row.get("page_type"):
+                raise ReaderError("Candidate Page-Source Map 页面身份与当前页面不匹配")
+            candidate_row_compare = dict(candidate_row)
+            current_row_compare = dict(row)
+            candidate_row_compare.pop("content_status", None)
+            current_row_compare.pop("content_status", None)
+            if candidate_row_compare != current_row_compare or candidate_row.get("content_status") != candidate_frontmatter.get("content_status"):
+                raise ReaderError("发布最终化修改了 Page-Source Map 的知识映射")
 
             claims, evidence = _read_claims_and_evidence(
                 repository=wiki_path,
@@ -885,9 +996,9 @@ def _build_snapshot(knowledge_base: KnowledgeBase, workspace_root: Path) -> dict
         for page in visible_pages
     ]
     verified_publications = sorted(
-        f"{change_id}:{reason}"
-        for change_id, (ok, reason) in change_cache.items()
-        if ok
+        f'{change_id}:{details[2]["publication_id"]}'
+        for change_id, details in change_cache.items()
+        if details[0] and details[2] is not None
     )
     snapshot_material = json.dumps(
         {
