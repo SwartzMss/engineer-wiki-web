@@ -194,7 +194,7 @@ Runner 可以定义自己的执行状态，例如 queued、running、cancel_requ
 |---|---|---|
 | Knowledge Base 配置 | Web 层知识库、路径授权、Source 关联和 Skill commit | 可从配置备份恢复 |
 | Source Git Repository | 原始工程代码、设计文档、规范、测试及配置 | 不由 Web 重建 |
-| Wiki Git Repository | wiki/ 页面、Source Manifest、Claims / Evidence、Page-Source Map、Change Set 和已接受历史 | 不应从索引反推；以 Git 历史为准 |
+| Wiki Git Repository | wiki/ 页面、Source Manifest、Claims / Evidence、Page-Source Map、Change Set 和已接受历史 | 不应从索引反推；以 Git 历史为准。当前规范存储代际为 Source Manifest v4、Evidence v2、Page-Source Map v2；不支持自动回退或迁移 |
 | Records Registry | Snapshot Binding、候选 patch、Lint Report、Human Decision、Change Progress、Publication Plan / Progress / Event 等 | 不可随意丢弃；必须持久化并可验证 |
 | Web Runtime Store | 用户 / 会话配置、Run 查询投影、任务事件游标、索引元数据等 Web 运行数据 | 可按持久产物和 Git 状态恢复或重建 |
 | Search / Graph Index | 从某个已验证发布快照派生的搜索文档和关系边 | 可删除并从对应快照重建 |
@@ -258,11 +258,10 @@ engineering-wiki/
 │   ├── product-a-code/
 │   ├── product-a-design/
 │   └── qnx-docs/
-├── knowledge/                     # 每个知识库一个 Wiki Git 仓库
+├── knowledge/                     # Wiki 与其同级 Registry 分别独立检出
 │   ├── product-a-wiki/
-│   └── qnx-wiki/
-├── records/                       # Registry；也可按上游默认布局与 Wiki 同级
 │   ├── product-a-wiki-records/
+│   ├── qnx-wiki/
 │   └── qnx-wiki-records/
 └── runtime/                       # 非权威运行数据
     ├── config/
@@ -289,7 +288,7 @@ knowledge_bases:
     wiki:
       repository: knowledge/product-a-wiki
       target_branch: main
-      registry: records/product-a-wiki-records
+      registry: knowledge/product-a-wiki-records
 
     skill:
       repository: engineer-llm-wiki
@@ -364,7 +363,7 @@ Query 默认不修改 Wiki。若未来提供 Query Capture，应将其作为明�
 3. Runner 在隔离 worktree 中准备候选 Wiki；Source checkout 只读。
 4. Agent Host 加载固定版本的 engineer-llm-wiki，执行 wiki-ingest 或 wiki-update。
 5. 上游 Skill 根据问题选择最小 Profile 集合，产生 Claims / Evidence、页面、Map 和 Change Set；Web 不推断 Profile，也不重新抽取 Schema。
-6. 候选冻结后，按上游 snapshot-binding.md 创建候选外不可变 Snapshot Binding，并保存精确候选、Diff、Manifest 摘要和来源版本。
+6. 候选冻结后，按上游 snapshot-binding.md 创建候选外不可变 Snapshot Binding，并保存精确候选、Diff、Manifest 摘要和来源版本。如本次变更包含发布意图，Publication Plan 必须在人工审核前纳入该 Binding；candidate-only / review-only 任务不创建发布计划。
 7. 对该精确候选调用一次 wiki-lint。它先执行确定性检查，再在同一 Agent 上下文完成 AI Review；不得把同上下文自审描述为独立验证。
 8. 保存统一 Lint Report 和 Change Progress。将候选 Diff、报告、来源版本和限制返回 Web。
 9. 候选进入人工审核界面。一次人工决策针对一个精确 Change Set / 快照，而不是逐页重复确认。
@@ -423,7 +422,7 @@ Published Snapshot 是 Web 的读取视图，不是上游新增 Schema。它至�
 - 该 commit 中各 Change Set 对应的 Publication Record 引用；
 - 每个 Publication Record 的 Binding 摘要、完成状态和目标历史验证结果。
 
-不能仅凭页面 content_status: accepted、Change Set status: published 或 Git commit 存在就认定可见。每个 Change Set 都必须有匹配的 publication_record_ref，并通过上游发布回执验证。
+不能仅凭页面 content_status: accepted、Change Set status: published 或 Git commit 存在就认定可见。每个 Change Set 都必须有匹配的 publication_record_ref；回执中的 Binding 引用 / 摘要必须匹配，completed 必须为 true，且 observed_finalization_commit 必须在选定目标历史中验证通过。
 
 若某个 Change Set 的发布回执缺失、损坏、未完成或目标历史不匹配，应隐藏该变更拥有的页面；其他无关且已验证的发布知识仍可查询。stale 或 contradicted 知识不得作为无条件的当前事实展示。
 
@@ -482,6 +481,7 @@ Evidence 跳转应显示 Source 名称、不可变 Revision 和 Adapter Locator�
 | GET /api/v1/knowledge-bases | 列出当前用户可访问的知识库 | 只返回授权配置，不暴露凭据或任意本机路径 |
 | GET /api/v1/knowledge-bases/{id}/snapshot | 获取当前可用 Published Snapshot | 返回已验证 Wiki commit 和快照标识 |
 | GET /api/v1/knowledge-bases/{id}/pages/{page_id} | 读取页面 | 仅返回当前快照中可见页面 |
+| GET /api/v1/changes/{change_id} | 读取候选审核摘要 | 返回 Change Set、Binding、Diff 和 Lint Report 的已验证引用 |
 | GET /api/v1/knowledge-bases/{id}/search?q=... | 全文搜索 | 索引必须绑定当前快照 |
 | GET /api/v1/knowledge-bases/{id}/graph | 获取页面交叉引用图 | 仅包含当前快照可见页面和可解析链接 |
 | POST /api/v1/runs | 创建 Query / Ingest / Update / Lint 任务 | 校验操作类型和任务输入；返回 run_id |
@@ -606,20 +606,23 @@ execution_status 是 Runner 生命周期；outcome 使用上游 Run outcome 语�
 }
 ~~~
 
-reviewer 和时间戳由 Backend 根据已认证用户和服务端时钟写入，不接受客户端伪造。决策记录还必须包含上游模板规定的基础 / 候选 commit 或 Diff、页面范围、Manifest 摘要和 Source Revision 列表。
+reviewer 和时间戳由 Backend 根据已认证用户和服务端时钟写入，不接受客户端伪造。决策记录还必须包含上游模板规定的基础 / 候选 commit 或 Diff、页面范围、Manifest 摘要和 Source Revision 列表。Backend 应从已验证的候选和 Lint 产物中解析这些字段，不要求浏览器自行拼装权威审核记录。
 
-独立发布请求示意：
+独立发布请求示意。调用 POST /api/v1/publications 本身就是用户在审核完成后对精确目标执行发布的明确确认：
 
 ~~~json
 {
   "contract_version": "1",
   "idempotency_key": "publication-request-key",
   "change_id": "<change-id>",
-  "snapshot_binding_ref": "<exact-binding-ref>",
+  "snapshot_binding_ref": {
+    "registry_id": "<registry-id>",
+    "binding_id": "<binding-id>",
+    "record_path": "bindings/<binding-id>/binding.yaml"
+  },
   "snapshot_binding_sha256": "<binding-sha256>",
   "human_decision_ref": "<immutable-human-decision-ref>",
   "publication_plan_ref": "<bound-publication-plan-ref>",
-  "publication_authorization_ref": "<separately-created-authorization-ref>",
   "target": {
     "repository_id": "<wiki-repository-id>",
     "branch": "main",
@@ -628,7 +631,7 @@ reviewer 和时间戳由 Backend 根据已认证用户和服务端时钟写入�
 }
 ~~~
 
-publication_authorization_ref 必须由明确的用户发布确认生成，并绑定同一候选、批准、计划、目标仓库 / 分支和预期起始 commit。不得用一个可由浏览器任意设置的 authorized: true 布尔值代替授权记录。
+Backend 收到该发布确认后，必须先验证同一 Binding 的 approve、已绑定 Publication Plan 和目标信息，再以当前认证用户、服务端时间、精确候选 / 计划 / 目标和预期起始 commit 创建不可变的 publication authorization 记录。Backend 随后把生成的 publication_authorization_ref 传给 Runner.publish；发布响应应返回该授权引用、Publication ID 和进度记录引用。不得用一个可由浏览器任意设置的 authorized: true 布尔值代替授权记录。
 
 ### 9.7 错误语义
 
