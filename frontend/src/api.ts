@@ -1,5 +1,4 @@
 import type {
-  GraphDirection,
   GraphRequest,
   GraphResponse,
   KnowledgeBaseCatalog,

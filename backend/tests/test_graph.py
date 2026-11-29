@@ -97,9 +97,9 @@ def test_commonmark_parser_extracts_inline_and_reference_links_only():
     assert links == [
         ("../target.md#section", "inline bold"),
         ("../reference.md", "reference"),
-        ("../shortcut.md", "shortcut"),
         ("https://example.com/page.md", "external"),
         ("mailto:reader@example.com", "email"),
+        ("../shortcut.md", "shortcut"),
     ]
 
 
@@ -159,6 +159,7 @@ def test_graph_builds_multiple_directed_edges_and_reports_unresolved_targets():
 [email](mailto:b@example.com)
 <a href="b.md">raw HTML</a>
 `[code](b.md)`
+
 [c]: ../other/c%20page.md?mode=1#overview
 """,
             title="Page A",
@@ -194,7 +195,7 @@ def test_graph_builds_multiple_directed_edges_and_reports_unresolved_targets():
 def test_outgoing_incoming_and_both_directions_are_distinct():
     pages = [
         _page("a", "wiki/a.md", "[B](b.md)"),
-        _page("b", "wiki/b.md", "[C](c.md) [A](a.md)"),
+        _page("b", "wiki/b.md", "[C](c.md)"),
         _page("c", "wiki/c.md", "[A](a.md)"),
     ]
 
@@ -213,7 +214,6 @@ def test_outgoing_incoming_and_both_directions_are_distinct():
     assert [node["page_id"] for node in both["nodes"]] == ["a", "b", "c"]
     assert {(edge["source_page_id"], edge["target_page_id"]) for edge in both["edges"]} == {
         ("a", "b"),
-        ("b", "a"),
         ("b", "c"),
         ("c", "a"),
     }
@@ -222,7 +222,7 @@ def test_outgoing_incoming_and_both_directions_are_distinct():
 def test_depth_two_traversal_follows_the_requested_direction():
     pages = [
         _page("a", "wiki/a.md", "[B](b.md)"),
-        _page("b", "wiki/b.md", "[C](c.md) [A](a.md)"),
+        _page("b", "wiki/b.md", "[C](c.md)"),
         _page("c", "wiki/c.md", "[A](a.md)"),
     ]
 

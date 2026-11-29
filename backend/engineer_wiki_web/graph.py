@@ -84,7 +84,7 @@ def _decode_url_component(value: str) -> str:
 def _resolve_page_target(current_path: str, href: str) -> tuple[str, str | None, str] | None:
     """Mirror Reader's new URL(href, base) + decodeURIComponent(pathname) behavior.
 
-    Returns (resolved visible-path lookup key, decoded anchor, original target path).
+    Returns (resolved visible-path lookup key, URL fragment, original target path).
     None means an external URL or a same-page fragment/query, not a page link.
     """
     if len(href) > _MAX_TARGET_LENGTH:
@@ -364,7 +364,7 @@ def build_published_graph(
             _warning(
                 page_id,
                 None,
-                "图谱达到节点或解析安全上限，部分关系未返回",
+                "图谱已截断：达到节点或解析安全上限，部分关系未返回",
             )
         )
 

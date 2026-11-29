@@ -12,8 +12,8 @@ from .reader import (
     read_published_page,
     read_published_snapshot,
 )
-from .search import SearchError, search_published_snapshot
 from .graph import GraphError, build_published_graph
+from .search import SearchError, search_published_snapshot
 
 app = FastAPI(
     title="Engineer Wiki Web API",
@@ -170,8 +170,6 @@ def search_pages(
         raise _reader_error(error) from error
     except SearchError as error:
         raise _search_error(error) from error
-
-
 
 
 def _graph_error(error: GraphError) -> HTTPException:
