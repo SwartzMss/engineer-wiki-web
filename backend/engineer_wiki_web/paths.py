@@ -17,7 +17,7 @@ def resolve_workspace_path(workspace_root: Path, locator: str) -> Path:
         raise PathPolicyError("路径必须是非空的工作区相对路径")
 
     candidate_path = Path(locator)
-    if candidate_path.is_absolute() or PureWindowsPath(locator).is_absolute():
+    if candidate_path.is_absolute() or PureWindowsPath(locator).is_absolute() or PureWindowsPath(locator).drive:
         raise PathPolicyError("不允许使用绝对路径")
     if any(part == ".." for part in candidate_path.parts):
         raise PathPolicyError("路径穿越被拒绝")
@@ -33,9 +33,6 @@ def resolve_workspace_path(workspace_root: Path, locator: str) -> Path:
     if not resolved.is_relative_to(root):
         raise PathPolicyError("路径解析后超出授权工作区")
 
-    # A mount nested below the workspace can expose another filesystem while
-    # still looking like an ordinary child path. Reject it; the workspace root
-    # itself may be a mount point (for example, a dedicated workspace volume).
     current = resolved
     while current != root:
         if current.is_mount():

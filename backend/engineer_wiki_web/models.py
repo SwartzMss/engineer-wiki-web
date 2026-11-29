@@ -17,7 +17,7 @@ def validate_workspace_locator(value: str) -> str:
     value = value.strip()
     if not value or "\x00" in value or "\\" in value:
         raise ValueError("必须填写非空的工作区相对路径，并使用正斜杠")
-    if PurePosixPath(value).is_absolute() or PureWindowsPath(value).is_absolute():
+    if PurePosixPath(value).is_absolute() or PureWindowsPath(value).is_absolute() or PureWindowsPath(value).drive:
         raise ValueError("不允许使用绝对路径")
     parts = PurePosixPath(value).parts
     if not parts or any(part in {"..", ""} for part in parts):

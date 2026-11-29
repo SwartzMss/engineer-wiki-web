@@ -65,8 +65,15 @@ def inspect_repository(path: Path, workspace_root: Path | None = None) -> GitRep
     common_dir = common_dir.resolve()
     if not common_dir.is_dir():
         raise GitValidationError("Git 元数据目录不存在")
-    if workspace_root is not None and not common_dir.is_relative_to(workspace_root.resolve()):
-        raise GitValidationError("Git 元数据目录超出授权工作区")
+    if workspace_root is not None:
+        authorized_root = workspace_root.resolve()
+        if not common_dir.is_relative_to(authorized_root):
+            raise GitValidationError("Git 元数据目录超出授权工作区")
+        current = common_dir
+        while current != authorized_root:
+            if current.is_mount():
+                raise GitValidationError("Git 元数据目录经过工作区内部挂载点")
+            current = current.parent
 
     if not _SHA1_RE.fullmatch(head_sha):
         raise GitValidationError("无法解析仓库 HEAD commit")

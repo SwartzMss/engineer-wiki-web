@@ -48,7 +48,7 @@ def test_valid_config_loads_multiple_knowledge_bases():
     assert parsed.knowledge_bases[0].sources[0].access == "read_only"
 
 
-@pytest.mark.parametrize("locator", ["/etc", "C:\\Windows", "../outside", "sources/../../outside"])
+@pytest.mark.parametrize("locator", ["/etc", "C:\\Windows", "C:relative", "../outside", "sources/../../outside"])
 def test_absolute_and_traversal_paths_are_rejected(locator: str):
     with pytest.raises(ValidationError):
         KnowledgeBaseConfig.model_validate(_config(locator))

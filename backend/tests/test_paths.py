@@ -46,3 +46,8 @@ def test_reject_nested_mount_boundary(tmp_path: Path, monkeypatch):
 
     with pytest.raises(PathPolicyError, match="挂载点"):
         resolve_workspace_path(tmp_path, "mounted")
+
+
+def test_reject_windows_drive_relative_path(tmp_path: Path):
+    with pytest.raises(PathPolicyError, match="绝对路径"):
+        resolve_workspace_path(tmp_path, "C:relative")
