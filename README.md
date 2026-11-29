@@ -1,75 +1,179 @@
 # Engineer Wiki Web
 
-面向工程知识库的 Web 应用。规划用一个网页浏览多个知识库、查看页面关系，并就代码和文档提出带来源引用的问题。
+面向工程知识库的本地 Web 应用。一个 Web 实例可以管理多个 Knowledge Base；每个知识库绑定独立 Wiki、固定版本的 Engineer LLM Wiki Skill，以及一个或多个 Git Source。
 
-**项目处于设计阶段。** 下面描述首版计划和本地部署布局。
+项目采用前后端分离结构：React + TypeScript + Vite 提供管理界面，Python + FastAPI 提供本地 API。知识抽取、查询和治理仍由 [Engineer LLM Wiki](https://github.com/SwartzMss/engineer-llm-wiki) 负责，Web 不重新实现 Wiki Core。
 
-## 首版范围
+## 当前实现状态
 
-- **Wiki 阅读**：按知识库浏览已发布页面，从知识页跳转到证据和固定版本的原文。
-- **图谱**：从已发布页面的交叉引用生成可点击的页面关系图。代码调用、依赖和概念关系需要有对应证据，再作为单独的关系类型展示。
-- **对话问答**：选择知识库后提问，查看回答引用的 Wiki 页面与原始来源。证据不足时，按配置读取固定版本的来源进行核验。
-- **更新任务**：登记来源、发起入库或更新、查看候选差异和检查结果。人工批准并授权发布后，网页才读取新知识。
+当前版本完成了基础工程和 Knowledge Base 配置管理：
 
-## 仓库分工
+- 加载多个 Knowledge Base 的 YAML 配置。
+- 校验配置字段、版本号、重复 ID 和 YAML 重复键。
+- 拒绝绝对路径、路径穿越、越界符号链接和工作区内部挂载点。
+- 检查 Wiki、Skill、Source 的 Git 工作区身份和版本可用性。
+- 检查 Git 元数据目录没有通过 worktree 指针逃出授权工作区。
+- 将 Source Revision Selector 解析为完整 commit SHA；不自动 fetch，也不静默回退。
+- 检查 Registry 目录的读写权限，并提示尚未初始化的 Registry。
+- 管理首页展示配置状态和资源校验结果。
+- 提供后端测试、前端构建检查和 GitHub Actions CI。
 
-| 仓库 | 职责 |
-| --- | --- |
-| `engineer-wiki-web` | 网页、后端、知识库配置、任务执行器和检索索引 |
-| `engineer-llm-wiki` | Agent 使用的 Skill、知识格式、入库、查询、更新与质量门禁 |
-| 来源仓库 | 业务代码、设计文档、产品规范或官方资料 |
-| Wiki 知识仓库 | 生成的 `wiki/`、证据、来源映射及发布记录引用 |
+Wiki 阅读、搜索、图谱、AI 问答和工作流 Runner 尚未实现。当前页面是配置管理入口，不代表已具备完整 Wiki 阅读能力。
 
-一个知识库可以接入多个来源仓库。同一个来源仓库也可以服务多个知识库，每个知识库分别记录使用的来源版本。
+## 项目结构
 
-## 本地部署布局
+~~~text
+.
+├── backend/
+│   ├── engineer_wiki_web/     # FastAPI、配置模型、路径与 Git 校验
+│   └── tests/                 # 后端测试
+├── frontend/
+│   └── src/                   # React 管理界面
+├── config/
+│   └── knowledge-bases.example.yaml
+├── docs/
+│   └── architecture.md       # 总体架构与接口契约
+├── .github/workflows/ci.yml
+└── pyproject.toml
+~~~
 
-```text
+## 本地工作区布局
+
+建议将 Web、Skill、Source、Wiki 和 Registry 分别检出到同一个授权工作区下：
+
+~~~text
 engineering-wiki/
-├── engineer-wiki-web/       # Web 应用
-├── engineer-llm-wiki/       # 固定版本的 Skill 包
+├── engineer-wiki-web/
+├── engineer-llm-wiki/
 ├── sources/
-│   ├── QNX_Wiki/            # QNX 原始资料
-│   ├── product-a-code/      # 业务代码
-│   └── product-a-design/    # 需求与设计文档
-└── knowledge/
-    ├── qnx-knowledge/       # 独立 Wiki Git 仓库
-    ├── qnx-knowledge-records/ # 对应的外部 Records Registry
-    ├── product-a-wiki/      # 独立 Wiki Git 仓库
-    └── product-a-wiki-records/ # 对应的外部 Records Registry
-```
+│   └── QNX_Wiki/
+├── knowledge/
+│   ├── qnx-wiki/
+│   └── qnx-wiki-records/
+└── runtime/
+    └── config/
+        └── knowledge-bases.yaml
+~~~
 
-Web 后端按知识库配置解析来源仓库、目标 Wiki 和 Skill 版本。本地布局里的这些目录都是独立检出的仓库，通过路径配置关联。当前可执行 Source Adapter 为 Git；纯文档知识库也应以 Git 仓库提供文档来源，独立非 Git 来源尚未接入。后台执行器需要能访问对应目录、固定的 Git commit，以及验证发布状态所需的记录 Registry。搜索和图谱索引可从已验证的发布快照重建。
+目录名和布局可以不同，实际关联由配置文件决定。Source、Wiki、Skill 和 Registry 的路径必须是相对于授权工作区根目录的路径。
 
-## Web 如何使用 Skill
+## 配置
 
-```mermaid
-flowchart LR
-    UI[浏览器] --> API[Web 后端]
-    API --> Wiki[已验证的发布快照]
-    API --> Agent[后台 Agent 执行器]
-    Skill[固定版本的 Skill 包] --> Agent
-    Source[固定版本的 Git 来源] --> Agent
-    Wiki --> Agent
-    Agent --> Candidate[候选更新]
-    Candidate --> Lint[wiki-lint]
-    Lint --> Human[人工批准]
-    Human --> Auth[显式发布授权]
-    Auth --> Publish[发布执行与回执验证]
-    Publish --> Wiki
-    Registry[外部 Records Registry] <--> Agent
-    Registry --> API
-```
+复制示例配置并按本地仓库实际情况修改：
 
-浏览器通过后端提交请求。问答任务调用 `wiki-query`，默认只读。入库和更新任务调用 `wiki-ingest` 或 `wiki-update` 产生候选，再对冻结候选执行 `wiki-lint`。AI Review PASS 后仍需人工批准；批准与显式发布授权分离。发布后还要验证 Registry 回执和目标 Git 历史，Reader 才会将新知识纳入发布快照。Web 的阅读、图谱和搜索以同一个已验证发布快照为准。
+~~~bash
+mkdir -p runtime/config
+cp engineer-wiki-web/config/knowledge-bases.example.yaml runtime/config/knowledge-bases.yaml
+~~~
 
-首个接入案例计划使用 `QNX_Wiki/raw/` 中的一组 QNX SDP 8.0 文档，打通入库、阅读、页面关系、带原文引用的问答和更新流程。
+配置结构示例：
 
-## 架构设计
+~~~yaml
+schema_version: 1
+knowledge_bases:
+  - knowledge_base_id: qnx
+    display_name: QNX 工程知识库
+    wiki:
+      repository: knowledge/qnx-wiki
+      target_branch: main
+      registry: knowledge/qnx-wiki-records
+    skill:
+      repository: engineer-llm-wiki
+      commit_sha: "<完整的 40 位 commit SHA>"
+    sources:
+      - source_binding_id: qnx-sdp-docs
+        adapter: git
+        repository: sources/QNX_Wiki
+        revision_selector: refs/heads/main
+        source_id: null
+        access: read_only
+~~~
+
+配置约束：
+
+- **knowledge_base_id** 使用小写字母、数字和连字符，并且在配置中唯一。
+- 每个 Knowledge Base 只能配置一个 Wiki 目标，必须配置固定 Skill commit 和至少一个 Source。
+- 当前 Source Adapter 仅支持 **git**，且 access 固定为 **read_only**。
+- revision_selector 支持 branch、tag 或完整 commit SHA；运行时必须解析到完整 commit SHA。推荐使用 refs/heads/branch 或 refs/tags/tag 消除歧义。
+- skill.commit_sha 必须是完整 40 位 SHA，且该 commit 已存在于本地 Skill 仓库。
+- repository 和 registry 不允许使用绝对路径或 ..。解析符号链接后仍必须位于授权工作区根目录内。
+- 不要在配置文件中保存 Token、SSH 私钥或其他凭据。
+- Source 在应用中始终按只读来源处理；应用不会对 Source 执行写操作。
+
+## 启动
+
+需要 Python 3.11+、Node.js 20+ 和 Git。
+
+### 1. 启动后端
+
+在 engineer-wiki-web 仓库根目录执行：
+
+~~~bash
+python -m venv .venv
+
+# Linux / macOS
+source .venv/bin/activate
+
+# Windows PowerShell
+# .venv\Scripts\Activate.ps1
+
+python -m pip install -e ".[dev]"
+
+# 将工作区根目录设置为包含 engineer-wiki-web、engineer-llm-wiki、sources 和 knowledge 的目录。
+export ENGINEER_WIKI_WORKSPACE_ROOT="$(cd .. && pwd)"
+export ENGINEER_WIKI_CONFIG="runtime/config/knowledge-bases.yaml"
+
+# Windows PowerShell 示例：
+# $env:ENGINEER_WIKI_WORKSPACE_ROOT = (Resolve-Path ..).Path
+# $env:ENGINEER_WIKI_CONFIG = "runtime/config/knowledge-bases.yaml"
+
+uvicorn engineer_wiki_web.main:app --app-dir backend --reload --host 127.0.0.1 --port 8000
+~~~
+
+如果配置文件缺失或格式错误，后端仍会启动；管理首页会显示配置文件位置和错误信息。
+
+### 2. 启动前端
+
+另开终端，在 engineer-wiki-web/frontend 目录执行：
+
+~~~bash
+npm install
+npm run dev
+~~~
+
+浏览器打开：<http://127.0.0.1:5173>
+
+Vite 开发服务器会将 /api 请求代理到 http://127.0.0.1:8000。后端 API 文档位于 <http://127.0.0.1:8000/docs>。
+
+## 测试与构建
+
+后端：
+
+~~~bash
+python -m pip install -e ".[dev]"
+pytest
+~~~
+
+前端：
+
+~~~bash
+cd frontend
+npm install
+npm run build
+~~~
+
+npm run build 会先执行 TypeScript 检查，再生成生产构建产物。
+
+## 环境变量
+
+| 变量 | 默认值 | 说明 |
+|---|---|---|
+| ENGINEER_WIKI_WORKSPACE_ROOT | 当前工作目录 | 授权工作区根目录；所有配置中的仓库路径都必须位于该目录内 |
+| ENGINEER_WIKI_CONFIG | runtime/config/knowledge-bases.yaml | 配置文件路径；相对路径按授权工作区根目录解析 |
+
+## 架构与后续实现
 
 - [总体架构与接口契约](docs/architecture.md)
+- [Issue #3：基础工程与 Knowledge Base 配置管理](https://github.com/SwartzMss/engineer-wiki-web/issues/3)
 
-## 相关仓库
-
-- [Engineer LLM Wiki 工作流](https://github.com/SwartzMss/engineer-llm-wiki)
-- [QNX 原始资料](https://github.com/SwartzMss/QNX_Wiki)
+后续按顺序实现 Wiki Reader、全文搜索与页面关系图，再接入上游 wiki-query 和知识维护工作流。当前实现不包含 Agent Runner、RAG、Embedding 或向量数据库。

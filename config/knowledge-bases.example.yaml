@@ -1,0 +1,23 @@
+schema_version: 1
+
+knowledge_bases:
+  - knowledge_base_id: qnx
+    display_name: QNX 工程知识库
+
+    wiki:
+      repository: knowledge/qnx-wiki
+      target_branch: main
+      registry: knowledge/qnx-wiki-records
+
+    skill:
+      repository: engineer-llm-wiki
+      # 替换为 engineer-llm-wiki 的完整 40 位 commit SHA。
+      commit_sha: "0000000000000000000000000000000000000000"
+
+    sources:
+      - source_binding_id: qnx-sdp-docs
+        adapter: git
+        repository: sources/QNX_Wiki
+        revision_selector: refs/heads/main
+        source_id: null
+        access: read_only
