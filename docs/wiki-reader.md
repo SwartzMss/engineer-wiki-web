@@ -88,4 +88,5 @@ Stale / contradicted Claim 和非 valid Evidence 不会被改写为有效状态�
 - 相对 Markdown 链接只有在目标属于当前可见 Published Snapshot 时才可跳转。
 - 指向候选、隐藏或不存在页面的链接显示为不可用，不会绕过 Reader 门禁。
 - 外部 HTTP(S) / mailto 链接在新窗口打开。
-- 本阶段展示 Evidence 的原生 Locator、Source ID 和 Revision ID；尚未实现跨仓库源文件预览、图片资产服务、全文搜索或图谱。
+- 当前 Reader 展示 Evidence 的原生 Locator、Source ID 和 Revision ID；跨仓库源文件内容 / 行级预览和图片资产服务尚未实现。
+- 全文搜索和页面关系图已经接入 Reader，并与 Reader 共用同一 Published Snapshot；请求参数、响应结构、索引一致性和链接解析规则见 [Published Snapshot 搜索与导航契约](search-and-navigation.md)。

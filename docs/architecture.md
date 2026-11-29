@@ -1,6 +1,6 @@
 # Engineer Wiki Web 总体架构
 
-> 文档状态：首版架构设计基线  
+> 文档状态：架构与接口契约（逻辑目标及当前实现映射）  
 > 适用范围：本地部署、多个工程知识库、Git-backed Source  
 > 关联项目：[Engineer LLM Wiki](https://github.com/SwartzMss/engineer-llm-wiki)
 
@@ -32,7 +32,7 @@ Engineer Wiki Web 是面向工程知识库的本地 Web 应用。它为工程师
 - 纯代码知识库、纯文档知识库和混合知识库均可采用 Git 仓库作为来源；例如，纯文档知识库可以使用只包含设计文档的 Git 仓库。
 - 文档能否被读取和精确定位，仍取决于宿主环境和 Git Adapter 对具体来源单元的支持。独立的非 Git 文档 / 媒体来源 Adapter 尚未实现。
 - code、spec-design 和 architecture-synthesis 是上游 Knowledge Profile，不是 Web 自己的解析器或知识 Schema。Profile 由上游 Skill 根据任务选择。
-- 本文定义逻辑架构与接口契约，不指定 React、FastAPI、数据库、Agent SDK、MCP 或具体进程通信协议。技术选型在实现阶段结合目标运行环境确定。
+- 本文定义逻辑架构与接口契约，不把组件职责绑定为特定进程或技术框架。当前仓库已采用的技术栈、已实现能力和待实现能力见第 12 节；Runner 与 Agent Host 的具体集成方式仍待确定。
 
 ## 2. 设计原则
 
@@ -438,7 +438,7 @@ Reader 还必须校验 Wiki 工作区使用的规范存储代际：Source Manife
 - stale、contradicted 或受限的内容；
 - 仅存在于候选 / 审核流程中的内容（普通阅读视图不展示，可在任务审核界面查看）。
 
-Evidence 跳转应显示 Source 名称、不可变 Revision 和 Adapter Locator。Git 行范围可以跳转到固定 commit 的文件 / 行位置；不能把 branch URL 当成固定证据位置。
+Evidence 展示应包含 Source 名称、不可变 Revision 和 Adapter Locator。Git 行范围的目标行为是跳转到固定 commit 的文件 / 行位置，不能把 branch URL 当成固定证据位置。当前 Reader 已展示原生 Locator，但 Source 文件内容和行级预览尚未实现。
 
 ### 8.3 搜索索引
 
@@ -479,23 +479,25 @@ Evidence 跳转应显示 Source 名称、不可变 Revision 和 Adapter Locator�
 
 ### 9.2 Web Backend 对外接口
 
-| 方法与路径 | 用途 | 约束 |
-|---|---|---|
-| GET /api/v1/knowledge-bases | 列出当前用户可访问的知识库 | 只返回授权配置，不暴露凭据或任意本机路径 |
-| GET /api/v1/knowledge-bases/{id}/snapshot | 获取当前可用 Published Snapshot | 返回已验证 Wiki commit 和快照标识 |
-| GET /api/v1/knowledge-bases/{id}/pages/{page_id} | 读取页面 | 仅返回当前快照中可见页面 |
-| GET /api/v1/changes/{change_id} | 读取候选审核摘要 | 返回 Change Set、Binding、Diff 和 Lint Report 的已验证引用 |
-| GET /api/v1/knowledge-bases/{id}/search?q=... | 全文搜索 | SQLite 派生索引；支持 limit / offset、page_type、content_status、source_id；分页绑定 snapshot_id |
-| GET /api/v1/knowledge-bases/{id}/graph | 获取页面交叉引用图 | 仅包含当前快照可见页面和可解析 Markdown 内部链接；支持中心页面、方向和深度 |
-| POST /api/v1/runs | 创建 Query / Ingest / Update / Lint 任务 | 校验操作类型和任务输入；返回 run_id |
-| GET /api/v1/runs/{run_id} | 查询任务状态和结果摘要 | 同时展示 Runner 状态、Run outcome 和上游 Change 状态 |
-| GET /api/v1/runs/{run_id}/events?cursor=... | 读取增量事件 / 日志引用 | 使用单调递增 cursor；不要求固定 SSE / WebSocket |
-| GET /api/v1/artifacts/{artifact_id} | 读取已授权任务产物 | 校验所属用户、Knowledge Base、Registry 和摘要 |
-| POST /api/v1/runs/{run_id}/cancel | 请求取消任务 | 协作式取消，不承诺回滚已发生的副作用 |
-| POST /api/v1/changes/{change_id}/decisions | 记录人工决策 | 必须绑定精确 Binding、Lint Report 和候选范围 |
-| POST /api/v1/publications | 发起独立发布操作 | 必须有已验证 approve、Publication Plan 和明确授权 |
+| 方法与路径 | 用途 | 约束 | 当前状态 |
+|---|---|---|---|
+| GET /api/v1/health | 服务健康状态 | 不暴露本机路径或凭据 | 已实现 |
+| GET /api/v1/knowledge-bases | 列出已配置知识库 | 只返回配置摘要和校验状态 | 已实现 |
+| GET /api/v1/knowledge-bases/{knowledge_base_id} | 读取 Knowledge Base 详情 | 不暴露凭据或任意本机路径 | 已实现 |
+| GET /api/v1/knowledge-bases/{knowledge_base_id}/snapshot | 获取当前 Published Snapshot | 返回已验证 Wiki commit 和快照标识 | 已实现 |
+| GET /api/v1/knowledge-bases/{knowledge_base_id}/pages/{page_id} | 读取页面 | 仅返回当前快照中可见页面 | 已实现 |
+| GET /api/v1/knowledge-bases/{knowledge_base_id}/search?q=... | 全文搜索 | SQLite 派生索引；支持 limit / offset、page_type、content_status、source_id；分页绑定 snapshot_id | 已实现 |
+| GET /api/v1/knowledge-bases/{knowledge_base_id}/graph | 获取页面交叉引用图 | 仅包含当前快照可见页面和可解析 Markdown 内部链接；支持中心页面、方向和深度 | 已实现 |
+| GET /api/v1/changes/{change_id} | 读取候选审核摘要 | 返回 Change Set、Binding、Diff 和 Lint Report 的已验证引用 | 待实现 |
+| POST /api/v1/runs | 创建 Query / Ingest / Update / Lint 任务 | 校验操作类型和任务输入；返回 run_id | 待实现 |
+| GET /api/v1/runs/{run_id} | 查询任务状态和结果摘要 | 同时展示 Runner 状态、Run outcome 和上游 Change 状态 | 待实现 |
+| GET /api/v1/runs/{run_id}/events?cursor=... | 读取增量事件 / 日志引用 | 使用单调递增 cursor；不要求固定 SSE / WebSocket | 待实现 |
+| GET /api/v1/artifacts/{artifact_id} | 读取已授权任务产物 | 校验所属用户、Knowledge Base、Registry 和摘要 | 待实现 |
+| POST /api/v1/runs/{run_id}/cancel | 请求取消任务 | 协作式取消，不承诺回滚已发生的副作用 | 待实现 |
+| POST /api/v1/changes/{change_id}/decisions | 记录人工决策 | 必须绑定精确 Binding、Lint Report 和候选范围 | 待实现 |
+| POST /api/v1/publications | 发起独立发布操作 | 必须有已验证 approve、Publication Plan 和明确授权 | 待实现 |
 
-以上是建议的首版资源边界，不要求在本架构 PR 中实现这些路由。
+当前实际暴露的只读路由以本表“已实现”项为准；其余条目是目标接口契约，不代表后端已经提供对应能力。
 
 ### 9.3 创建任务请求
 
@@ -707,41 +709,60 @@ Backend 收到该发布确认后，必须先验证同一 Binding 的 approve、�
 - 日志、错误、Evidence 摘录和问答响应需要脱敏，不暴露凭据或无权访问的来源内容。
 - 读取页面、查看 Evidence、执行来源核验、批准和发布分别执行权限检查；具备阅读权限不自动意味着具备来源访问或发布权限。
 
-## 12. 首版实施边界与后续决策
+## 12. 实施状态与后续决策
 
-### 12.1 首版必须具备
+### 12.1 当前已实现
 
-- Knowledge Base 配置和多仓库路径解析；
-- Git Source 的不可变 Revision 解析；
-- 固定 Skill commit 的 Agent Host / Runner 适配边界；
-- 已发布 Wiki 快照校验与 Markdown 阅读；
-- 从同一快照构建全文搜索和页面交叉引用图；
-- wiki-query 问答及证据跳转；
-- Ingest / Update 候选执行、统一 Lint 报告展示；
-- 精确快照绑定的人工决策；
-- 独立发布授权、Publication Record 验证和中断恢复。
+| 能力 | 实现范围 |
+|---|---|
+| Knowledge Base 管理 | YAML 配置加载、字段校验、多知识库配置及授权工作区路径 / Git 身份检查 |
+| Published Snapshot Reader | 固定 Wiki commit，验证发布记录和目标 Git 历史，只暴露可见页面 |
+| 页面溯源 | Markdown、Claims / Evidence、Source ID、Revision ID 和原生 Locator |
+| 全文搜索 | 基于已验证快照的 SQLite FTS5 trigram 索引及字面扫描回退 |
+| 页面关系图 | 基于 CommonMark AST 的内部 Markdown 链接提取和有界图遍历 |
+| 前端交互 | Knowledge Base 管理、Reader、搜索和关系图 |
 
-### 12.2 首版明确不做
+### 12.2 尚未实现
+
+- Workflow Runner / Agent Host 的执行集成和持久化任务生命周期；
+- 基于上游 wiki-query Skill 的 AI 问答及 Evidence 跳转；
+- Ingest / Update / Lint 任务执行、候选 Diff 和审核报告展示；
+- 精确快照绑定的人工决策、独立发布授权和 Publication 恢复界面；
+- Source 文件内容 / 行级预览和图片资产预览。
+
+### 12.3 明确的非目标
 
 - 不自建 Wiki Core，不复制 Claim / Evidence / Manifest / Map Schema；
-- 不实现非 Git Source Adapter；
+- 当前不实现非 Git Source Adapter；
 - 不要求 AST、Tree-sitter、Clang AST 或预计算代码调用图；
 - 不要求 RAG、Embedding 或向量数据库；
 - 不自动批准、不自动发布、不绕过上游质量门禁；
-- 不在 Web Backend 中实现另一套 Agent 工作流；
-- 不在本阶段确定具体前端框架、后端框架、数据库或 Agent SDK。
+- 不在 Web Backend 中实现另一套 Agent 工作流。
 
-### 12.3 实现阶段再确定
+### 12.4 当前技术实现
 
-以下内容不影响当前逻辑契约，可在实现前通过小型技术验证确定：
+| 层 | 技术 |
+|---|---|
+| 前端 | React 19、TypeScript 5、Vite 6 |
+| 后端 | Python 3.11+、FastAPI、Pydantic 2、PyYAML |
+| Markdown 展示 | react-markdown、remark-gfm、rehype-sanitize |
+| Markdown 链接解析 | markdown-it-py 4.x CommonMark AST |
+| 搜索索引 | Python sqlite3、SQLite FTS5 trigram；不可用时回退字面子串扫描 |
+| 自动化检查 | pytest / httpx、TypeScript 检查、Vite production build、GitHub Actions |
 
-1. Agent Host 的具体集成方式，以及 Runner 是独立进程还是 Backend 管理的本地服务；
-2. Backend 与 Runner 的 IPC / HTTP 等通信协议；
-3. Web Runtime Store 和 Search Index 的具体存储实现；
+该表描述当前仓库实现，不改变本文件的逻辑架构边界。具体依赖范围以 pyproject.toml 和 frontend/package.json 为准。
+
+### 12.5 后续技术决策
+
+以下内容仍需在对应功能启动前明确：
+
+1. Agent Host 的集成方式，以及 Runner 是独立进程还是 Backend 管理的本地服务；
+2. Backend 与 Runner 的 IPC / HTTP 通信协议；
+3. Run、事件和任务产物的持久化方案及中断恢复机制；
 4. 本地单用户模式与未来多用户身份认证的实现方式；
 5. 日志 / 事件采用轮询、SSE 或其他传输方式。
 
-任何实现选择都必须保持本文件定义的职责边界、不可变版本、发布校验和权限约束。
+后续实现必须保持本文件定义的职责边界、不可变版本、发布校验和权限约束。
 
 ## 13. 上游契约参考
 
