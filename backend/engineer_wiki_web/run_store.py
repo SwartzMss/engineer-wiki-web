@@ -270,32 +270,16 @@ class RunStore:
 
     @staticmethod
     def _public_run(row: sqlite3.Row) -> dict:
-        request = json.loads(row["request_json"])
-        plan = json.loads(row["workspace_plan_json"]) if row["workspace_plan_json"] else {}
-        change = None
-        if row["change_id"] is not None:
-            change = {
-                "change_id": row["change_id"],
-                "status": row["change_status"],
-            }
         return {
             "run_id": row["run_id"],
             "workspace": {"state": row["workspace_state"], "ref": row["workspace_ref"]},
             "knowledge_base_id": row["knowledge_base_id"],
             "operation": row["operation"],
-            "agent_host": plan.get("agent_host"),
-            "request": request,
+            "request": json.loads(row["request_json"]),
             "execution_status": row["execution_status"],
             "stage": row["stage"],
             "outcome": row["outcome"],
             "query_result": json.loads(row["query_result_json"]) if row["query_result_json"] else None,
-            "change": change,
-            "review": {
-                "execution_status": row["review_execution_status"],
-                "decision": row["review_decision"],
-            },
-            "human_decision_ref": row["human_decision_ref"],
-            "publication_ref": row["publication_ref"],
             "cancel_requested_at": row["cancel_requested_at"],
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
@@ -356,9 +340,6 @@ class RunStore:
             separators=(",", ":"),
         )
         now = _timestamp()
-        review_status = (
-            "NOT_RUN" if request.operation in {"ingest", "update", "lint"} else None
-        )
 
         with self._transaction() as connection:
             existing = connection.execute(
@@ -393,7 +374,7 @@ class RunStore:
                     request_digest,
                     request_json,
                     config_json,
-                    review_status,
+                    None,
                     now,
                     now,
                 ),
@@ -488,16 +469,8 @@ class RunStore:
                 )
             return self._public_run(self._get_row(connection, run_id))
 
-    def claim_next_run(self, worker_id: str, *, lease_seconds: int = 30,
-                       operation: str | None = None,
-                       operations: tuple[str, ...] | None = None) -> dict | None:
-        allowed = {"init", "query", "ingest", "update", "lint"}
-        if operation is not None and operations is not None:
-            raise ValueError("不能同时指定 operation 和 operations")
-        selected = operations if operations is not None else ((operation,) if operation else None)
-        if selected is not None and (not selected or not set(selected).issubset(allowed)):
-            raise ValueError("operation 无效")
-        filter_sql = "" if selected is None else " AND operation IN (" + ",".join("?" for _ in selected) + ")"
+    def claim_next_run(self, worker_id: str, *, lease_seconds: int = 30) -> dict | None:
+        """Atomically claim the oldest queued read-only Query."""
         if not _WORKER_ID_RE.fullmatch(worker_id):
             raise ValueError("worker_id 格式无效")
         if not 5 <= lease_seconds <= 3600:
@@ -507,8 +480,8 @@ class RunStore:
         expires = _timestamp(now_dt + timedelta(seconds=lease_seconds))
         with self._transaction() as connection:
             row = connection.execute(
-                "SELECT * FROM runs WHERE execution_status = 'queued'" + filter_sql
-                + " ORDER BY created_at ASC, run_id ASC LIMIT 1", selected or ()
+                "SELECT * FROM runs WHERE execution_status = 'queued' AND operation = 'query' "
+                "ORDER BY created_at ASC, run_id ASC LIMIT 1"
             ).fetchone()
             if row is None:
                 return None
@@ -527,7 +500,7 @@ class RunStore:
                 run_id=run_id,
                 event_type="run.claimed",
                 stage="starting",
-                message="Runner 已接管任务。",
+                message="Query Worker 已接管问题。",
                 created_at=now,
             )
             return self._public_run(self._get_row(connection, run_id))
