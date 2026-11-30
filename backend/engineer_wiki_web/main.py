@@ -28,7 +28,7 @@ from .run_store import (
 app = FastAPI(
     title="Engineer Wiki Web API",
     version="0.1.0",
-    description="本地工程知识库管理 API",
+    description="只读工程知识浏览与问答 API",
 )
 
 app.add_middleware(
