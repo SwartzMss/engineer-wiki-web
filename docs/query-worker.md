@@ -8,10 +8,10 @@ Web 服务默认不启动 Worker。管理员可以在已建立 OS 隔离的 POSI
 
 ```bash
 export ENGINEER_WIKI_WORKSPACE_ROOT=/path/to/authorized/workspace
-python -m engineer_wiki_web.query_worker --adapter /absolute/path/to/isolated-query-adapter
+python -m engineer_wiki_web.query_worker --adapter /absolute/path/to/isolated-query-adapter --external-isolation-confirmed
 ```
 
-使用 `--once` 只尝试消费一次，`--timeout` 设置 Adapter 超时（秒）。该程序必须由部署方实现并审核；不能直接把 Codex、Claude Code 等任意 CLI 当作 JSON Adapter。当前仓库没有实际模型宿主、模型凭据管理或 OS sandbox 实现。外部程序必须自行建立强制隔离、凭据和网络策略；进程组终止、只读权限位和独立临时目录均不是安全沙箱。未完成宿主 POC 和隔离验证时，只应使用可信测试 Adapter，不应执行真实 Agent。
+`--external-isolation-confirmed` 仅记录管理员已确认外部隔离，并不是运行时安全验证；缺少此参数时拒绝启动。使用 `--once` 只尝试消费一次，`--timeout` 设置 Adapter 超时（秒）。该程序必须由部署方实现并审核；不能直接把 Codex、Claude Code 等任意 CLI 当作 JSON Adapter。当前仓库没有实际模型宿主、模型凭据管理或 OS sandbox 实现。外部程序必须自行建立强制隔离、凭据和网络策略；进程组终止、只读权限位和独立临时目录均不是安全沙箱。未完成宿主 POC 和隔离验证时，只应使用可信测试 Adapter，不应执行真实 Agent。
 
 ## 输入与输出
 
