@@ -138,3 +138,41 @@ def test_external_adapter_json_transport_and_timeout(tmp_path):
     adapter.write_text(f"#!{sys.executable}\nimport time\ntime.sleep(60)\n", encoding="utf-8")
     with pytest.raises(TimeoutError):
         ExternalQueryHost(adapter, timeout=1).execute({}, lambda: None)
+
+
+def test_unconfirmed_host_stop_does_not_commit_cancel(tmp_path):
+    from engineer_wiki_web.query_worker import HostStopUnconfirmed
+
+    root, kb, store = _setup(tmp_path)
+    run = _enqueue(store, kb, "uncertain")
+
+    class UncertainHost:
+        def execute(self, request, checkpoint):
+            store.request_cancel(run["run_id"])
+            raise HostStopUnconfirmed("unknown")
+
+    with pytest.raises(HostStopUnconfirmed):
+        QueryWorker(root, store, UncertainHost(), "test-worker").run_once()
+    record = store.get_run(run["run_id"])
+    assert record["execution_status"] == "cancel_requested"
+    assert record["query_result"] is None
+
+
+def test_query_worker_requires_explicit_external_adapter_and_isolation(monkeypatch, capsys):
+    import sys
+    from engineer_wiki_web.query_worker import main
+
+    monkeypatch.setattr(sys, "argv", ["query_worker", "--help"])
+    with pytest.raises(SystemExit) as exc:
+        main()
+    assert exc.value.code == 0
+    help_text = capsys.readouterr().out
+    assert "--adapter" in help_text
+    assert "--external-isolation-confirmed" in help_text
+    assert "--model-image" not in help_text
+
+    for args in ([], ["--adapter", "/unused"]):
+        monkeypatch.setattr(sys, "argv", ["query_worker", *args])
+        with pytest.raises(SystemExit) as exc:
+            main()
+        assert exc.value.code == 2

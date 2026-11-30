@@ -4,14 +4,14 @@
 
 ## 启动边界
 
-Web 服务默认不启动 Worker。Linux 内置模型 Adapter 见 [Model Query Adapter](model-query-adapter.md)。也可以在已建立 OS 隔离的 POSIX 环境中单独启动 Worker，并指定受信任的外部 Adapter 包装程序：
+Web 服务默认不启动 Worker。管理员可在已建立 OS 隔离的 POSIX 环境中单独启动 Worker，并指定受信任的外部 Adapter 包装程序：
 
 ```bash
 export ENGINEER_WIKI_WORKSPACE_ROOT=/path/to/authorized/workspace
 python -m engineer_wiki_web.query_worker --adapter /absolute/path/to/isolated-query-adapter --external-isolation-confirmed
 ```
 
-`--external-isolation-confirmed` 仅记录管理员已确认外部隔离，并不是运行时安全验证；缺少此参数时拒绝启动。使用 `--once` 只尝试消费一次，`--timeout` 设置 Adapter 超时（秒）。该程序必须由部署方实现并审核；不能直接把 Codex、Claude Code 等任意 CLI 当作 JSON Adapter。这条外部 Adapter 路径不使用内置 Docker 隔离；外部程序必须自行建立强制隔离、凭据和网络策略；进程组终止、只读权限位和独立临时目录均不是安全沙箱。未完成宿主 POC 和隔离验证时，只应使用可信测试 Adapter，不应执行真实 Agent。
+`--external-isolation-confirmed` 仅记录管理员已确认外部隔离，并不是运行时安全验证；缺少此参数时拒绝启动。使用 `--once` 只尝试消费一次，`--timeout` 设置 Adapter 超时（秒）。该程序必须由部署方实现并审核；不能直接把 Codex、Claude Code 等任意 CLI 当作 JSON Adapter。当前没有内置 CLI 执行器或强制 OS 隔离；外部程序必须自行建立强制隔离、凭据和网络策略；进程组终止、只读权限位和独立临时目录均不是安全沙箱。未完成宿主 POC 和隔离验证时，只应使用可信测试 Adapter，不应执行真实 Agent。
 
 ## 输入与输出
 
@@ -43,4 +43,4 @@ outcome 支持 PASS / PARTIAL / BLOCKED / FAIL；PASS 必须带页面引用，Ev
 
 ## 后续验收
 
-在目标环境运行内置或外部宿主 POC，验证真实模型调用、受控隔离、上游 Skill 依赖加载、会话和模型凭据、取消/停止证明；再支持有界 Source 核验、长 Wiki 分段检索，以及写入类工作流。不要将此次传输链路测试视为真实模型端到端验收。
+按通用 Agent Host 契约建立文件型执行与隔离边界，优先验证 Codex CLI 的真实 Skill 加载、结构化结果、认证、取消及停止证明；再支持有界 Source 核验、长 Wiki 检索和写入类工作流。当前仅有外部 JSON Adapter 传输测试，不代表真实 CLI 已验收。

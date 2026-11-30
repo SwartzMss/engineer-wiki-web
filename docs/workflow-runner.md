@@ -1,6 +1,6 @@
 # Workflow Runner 执行契约
 
-> 文档状态：执行架构设计基线；Run Control Plane 已实现，Workspace Manager 与内部准备生命周期已实现，Wiki-only Query 外部及内置 Docker 模型 Adapter 已实现，真实模型端点和完整 Skill 执行尚未验收  
+> 文档状态：执行架构设计基线；Run Control Plane 已实现，Workspace Manager 与内部准备生命周期已实现，Wiki-only Query 外部 JSON Adapter 已实现，CLI 宿主与完整 Skill 执行尚未实现  
 > 适用范围：本地 Engineer Wiki Web、多个 Knowledge Base、固定版本 Engineer LLM Wiki Skills  
 > 上游规范：[Engineer LLM Wiki](https://github.com/SwartzMss/engineer-llm-wiki)
 
@@ -39,7 +39,7 @@ Web Backend 不直接调用模型 API，也不在自身代码中重新实现 Age
 | Run Store | 持久化 Run、幂等键、事件游标、执行租约和工作区引用 |
 | Publication Executor | 独立执行已获明确授权的发布操作；不属于普通 Skill Run |
 
-Runner 与 Backend 可以同机部署，也可以作为独立本地进程。Query 已提供受限 OpenAI-compatible 模型 Adapter，完整写入型 Agent Host 的具体产品、调用协议和进程模型尚未选定；必须通过 Adapter 隔离，不得让 Web API 依赖某个 Agent CLI 的命令行参数。
+Runner 与 Backend 可以同机部署，也可以作为独立本地进程。Query 已提供外部 JSON Adapter 传输；后续优先接入 Codex CLI，再接入 TRAE CLI；必须通过 Adapter 隔离，不得让 Web API 依赖某个 Agent CLI 的命令行参数。
 
 ## 3. Skill 路由与任务边界
 
@@ -159,11 +159,10 @@ Runner 不暴露通用 `execute(command)` 接口。具体 CLI / SDK 的参数拼
 
 ### 8.1 宿主选型与能力边界
 
-Model Provider 是模型服务（如 vLLM / OpenAI-compatible API）；Agent Host 是负责工具调用、上下文、文件操作与 Skill 执行的运行时（如现有 Model Query Adapter、Codex CLI、TRAE CLI）。二者不是同一抽象。Web 不负责实现通用 Coding Agent，也不强制任一模型服务或 CLI。
+Model Provider 是模型服务（如 vLLM / OpenAI-compatible API）；Agent Host 是负责工具调用、上下文、文件操作与 Skill 执行的运行时（如 Codex CLI、TRAE CLI）。二者不是同一抽象。Web 不直接调用模型服务，也不负责实现通用 Coding Agent；模型配置、认证和工具调用由 CLI 宿主负责。
 
 | Adapter | 当前状态 | MVP 路径 |
 | --- | --- | --- |
-| 内置 OpenAI-compatible Model Query Adapter | 已实现有限工具 Query，真实模型待验收 | 保留为只读问答及仅有模型 API 的部署选项 |
 | Codex CLI | 未接入 | 首选完整文件型 Skill Runtime POC，使用非交互 exec |
 | TRAE CLI 2.0（traecli） | 未接入 | 第二个完整文件型 Skill Runtime POC，验证对应部署版本 |
 | External JSON Adapter | 已实现 Query 传输 | 保留部署方扩展入口；不等同于通用写入执行契约 |
@@ -228,7 +227,7 @@ Run Store 必须在启动外部执行前持久化任务和幂等信息，并持�
 - `GET /api/v1/runs/{run_id}` 查询 Run；事件接口使用每个 Run 独立的递增 cursor 和 limit 分页。
 - queued Run 可立即取消；starting / running Run 只记录 `cancel_requested`，必须由持有有效执行租约的 Runner 在安全检查点确认。
 - Store 内部已提供 claim、heartbeat、progress、complete、fail、cancel acknowledgement 和过期租约中断标记能力，供后续 Runner 接入。
-- **默认不启动 Worker。** 独立 Query Worker 可消费 Query；其他操作保持 `queued / awaiting_runner`。`runner_available` 对 Query 反映近期 Worker 心跳，不证明真实模型宿主就绪。
+- **默认不启动 Worker。** 独立 Query Worker 可消费 Query；其他操作保持 `queued / awaiting_runner`。`runner_available` 对 Query 反映近期 Worker 心跳，不证明真实 CLI 宿主就绪。
 
 ### 11.2 已实现：Workspace Manager 基础模块
 
@@ -239,7 +238,7 @@ Run Store 必须在启动外部执行前持久化任务和幂等信息，并持�
 - 清理前检查符号链接，并通过原始仓库的 `git worktree remove` 移除登记的 Worktree；不接受浏览器传入清理路径。
 - 内部 WorkspaceLifecycle 已连接 Run Store；无自动队列消费者、Agent Host 或新增 API。
 
-**重要边界：** POSIX 只读权限位是基础防误写措施，不是对同一操作系统账户运行的恶意进程的安全隔离。Agent Host 接入前，必须再用独立低权限账户、容器 / mount namespace 或等效 OS sandbox 强制执行只读 Source / Skill 和候选写入边界。当前只读 Query 的内置 Docker Adapter 不挂载任何仓库；写入型候选 Workspace 尚无强制隔离。
+**重要边界：** POSIX 只读权限位是基础防误写措施，不是对同一操作系统账户运行的恶意进程的安全隔离。Agent Host 接入前，必须再用独立低权限账户、容器 / mount namespace 或等效 OS sandbox 强制执行只读 Source / Skill 和候选写入边界。当前 Query 外部 Adapter 的隔离由部署方负责；内置 CLI 执行及候选 Workspace 强制隔离尚未实现。
 
 ### 11.3 后续实施
 
@@ -266,4 +265,4 @@ Run Store 必须在启动外部执行前持久化任务和幂等信息，并持�
 
 ## Query Worker 第一阶段
 
-已实现独立的 Wiki-only Query Worker、外部 JSON Adapter 协议、快照绑定结果持久化及 Web 问答入口。其执行范围、宿主限制、启动方式及验收要求见 [Query Worker 契约](query-worker.md)。内置 [Model Query Adapter](model-query-adapter.md) 使用 Linux Docker 与 OpenAI-compatible API，并支持固定规范/Profile 的受限工具读取。真实模型端点验收、完整上游 Skill Runtime、Source 辅助查询和写入工作流仍待实现。
+已实现独立的 Wiki-only Query Worker、外部 JSON Adapter 协议、快照绑定结果持久化及 Web 问答入口。其执行范围、宿主限制、启动方式及验收要求见 [Query Worker 契约](query-worker.md)。通用外部 Adapter 保留固定规范/Profile 输入、快照绑定与引用校验。CLI 宿主、完整上游 Skill Runtime、强制 OS 隔离、Source 辅助查询和写入工作流仍待实现。
