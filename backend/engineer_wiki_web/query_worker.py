@@ -1,4 +1,4 @@
-"""Query-only worker with external or isolated container model adapter."""
+"""Query-only worker with an operator-supplied isolated JSON adapter."""
 from __future__ import annotations
 
 import argparse
@@ -208,30 +208,16 @@ class QueryWorker:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Opt-in Wiki-only Query worker")
-    hosts = parser.add_mutually_exclusive_group(required=True)
-    hosts.add_argument("--adapter", type=Path,
-                       help="operator-supplied isolated JSON adapter executable")
-    hosts.add_argument("--model-image", help="local immutable Docker image ID (sha256:...)")
-    parser.add_argument("--model-network", help="operator-provisioned Docker bridge network")
-    parser.add_argument("--docker-socket", default="/var/run/docker.sock",
-                        help="local Docker Unix socket path")
+    parser.add_argument("--adapter", type=Path, required=True,
+                        help="operator-supplied isolated JSON adapter executable")
     parser.add_argument("--timeout", type=float, default=300)
     parser.add_argument("--once", action="store_true")
     parser.add_argument("--external-isolation-confirmed", action="store_true",
                         help="operator confirmation, not a sandbox verification")
     args = parser.parse_args()
-    if args.adapter:
-        if not args.external_isolation_confirmed:
-            parser.error("必须先确认外部 Adapter 的隔离和信任边界")
-        if args.model_network:
-            parser.error("--model-network 仅用于 --model-image")
-        host = ExternalQueryHost(args.adapter, args.timeout)
-    else:
-        if not args.model_network:
-            parser.error("--model-image 需要 --model-network")
-        from .container_query_host import ContainerQueryHost
-        host = ContainerQueryHost(args.model_image, args.model_network, args.docker_socket,
-                                  args.timeout)
+    if not args.external_isolation_confirmed:
+        parser.error("必须先确认外部 Adapter 的隔离和信任边界")
+    host = ExternalQueryHost(args.adapter, args.timeout)
     settings = Settings.from_env()
     store = RunStore.for_workspace(settings.workspace_root)
     worker_id = "query-" + uuid.uuid4().hex
