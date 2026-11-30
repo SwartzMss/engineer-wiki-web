@@ -271,6 +271,7 @@ class RunStore:
     @staticmethod
     def _public_run(row: sqlite3.Row) -> dict:
         request = json.loads(row["request_json"])
+        plan = json.loads(row["workspace_plan_json"]) if row["workspace_plan_json"] else {}
         change = None
         if row["change_id"] is not None:
             change = {
@@ -282,6 +283,7 @@ class RunStore:
             "workspace": {"state": row["workspace_state"], "ref": row["workspace_ref"]},
             "knowledge_base_id": row["knowledge_base_id"],
             "operation": row["operation"],
+            "agent_host": plan.get("agent_host"),
             "request": request,
             "execution_status": row["execution_status"],
             "stage": row["stage"],
@@ -486,9 +488,16 @@ class RunStore:
                 )
             return self._public_run(self._get_row(connection, run_id))
 
-    def claim_next_run(self, worker_id: str, *, lease_seconds: int = 30, operation: str | None = None) -> dict | None:
-        if operation is not None and operation not in {"init", "query", "ingest", "update", "lint"}:
+    def claim_next_run(self, worker_id: str, *, lease_seconds: int = 30,
+                       operation: str | None = None,
+                       operations: tuple[str, ...] | None = None) -> dict | None:
+        allowed = {"init", "query", "ingest", "update", "lint"}
+        if operation is not None and operations is not None:
+            raise ValueError("不能同时指定 operation 和 operations")
+        selected = operations if operations is not None else ((operation,) if operation else None)
+        if selected is not None and (not selected or not set(selected).issubset(allowed)):
             raise ValueError("operation 无效")
+        filter_sql = "" if selected is None else " AND operation IN (" + ",".join("?" for _ in selected) + ")"
         if not _WORKER_ID_RE.fullmatch(worker_id):
             raise ValueError("worker_id 格式无效")
         if not 5 <= lease_seconds <= 3600:
@@ -498,12 +507,8 @@ class RunStore:
         expires = _timestamp(now_dt + timedelta(seconds=lease_seconds))
         with self._transaction() as connection:
             row = connection.execute(
-                """
-                SELECT * FROM runs
-                WHERE execution_status = 'queued' AND (? IS NULL OR operation = ?)
-                ORDER BY created_at ASC, run_id ASC
-                LIMIT 1
-                """, (operation, operation)
+                "SELECT * FROM runs WHERE execution_status = 'queued'" + filter_sql
+                + " ORDER BY created_at ASC, run_id ASC LIMIT 1", selected or ()
             ).fetchone()
             if row is None:
                 return None
