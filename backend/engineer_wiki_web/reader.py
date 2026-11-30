@@ -380,6 +380,11 @@ def _validate_publication(
         raise ReaderError("Change Progress 引用了不同的 Snapshot Binding")
     if _sha_matches(change_progress.get("snapshot_binding_sha256"), "change_progress.snapshot_binding_sha256") != binding_digest:
         raise ReaderError("Change Progress 的 Binding 摘要不匹配")
+    recorded_publication = _publication_ref(
+        change_progress.get("publication_record_ref"), registry_id, change_id
+    )
+    if recorded_publication != (publication_id, progress_path):
+        raise ReaderError("Change Progress 与 Change Set 的 Publication Record 不匹配")
     lint_report_ref = _require_mapping(change_progress.get("lint_report"), "change_progress.lint_report")
     lint_report_path = _safe_relative_path(lint_report_ref.get("path"), "change_progress.lint_report.path")
     lint_report_bytes = _read_registry_file(registry_root, lint_report_path, limit=MAX_METADATA_BYTES)
@@ -507,6 +512,41 @@ def _validate_publication(
         or set(change_artifact_paths) != changed_paths
     ):
         raise ReaderError("Change Set changed_artifact_paths 与 Snapshot Binding files 不一致")
+    def verify_bound_candidate_file(path: str) -> bytes:
+        record = _require_mapping(file_records.get(path), f"binding.files[{path}]")
+        after = _require_mapping(record.get("after"), f"binding.files[{path}].after")
+        entry = candidate_entries.get(path)
+        if entry is None or entry[0] != after.get("mode"):
+            raise ReaderError(f"Candidate 文件模式与 Snapshot Binding 不匹配：{path}")
+        data = _read_git_blob(repository, candidate_entries, path)
+        if _sha_matches(after.get("sha256"), f"binding.files[{path}].after.sha256") != _sha256(data):
+            raise ReaderError(f"Candidate 文件摘要与 Snapshot Binding 不匹配：{path}")
+        return data
+
+    verify_bound_candidate_file(candidate_change_path)
+    analysis_ref = candidate_change.get("analysis_plan_ref")
+    analysis_binding = binding.get("analysis_plan")
+    if candidate_change.get("origin") == "ingest":
+        analysis_ref = _require_mapping(analysis_ref, "Change Set analysis_plan_ref")
+        analysis_binding = _require_mapping(analysis_binding, "Binding analysis_plan")
+        analysis_path = f"wiki/_meta/changes/{change_id}/analysis-plan.md"
+        plan_id = _require_string(analysis_ref.get("plan_id"), "Analysis Plan plan_id")
+        if (
+            _safe_relative_path(analysis_ref.get("path"), "analysis_plan_ref.path") != analysis_path
+            or _safe_relative_path(analysis_binding.get("path"), "analysis_plan.path") != analysis_path
+            or analysis_binding.get("plan_id") != plan_id
+        ):
+            raise ReaderError("Analysis Plan 的规范路径或 Plan ID 不匹配")
+        analysis_bytes = verify_bound_candidate_file(analysis_path)
+        if _sha_matches(analysis_binding.get("sha256"), "analysis_plan.sha256") != _sha256(analysis_bytes):
+            raise ReaderError("Analysis Plan 摘要与 Snapshot Binding 不匹配")
+        analysis_metadata, _ = _parse_frontmatter(analysis_bytes, analysis_path)
+        _require_schema(analysis_metadata, 1, "Analysis Plan")
+        if analysis_metadata.get("plan_id") != plan_id or analysis_metadata.get("change_id") != change_id:
+            raise ReaderError("Analysis Plan frontmatter 的 Plan ID / Change ID 不匹配")
+    elif analysis_ref is not None or analysis_binding is not None:
+        raise ReaderError("非 Ingest Change Set 不允许绑定 Analysis Plan")
+
     change_pages = change.get("changed_pages")
     if not isinstance(change_pages, list):
         raise ReaderError("Change Set changed_pages 必须是数组")

@@ -42,7 +42,9 @@ def _sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _make_workspace(tmp_path: Path) -> tuple[Path, KnowledgeBase, str]:
+def _make_workspace(
+    tmp_path: Path, *, plan_fault: str | None = None, origin: str = "ingest"
+) -> tuple[Path, KnowledgeBase, str]:
     workspace = tmp_path / "workspace"
     wiki = workspace / "knowledge" / "wiki"
     registry = workspace / "knowledge" / "records"
@@ -152,12 +154,31 @@ def _make_workspace(tmp_path: Path) -> tuple[Path, KnowledgeBase, str]:
     }
     map_bytes = _write_yaml(wiki / map_path, page_map)
 
+    analysis_path = "wiki/_meta/changes/change-001/analysis-plan.md"
+    include_plan = (origin == "ingest" or plan_fault == "unexpected") and plan_fault != "missing"
+    analysis_bytes = (
+        "---\nschema_version: 1\nplan_id: analysis-001\n"
+        f"change_id: {'wrong-change' if plan_fault == 'frontmatter' else 'change-001'}\n"
+        "---\n\n# 分析计划\n"
+    ).encode("utf-8")
+    if include_plan:
+        (wiki / analysis_path).parent.mkdir(parents=True, exist_ok=True)
+        (wiki / analysis_path).write_bytes(analysis_bytes)
+    analysis_ref = {"plan_id": "analysis-001", "path": analysis_path} if include_plan else None
+    analysis_binding = (
+        {
+            "plan_id": "wrong-plan" if plan_fault == "id" else "analysis-001",
+            "path": "wiki/other-plan.md" if plan_fault == "path" else analysis_path,
+            "sha256": "0" * 64 if plan_fault == "digest" else _sha(analysis_bytes),
+        }
+        if include_plan else None
+    )
     change = {
         "change_id": "change-001",
         "purpose": "Reader integration fixture",
-        "origin": "ingest",
+        "origin": origin,
         "query_capture_path": None,
-        "analysis_plan_ref": None,
+        "analysis_plan_ref": analysis_ref,
         "changed_artifact_paths": [manifest_path, map_path, page_path, change_path, "wiki/index.md", "wiki/_meta/claims/claim-001.yaml", "wiki/_meta/evidence/evidence-001.yaml"],
         "created_at": "2026-11-29T10:00:00+08:00",
         "base_wiki_commit": base,
@@ -175,6 +196,8 @@ def _make_workspace(tmp_path: Path) -> tuple[Path, KnowledgeBase, str]:
         "publication_record_ref": None,
         "publication": {"authorized": False, "published_commit": None},
     }
+    if include_plan and plan_fault != "unlisted":
+        change["changed_artifact_paths"].append(analysis_path)
     change_bytes = _write_yaml(wiki / change_path, change)
     index_path = "wiki/index.md"
     index_bytes = b"# Demo Wiki\n"
@@ -228,9 +251,17 @@ def _make_workspace(tmp_path: Path) -> tuple[Path, KnowledgeBase, str]:
             {"path": change_path, "before": None, "after": {"mode": "100644", "sha256": _sha(change_bytes)}},
             {"path": index_path, "before": None, "after": {"mode": "100644", "sha256": _sha(index_bytes)}},
         ],
-        "analysis_plan": None,
+        "analysis_plan": analysis_binding,
         "publication_plan": {"path": "publication-plan.yaml", "sha256": _sha(plan_bytes)},
     }
+    if include_plan and plan_fault != "unlisted":
+        binding["files"].append({
+            "path": analysis_path,
+            "before": None,
+            "after": {"mode": "100644", "sha256": "0" * 64 if plan_fault == "file_digest" else _sha(analysis_bytes)},
+        })
+    if plan_fault == "change_digest":
+        next(record for record in binding["files"] if record["path"] == change_path)["after"]["sha256"] = "0" * 64
     binding_bytes = _write_yaml(registry / "bindings/binding-001/binding.yaml", binding)
     binding_digest = _sha(binding_bytes)
 
@@ -278,6 +309,7 @@ def _make_workspace(tmp_path: Path) -> tuple[Path, KnowledgeBase, str]:
         "deterministic_checkpoint": None,
         "lint_report": {"path": lint_report_ref, "sha256": _sha(lint_report_bytes)},
         "human_decision": {"path": decision_ref, "sha256": _sha(decision_bytes)},
+        "publication_record_ref": publication_ref,
         "updated_at": "2026-11-29T10:01:00+08:00",
     })
 
@@ -509,3 +541,49 @@ def test_snapshot_id_changes_when_a_validated_publication_record_changes(tmp_pat
 
     assert first["wiki_commit_sha"] == second["wiki_commit_sha"]
     assert first["snapshot_id"] != second["snapshot_id"]
+
+
+@pytest.mark.parametrize("fault", ["missing", "id", "path", "digest", "frontmatter", "unlisted", "file_digest", "change_digest"])
+def test_reader_hides_page_with_invalid_frozen_analysis_plan(tmp_path: Path, fault: str):
+    workspace, kb, _ = _make_workspace(tmp_path, plan_fault=fault)
+
+    snapshot = read_published_snapshot(kb, workspace)
+
+    assert snapshot["page_count"] == 0
+    assert snapshot["hidden_page_count"] == 1
+    assert any(
+        "analysis_plan" in warning["message"] or "Analysis Plan" in warning["message"]
+        or "Candidate 文件" in warning["message"] or "binding.files" in warning["message"]
+        for warning in snapshot["warnings"]
+    )
+
+
+def test_reader_accepts_non_ingest_without_analysis_plan(tmp_path: Path):
+    workspace, kb, _ = _make_workspace(tmp_path, origin="source_update")
+    assert read_published_snapshot(kb, workspace)["page_count"] == 1
+
+
+def test_reader_rejects_analysis_plan_for_non_ingest(tmp_path: Path):
+    workspace, kb, _ = _make_workspace(tmp_path, origin="source_update", plan_fault="unexpected")
+    assert read_published_snapshot(kb, workspace)["hidden_page_count"] == 1
+
+
+@pytest.mark.parametrize("fault", ["missing", "mismatch"])
+def test_reader_requires_change_progress_publication_reference(tmp_path: Path, fault: str):
+    workspace, kb, _ = _make_workspace(tmp_path)
+    path = workspace / "knowledge/records/changes/change-001/progress.yaml"
+    progress = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if fault == "missing":
+        del progress["publication_record_ref"]
+    else:
+        progress["publication_record_ref"]["publication_id"] = "publish-other"
+        progress["publication_record_ref"]["record_path"] = "publications/publish-other/progress.yaml"
+    _write_yaml(path, progress)
+
+    snapshot = read_published_snapshot(kb, workspace)
+    assert snapshot["page_count"] == 0
+    assert snapshot["hidden_page_count"] == 1
+    assert any(
+        "publication_record_ref" in warning["message"] or "Publication Record" in warning["message"]
+        for warning in snapshot["warnings"]
+    )

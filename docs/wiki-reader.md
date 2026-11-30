@@ -48,6 +48,14 @@ Reader 对每个页面所属 Change Set 独立验证。发布验证失败只隐�
 
 任一必需记录缺失、摘要不匹配、目标历史不匹配或发布未完成，均视为该 Change Set 未通过发布验证。
 
+### 上游候选绑定契约（PR #58 / #60）
+
+Reader 从已观察到的候选 Git tree 验证 Change Set 的规范路径、Binding 文件清单、文件模式和精确字节摘要。对于 `origin: ingest`，必须存在规范 Analysis Plan（`wiki/_meta/changes/<change-id>/analysis-plan.md`），且 Change Set 引用、Binding 的路径 / Plan ID / SHA-256、文件清单和 Plan frontmatter（schema_version 1、plan_id、change_id）一致。非 Ingest 不得绑定 Analysis Plan。Reader 不解释 Plan 的任务语义或重新执行 Lint。
+
+Change Progress 必须为 published，并与 Change Set 引用同一个 Publication Record。上述验证失败仅隐藏对应 Change Set 的页面，Search / Graph 复用这一结果，不做兼容性回退或自动迁移。
+
+上游依据：[Change Progress](https://github.com/SwartzMss/engineer-llm-wiki/blob/c2cae562a78afb0cbbc2c23debdf108ec5903a4b/references/change-progress-template.md)、[Snapshot Binding](https://github.com/SwartzMss/engineer-llm-wiki/blob/c2cae562a78afb0cbbc2c23debdf108ec5903a4b/docs/snapshot-binding.md)。
+
 ## 5. 页面与溯源
 
 页面必须：
