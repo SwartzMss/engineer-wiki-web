@@ -279,7 +279,7 @@ def _run_store_http_error(error: Exception) -> HTTPException:
 
 
 _RUNNER_NOT_CONNECTED_MESSAGE = (
-    "问题已保存；管理员启动 Query Worker 后即可执行。"
+    "Query Worker 由管理员独立启动；runner_available 仅表示近期心跳。"
 )
 
 
