@@ -1,4 +1,4 @@
-"""Query-only worker. The operator supplies an already isolated, trusted adapter."""
+"""Query-only worker with external or isolated container model adapter."""
 from __future__ import annotations
 
 import argparse
@@ -93,22 +93,25 @@ def exchange_json(command: list[str], request: dict, checkpoint: Callable[[], No
         return json.loads(raw)
 
 
-def _read_skill(root: Path, sha: str) -> dict[str, str]:
+def _read_skill(root: Path, sha: str, checkpoint: Callable[[], None] = lambda: None) -> dict[str, str]:
     result = {}
     paths = ["SKILL.md", "skills/wiki-query/SKILL.md"]
     entries = subprocess.check_output(
         ["git", "-C", str(root), "ls-tree", "-r", "-z", "--name-only", sha, "--", "docs", "profiles"],
         timeout=15,
-    ).decode("utf-8").split("\\0")
+    ).decode("utf-8").split("\0")
     paths.extend(path for path in entries if path.endswith(".md"))
     if len(paths) > 128:
         raise ValueError("Skill 引用文件数量超过限制")
+    total_size = 0
     for path in paths:
+        checkpoint()
         spec = f"{sha}:{path}"
         size = int(subprocess.check_output(
             ["git", "-C", str(root), "cat-file", "-s", spec], timeout=15
         ))
-        if not 0 < size <= 128 * 1024:
+        total_size += size
+        if not 0 < size <= 128 * 1024 or total_size > 1024 * 1024:
             raise ValueError("Skill 文件超过限制")
         result[path] = subprocess.check_output(
             ["git", "-C", str(root), "show", spec], timeout=15
@@ -161,7 +164,7 @@ class QueryWorker:
             elif not snapshot["page_details"]:
                 raw = {"outcome": "BLOCKED", "answer": "当前快照没有已发布页面。"}
             else:
-                skill = _read_skill(self.root / record["ref"] / "skill", plan["skill_commit_sha"])
+                skill = _read_skill(self.root / record["ref"] / "skill", plan["skill_commit_sha"], checkpoint)
                 request = {
                     "contract_version": "1", "operation": "query", "mode": "wiki_only",
                     "question": run["request"]["input"]["question"],
