@@ -1,6 +1,6 @@
 # Workflow Runner 执行契约
 
-> 文档状态：执行架构设计基线；Run Control Plane 已实现，Agent Host、Workspace Manager 和 Skill 执行尚未实现  
+> 文档状态：执行架构设计基线；Run Control Plane 已实现，Workspace Manager 与内部准备生命周期已实现，Agent Host 和 Skill 执行尚未实现  
 > 适用范围：本地 Engineer Wiki Web、多个 Knowledge Base、固定版本 Engineer LLM Wiki Skills  
 > 上游规范：[Engineer LLM Wiki](https://github.com/SwartzMss/engineer-llm-wiki)
 
@@ -181,7 +181,7 @@ Run Store 必须在启动外部执行前持久化任务和幂等信息，并持�
 
 ### 11.1 已实现：Run Control Plane
 
-- SQLite Run Store 位于授权工作区的 `runtime/state/runs.sqlite3`，使用 schema version 1；POSIX 环境下数据库文件权限限制为 0600；不支持的版本或不完整数据库结构会失败关闭。
+- SQLite Run Store 位于授权工作区的 `runtime/state/runs.sqlite3`，使用 schema version 2（自动迁移 version 1）；POSIX 环境下数据库文件权限限制为 0600；不支持的版本或不完整数据库结构会失败关闭。
 - `POST /api/v1/runs` 校验 operation-specific input、Knowledge Base 存在性和 Source Binding 引用，并保存请求及提交时的 Knowledge Base 配置快照。
 - 同一 Knowledge Base 下，相同幂等键和请求摘要返回原 Run；相同幂等键对应不同请求时返回 `IDEMPOTENCY_CONFLICT`。
 - `GET /api/v1/runs/{run_id}` 查询 Run；事件接口使用每个 Run 独立的递增 cursor 和 limit 分页。
@@ -196,13 +196,13 @@ Run Store 必须在启动外部执行前持久化任务和幂等信息，并持�
 - 每个仓库使用独立 detached Git Worktree；Source / Skill 通过只读文件权限位准备，Wiki / Registry 使用独立候选 Worktree。
 - 每个 Run 写入 manifest，记录仓库角色、配置 Locator、相对目录、固定 commit 和访问模式；清理只接受符合 Run ID 的目录和 manifest 中白名单相对路径。
 - 清理前检查符号链接，并通过原始仓库的 `git worktree remove` 移除登记的 Worktree；不接受浏览器传入清理路径。
-- 当前只实现工作区生命周期模块，尚未从 Run Store 自动触发，也没有 Worker、Agent Host 或 API 暴露。
+- 内部 WorkspaceLifecycle 已连接 Run Store；无自动队列消费者、Agent Host 或新增 API。
 
 **重要边界：** POSIX 只读权限位是基础防误写措施，不是对同一操作系统账户运行的恶意进程的安全隔离。Agent Host 接入前，必须再用独立低权限账户、容器 / mount namespace 或等效 OS sandbox 强制执行只读 Source / Skill 和候选写入边界。当前不宣称已经具备强隔离。
 
 ### 11.3 后续实施
 
-1. 将 Workspace Manager 接入 Run claim / lease 生命周期，并持久化 Workspace 引用及恢复状态。
+1. 接入实际 Worker 调度、租约续期和 OS sandbox，再验证 Agent Host。
 2. **Agent Host Adapter**：先通过小型 POC 验证实际宿主能否固定 Skill commit、维持会话、提供事件和取消，再接入具体实现；不在 Web Core 中绑定某个 Agent 产品。
 3. **只读 Query**：优先接入 `wiki-query`，验证端到端会话、引用和产物回收。
 4. **候选工作流**：接入 Init、Ingest、Update、Lint、候选审核和进度恢复。
@@ -217,3 +217,7 @@ Run Store 必须在启动外部执行前持久化任务和幂等信息，并持�
 - 不自动批准或自动发布；
 - 不在尚未完成 Agent Host POC 前绑定 Codex、Claude Code 或其他具体宿主；
 - 不实现远程多租户任务调度、非 Git Source Adapter、RAG 或向量数据库。
+
+## Workspace 准备生命周期
+
+内部调用 `WorkspaceLifecycle.claim_and_prepare()`：claim 后使用提交时配置解析版本，Query 必须通过 Published Snapshot 校验；SQLite 先登记准备计划，再创建 Worktree，成功标记 ready（Run 仍为 starting）。重复 claim 不会重新准备。同一 Run 已登记的 preparing / ready 状态不自动重试。`inspect()` 对照数据库、manifest、Git 身份及固定 HEAD 检查恢复元数据，不恢复 Agent 会话。仅允许显式清理已结束且已确认无活动宿主的 Query 工作区；写入候选、中断和不完整清理保留供人工核对。当前未实现自动调度、跨任务写入锁或冻结候选 Lint，不可用于真实 Agent 执行。

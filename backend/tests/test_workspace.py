@@ -192,3 +192,92 @@ def test_manager_rejects_runtime_symlink_escape(tmp_path: Path):
         WorkspaceManager(workspace)
 
     assert list(outside.iterdir()) == []
+
+
+def _enqueue(store, kb, operation="ingest"):
+    from engineer_wiki_web.run_models import RunCreateRequest
+    payload = {"goal": "梳理模块", "source_scope": [
+        {"source_binding_id": "demo-source", "paths": ["source.txt"]}
+    ]} if operation == "ingest" else {"question": "模块是什么"}
+    request = RunCreateRequest.model_validate({
+        "contract_version": "1", "idempotency_key": "workspace-test",
+        "knowledge_base_id": kb.knowledge_base_id,
+        "operation": operation, "input": payload,
+    })
+    return store.create_run(request, kb.model_dump(mode="json"))[0]
+
+
+def test_lifecycle_persists_plan_and_recovers_metadata(tmp_path):
+    from engineer_wiki_web.run_store import RunStore
+    from engineer_wiki_web.workspace_lifecycle import WorkspaceLifecycle
+    kb, commits = _knowledge_base(tmp_path)
+    store = RunStore.for_workspace(tmp_path)
+    run = _enqueue(store, kb)
+    lifecycle = WorkspaceLifecycle(tmp_path, store)
+    result = lifecycle.claim_and_prepare("worker-1")
+    assert result["execution_status"] == "starting"
+    assert result["workspace"]["state"] == "ready"
+    assert lifecycle.claim_and_prepare("worker-2") is None
+    reopened = WorkspaceLifecycle(tmp_path, RunStore.for_workspace(tmp_path))
+    record = reopened.inspect(run["run_id"])
+    assert record["plan"]["wiki_base_commit"] == commits["wiki"]
+    assert record["plan"]["source_revisions"] == {"demo-source": commits["demo-source"]}
+    store.request_cancel(run["run_id"])
+    store.acknowledge_cancel(run["run_id"], "worker-1")
+    from engineer_wiki_web.run_store import RunStateConflict
+    with pytest.raises(RunStateConflict):
+        reopened.cleanup_read_only(run["run_id"])
+    assert (tmp_path / record["ref"]).exists()
+    lifecycle.manager.cleanup(run["run_id"])
+
+
+def test_query_cleanup_is_terminal_and_idempotent(tmp_path, monkeypatch):
+    from engineer_wiki_web.run_store import RunStore, RunStateConflict
+    from engineer_wiki_web.workspace_lifecycle import WorkspaceLifecycle
+    kb, commits = _knowledge_base(tmp_path)
+    monkeypatch.setattr("engineer_wiki_web.workspace_lifecycle.read_published_snapshot",
+                        lambda *args: {"wiki_commit_sha": commits["wiki"]})
+    store = RunStore.for_workspace(tmp_path)
+    run = _enqueue(store, kb, "query")
+    lifecycle = WorkspaceLifecycle(tmp_path, store)
+    result = lifecycle.claim_and_prepare("worker-1")
+    assert result["workspace"]["state"] == "ready"
+    with pytest.raises(RunStateConflict):
+        lifecycle.cleanup_read_only(run["run_id"])
+    store.request_cancel(run["run_id"])
+    store.acknowledge_cancel(run["run_id"], "worker-1")
+    lifecycle.cleanup_read_only(run["run_id"])
+    lifecycle.cleanup_read_only(run["run_id"])
+    assert store.workspace_record(run["run_id"])["state"] == "cleaned"
+    assert not (tmp_path / result["workspace"]["ref"]).exists()
+
+
+def test_lifecycle_rejects_unverified_query(tmp_path, monkeypatch):
+    from engineer_wiki_web.run_store import RunStore
+    from engineer_wiki_web.workspace_lifecycle import WorkspaceLifecycle
+    kb, _ = _knowledge_base(tmp_path)
+    store = RunStore.for_workspace(tmp_path)
+    run = _enqueue(store, kb, "query")
+    def reject(*args):
+        raise ValueError("invalid snapshot")
+    monkeypatch.setattr("engineer_wiki_web.workspace_lifecycle.read_published_snapshot", reject)
+    result = WorkspaceLifecycle(tmp_path, store).claim_and_prepare("worker-1")
+    assert result["execution_status"] == "failed"
+    assert result["workspace"]["state"] is None
+    assert not (tmp_path / "runtime/workspaces" / run["run_id"]).exists()
+
+
+def test_workspace_schema_migration_preserves_existing_run(tmp_path):
+    import sqlite3
+    from engineer_wiki_web.run_store import RunStore
+    kb, _ = _knowledge_base(tmp_path)
+    database = tmp_path / "runs.sqlite3"
+    store = RunStore(database)
+    run = _enqueue(store, kb)
+    with sqlite3.connect(database) as connection:
+        for column in ("workspace_state", "workspace_ref", "workspace_plan_json"):
+            connection.execute("ALTER TABLE runs DROP COLUMN " + column)
+        connection.execute("PRAGMA user_version = 1")
+    reopened = RunStore(database)
+    assert reopened.get_run(run["run_id"])["workspace"]["state"] is None
+    assert reopened.get_run(run["run_id"])["execution_status"] == "queued"
