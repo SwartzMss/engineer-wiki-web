@@ -103,9 +103,9 @@ def test_query_worker_rejects_unverified_citations(tmp_path, monkeypatch, citati
     import engineer_wiki_web.workspace_lifecycle as lifecycle_module
     import engineer_wiki_web.query_worker as worker_module
 
-    root, kb, store = _setup(tmp_path)
+    root, kb, store, wiki_commit = _setup(tmp_path)
     run = _enqueue(store, kb, "query")
-    snapshot = _valid_snapshot({"wiki": "b" * 40})
+    snapshot = _valid_snapshot(wiki_commit)
     monkeypatch.setattr(lifecycle_module, "read_published_snapshot", lambda *args: {
         "snapshot_id": snapshot["snapshot_id"], "wiki_commit_sha": snapshot["wiki_commit_sha"]
     })
@@ -121,9 +121,9 @@ def test_query_worker_cancel_does_not_publish_answer(tmp_path, monkeypatch):
     import engineer_wiki_web.workspace_lifecycle as lifecycle_module
     import engineer_wiki_web.query_worker as worker_module
 
-    root, kb, store = _setup(tmp_path)
+    root, kb, store, wiki_commit = _setup(tmp_path)
     run = _enqueue(store, kb, "query")
-    snapshot = _valid_snapshot({"wiki": "b" * 40})
+    snapshot = _valid_snapshot(wiki_commit)
     monkeypatch.setattr(lifecycle_module, "read_published_snapshot", lambda *args: {
         "snapshot_id": snapshot["snapshot_id"], "wiki_commit_sha": snapshot["wiki_commit_sha"]
     })
@@ -136,7 +136,7 @@ def test_query_worker_cancel_does_not_publish_answer(tmp_path, monkeypatch):
 
 
 def test_v2_query_migration_preserves_runs(tmp_path):
-    root, kb, store = _setup(tmp_path)
+    root, kb, store, wiki_commit = _setup(tmp_path)
     run = _enqueue(store, kb, "query")
     with sqlite3.connect(store.database_path) as db:
         db.execute("ALTER TABLE runs DROP COLUMN query_result_json")
@@ -176,7 +176,7 @@ def test_external_adapter_json_transport_and_timeout(tmp_path):
 def test_unconfirmed_host_stop_does_not_commit_cancel(tmp_path):
     from engineer_wiki_web.query_worker import HostStopUnconfirmed
 
-    root, kb, store = _setup(tmp_path)
+    root, kb, store, wiki_commit = _setup(tmp_path)
     run = _enqueue(store, kb, "uncertain")
 
     class UncertainHost:
