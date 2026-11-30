@@ -10,7 +10,7 @@ from test_reader import _make_workspace, _git, _commit
 
 
 def _setup(tmp_path: Path):
-    root, kb, _ = _make_workspace(tmp_path)
+    root, kb, wiki_commit = _make_workspace(tmp_path)
     skill = root / "engineer-llm-wiki"
     skill.mkdir()
     _git(skill, "init", "-b", "main")
@@ -22,7 +22,7 @@ def _setup(tmp_path: Path):
     sha = _commit(skill, "skill")
     kb = kb.model_copy(update={"skill": kb.skill.model_copy(update={"commit_sha": sha})})
     store = RunStore.for_workspace(root)
-    return root, kb, store
+    return root, kb, store, wiki_commit
 
 
 def _enqueue(store, kb, key):
@@ -54,10 +54,10 @@ class Host:
         return self.answer
 
 
-def _valid_snapshot(commits):
+def _valid_snapshot(wiki_commit):
     return {
         "snapshot_id": "a" * 64,
-        "wiki_commit_sha": commits["wiki"],
+        "wiki_commit_sha": wiki_commit,
         "page_details": {
             "knowledge.overview": {
                 "page_id": "knowledge.overview",
@@ -72,9 +72,9 @@ def test_query_worker_persists_answer_bound_to_published_snapshot(tmp_path, monk
     import engineer_wiki_web.workspace_lifecycle as lifecycle_module
     import engineer_wiki_web.query_worker as worker_module
 
-    root, kb, store = _setup(tmp_path)
+    root, kb, store, wiki_commit = _setup(tmp_path)
     run = _enqueue(store, kb, "query")
-    snapshot = _valid_snapshot({"wiki": "b" * 40})
+    snapshot = _valid_snapshot(wiki_commit)
     monkeypatch.setattr(lifecycle_module, "read_published_snapshot", lambda *args: {
         "snapshot_id": snapshot["snapshot_id"], "wiki_commit_sha": snapshot["wiki_commit_sha"]
     })
