@@ -58,7 +58,7 @@ def exchange_json(command: list[str], request: dict, checkpoint: Callable[[], No
     if len(payload) > MAX_REQUEST:
         raise ValueError("Query 输入超过上限")
     with tempfile.TemporaryDirectory(prefix="wiki-query-") as cwd, tempfile.TemporaryFile() as inp, tempfile.TemporaryFile() as out:
-        inp.write(payload)
+        inp.write(payload + b"\n")
         inp.seek(0)
         checkpoint()
         with subprocess.Popen(
