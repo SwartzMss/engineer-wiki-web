@@ -342,7 +342,8 @@ def test_create_run_persists_control_plane_record_without_executing_skill(
     assert body["execution_status"] == "queued"
     assert body["stage"] == "awaiting_runner"
     assert body["runner_available"] is False
-    assert "不会自动执行 Skill" in body["message"]
+    assert "其他操作尚未接入" in body["message"]
+    assert body["query_result"] is None
     assert (tmp_path / "runtime/state/runs.sqlite3").is_file()
 
     loaded = client.get(f"/api/v1/runs/{body['run_id']}")
@@ -446,3 +447,33 @@ def test_idempotent_retry_uses_original_run_after_kb_config_changes(
     assert repeated.status_code == 202
     assert repeated.json()["created"] is False
     assert repeated.json()["run_id"] == first.json()["run_id"]
+
+
+def test_query_worker_heartbeat_only_enables_query_runs(tmp_path, monkeypatch):
+    from engineer_wiki_web.run_store import RunStore
+
+    client = _prepare_run_api(tmp_path, monkeypatch)
+    store = RunStore.for_workspace(tmp_path)
+    query_payload = {
+        "contract_version": "1",
+        "idempotency_key": "query-001",
+        "knowledge_base_id": "demo",
+        "operation": "query",
+        "input": {"question": "启动主流程是什么？"},
+    }
+    response = client.post("/api/v1/runs", json=query_payload)
+    assert response.status_code == 202
+    query = response.json()
+    assert query["runner_available"] is False
+    assert query["execution_status"] == "queued"
+    assert query["query_result"] is None
+
+    store.announce_query_worker("test-worker")
+    assert client.get(f"/api/v1/runs/{query['run_id']}").json()["runner_available"] is True
+    ingest = client.post("/api/v1/runs", json=_ingest_run_payload())
+    assert ingest.status_code == 202
+    assert ingest.json()["runner_available"] is False
+    assert ingest.json()["execution_status"] == "queued"
+
+    store.withdraw_query_worker("test-worker")
+    assert client.get(f"/api/v1/runs/{query['run_id']}").json()["runner_available"] is False
