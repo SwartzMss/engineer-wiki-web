@@ -236,7 +236,7 @@ def test_query_cleanup_is_terminal_and_idempotent(tmp_path, monkeypatch):
     from engineer_wiki_web.workspace_lifecycle import WorkspaceLifecycle
     kb, commits = _knowledge_base(tmp_path)
     monkeypatch.setattr("engineer_wiki_web.workspace_lifecycle.read_published_snapshot",
-                        lambda *args: {"wiki_commit_sha": commits["wiki"]})
+                        lambda *args: {"wiki_commit_sha": commits["wiki"], "snapshot_id": "a" * 64})
     store = RunStore.for_workspace(tmp_path)
     run = _enqueue(store, kb, "query")
     lifecycle = WorkspaceLifecycle(tmp_path, store)
@@ -277,6 +277,8 @@ def test_workspace_schema_migration_preserves_existing_run(tmp_path):
     with sqlite3.connect(database) as connection:
         for column in ("workspace_state", "workspace_ref", "workspace_plan_json"):
             connection.execute("ALTER TABLE runs DROP COLUMN " + column)
+        connection.execute("ALTER TABLE runs DROP COLUMN query_result_json")
+        connection.execute("DROP TABLE query_workers")
         connection.execute("PRAGMA user_version = 1")
     reopened = RunStore(database)
     assert reopened.get_run(run["run_id"])["workspace"]["state"] is None

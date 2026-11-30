@@ -302,7 +302,7 @@ def _run_store_http_error(error: Exception) -> HTTPException:
 
 
 _RUNNER_NOT_CONNECTED_MESSAGE = (
-    "任务已持久化；当前版本尚未接入 Agent Host，不会自动执行 Skill。"
+    "任务已持久化；仅外部配置的 Query Worker 可消费 Query，其他操作尚未接入。"
 )
 
 
@@ -316,7 +316,7 @@ def create_run(request: RunCreateRequest) -> dict:
             return {
                 **existing,
                 "created": False,
-                "runner_available": False,
+                "runner_available": request.operation == "query" and store.query_worker_available(),
                 "message": _RUNNER_NOT_CONNECTED_MESSAGE,
             }
 
@@ -333,7 +333,7 @@ def create_run(request: RunCreateRequest) -> dict:
     return {
         **run,
         "created": created,
-        "runner_available": False,
+        "runner_available": request.operation == "query" and store.query_worker_available(),
         "message": _RUNNER_NOT_CONNECTED_MESSAGE,
     }
 
@@ -345,7 +345,7 @@ def get_run(run_id: str) -> dict:
     try:
         return {
             **store.get_run(run_id),
-            "runner_available": False,
+            "runner_available": store.get_run(run_id)["operation"] == "query" and store.query_worker_available(),
             "message": _RUNNER_NOT_CONNECTED_MESSAGE,
         }
     except (RunStoreError, OSError, sqlite3.Error) as error:
@@ -363,7 +363,7 @@ def get_run_events(
     try:
         return {
             **store.list_events(run_id, cursor=cursor, limit=limit),
-            "runner_available": False,
+            "runner_available": store.get_run(run_id)["operation"] == "query" and store.query_worker_available(),
         }
     except (RunStoreError, OSError, sqlite3.Error) as error:
         raise _run_store_http_error(error) from error
@@ -376,7 +376,7 @@ def cancel_run(run_id: str) -> dict:
     try:
         return {
             **store.request_cancel(run_id),
-            "runner_available": False,
+            "runner_available": store.get_run(run_id)["operation"] == "query" and store.query_worker_available(),
             "message": _RUNNER_NOT_CONNECTED_MESSAGE,
         }
     except (RunStoreError, OSError, sqlite3.Error) as error:

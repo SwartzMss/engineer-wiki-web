@@ -116,3 +116,46 @@ export async function fetchPublishedGraph(
   if (!response.ok) throw await readApiError(response);
   return (await response.json()) as GraphResponse;
 }
+
+
+export interface QueryRun {
+  run_id: string;
+  execution_status: 'queued' | 'starting' | 'running' | 'cancel_requested' | 'completed' | 'failed' | 'cancelled' | 'interrupted';
+  stage: string;
+  runner_available: boolean;
+  message?: string;
+  outcome: string | null;
+  query_result: {
+    outcome: string;
+    answer: string;
+    snapshot_id: string;
+    wiki_commit_sha: string;
+    skill_commit_sha: string;
+    citations: Array<{ page_id: string; evidence_id: string | null }>;
+  } | null;
+}
+
+export async function createQueryRun(knowledgeBaseId: string, question: string, key: string): Promise<QueryRun> {
+  const response = await fetch('/api/v1/runs', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      contract_version: '1', idempotency_key: key,
+      knowledge_base_id: knowledgeBaseId, operation: 'query', input: { question },
+    }),
+  });
+  if (!response.ok) throw await readApiError(response);
+  return await response.json() as QueryRun;
+}
+
+export async function fetchQueryRun(runId: string, signal?: AbortSignal): Promise<QueryRun> {
+  const response = await fetch('/api/v1/runs/' + encodeURIComponent(runId), { signal });
+  if (!response.ok) throw await readApiError(response);
+  return await response.json() as QueryRun;
+}
+
+export async function cancelQueryRun(runId: string): Promise<QueryRun> {
+  const response = await fetch('/api/v1/runs/' + encodeURIComponent(runId) + '/cancel', { method: 'POST' });
+  if (!response.ok) throw await readApiError(response);
+  return await response.json() as QueryRun;
+}

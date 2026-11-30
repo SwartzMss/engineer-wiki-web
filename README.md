@@ -14,16 +14,17 @@ Web 负责知识库配置、已发布知识的阅读与检索，以及后续工�
 - **知识溯源展示**：展示 Markdown 页面、Claims、Evidence、Source ID、Revision ID 和原生 Locator；页面内部链接只允许跳转到当前可见快照。
 - **全文搜索**：基于 SQLite FTS5 trigram 建立快照绑定索引；不支持 trigram 的 SQLite 环境回退到字面子串扫描。
 - **页面关系图**：基于 Markdown CommonMark AST 提取内部页面链接，支持入链、出链、双向和有界深度导航。
-- **Run Control Plane**：基于 SQLite 持久化 Run，支持幂等创建、事件游标、状态查询和取消；当前只管理任务，不启动 Agent。
+- **Run Control Plane**：基于 SQLite 持久化 Run，支持幂等创建、事件游标、状态查询和取消。
+- **Query Worker / Web 问答入口**：独立 Worker 可消费 Wiki-only Query，调用管理员提供的外部 JSON Adapter，保存绑定快照的答案和引用；未内置真实模型宿主或 OS sandbox。
 - **Workspace Manager**：按 Run 创建固定 commit 的隔离 Git Worktree；Source / Skill 以只读权限位准备，Wiki / Registry 候选独立可写，并通过 Run manifest 管理清理。
 - **安全与一致性**：Reader、搜索和图谱共用 Published Snapshot；Markdown 不启用原始 HTML，并经过 sanitize 过滤。
 - **自动化检查**：提供后端测试、前端 TypeScript 检查、生产构建和 GitHub Actions CI。
 
 ### 尚未实现
 
-- 基于上游 wiki-query Skill 的 AI 问答及 Evidence 跳转。
+- 完整上游 wiki-query Skill 执行、真实模型宿主和 Source 辅助查询。
 - Source 文件内容和行级预览、图片资产预览。
-- 内部 WorkspaceLifecycle 已接入 Run claim、固定版本计划持久化与恢复检查；自动 Worker 调度及 Agent Host 尚未实现，新建 Run 仍保持 queued。
+- 完整 Agent Host 和强制 OS 隔离尚未实现；只有管理员显式启动 Query Worker 才消费 Query，其他操作保持 queued。
 - Ingest、Update、Lint 的实际 Skill 执行，以及候选 Diff、人工审核、批准和独立发布的 Web 工作流界面。
 
 ## 技术栈
@@ -185,12 +186,12 @@ npm run dev
 | GET /api/v1/knowledge-bases/{knowledge_base_id}/pages/{page_id} | 已发布页面正文与溯源信息 |
 | GET /api/v1/knowledge-bases/{knowledge_base_id}/search | 当前快照全文搜索 |
 | GET /api/v1/knowledge-bases/{knowledge_base_id}/graph | 当前快照页面关系图 |
-| POST /api/v1/runs | 创建 Run（仅持久化，不执行 Skill） |
+| POST /api/v1/runs | 创建 Run（Query 可由独立 Worker 消费） |
 | GET /api/v1/runs/{run_id} | 查询 Run 状态 |
 | GET /api/v1/runs/{run_id}/events | 按 cursor 读取 Run 事件 |
 | POST /api/v1/runs/{run_id}/cancel | 取消排队任务或请求协作式取消 |
 
-Run Control Plane 将数据保存在授权工作区的 `runtime/state/runs.sqlite3`（POSIX 环境下数据库文件权限为 0600）。当前版本尚未接入 Runner / Agent Host：新任务会保持 `queued`，API 会明确返回这一限制；排队任务可立即取消，运行中的任务取消则需要 Runner 在安全检查点确认。WorkspaceLifecycle 可由内部调用方 claim 并准备工作区，尚无自动队列消费者。人工决策和 Publication 接口尚未实现。
+Run Control Plane 将数据保存在授权工作区的 `runtime/state/runs.sqlite3`（POSIX 环境下数据库文件权限为 0600）。Query Worker 是独立、显式启动的进程；默认不启动。Run API 返回 `query_result` 和最近 Worker 心跳提示，其他操作仍仅持久化。真实 Agent、隔离和凭据由部署方的 Adapter 负责，详见 [Query Worker 契约](docs/query-worker.md)。
 
 ## 测试与构建
 
@@ -224,9 +225,10 @@ npm run build 会先执行 TypeScript 检查，再生成生产构建产物。
 - [Wiki Reader 实现契约](docs/wiki-reader.md)
 - [Published Snapshot 搜索与导航契约](docs/search-and-navigation.md)
 - [Workflow Runner 执行契约](docs/workflow-runner.md)
+- [Query Worker 与外部 Adapter](docs/query-worker.md)
 
 ## 后续路线
 
-下一阶段补齐 Worker 调度与 OS sandbox，再验证 Agent Host Adapter；随后接入上游 wiki-query，实现带 Evidence 引用的 AI 问答，并逐步实现 Ingest、Update、Lint、人工审核和独立发布工作流。
+下一阶段验证目标环境的 OS sandbox、真实 Agent Host Adapter 和完整上游 wiki-query Skill；再逐步实现 Source 辅助查询、Ingest、Update、Lint、人工审核及独立发布。
 
-当前版本尚未执行 Agent Skill，不包含 RAG、Embedding 或向量数据库。
+当前版本提供 Wiki-only Query 的有限传输链路，尚未验证真实 Agent Skill 执行，不包含 RAG、Embedding 或向量数据库。

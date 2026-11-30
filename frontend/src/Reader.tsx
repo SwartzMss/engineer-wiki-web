@@ -1,3 +1,4 @@
+import QueryPanel from './QueryPanel';
 import { useEffect, useMemo, useState } from 'react';
 import type { MouseEvent, ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
@@ -698,6 +699,7 @@ export default function ReaderView({ knowledgeBaseId, displayName, onBack }: Rea
 
       <div className="reader-layout">
         <aside className="reader-sidebar">
+          {snapshot && <QueryPanel key={knowledgeBaseId} knowledgeBaseId={knowledgeBaseId} snapshotId={snapshot.snapshot_id} onNavigate={handleNavigate} />}
           <div className="reader-sidebar-title">
             <div><span>KNOWLEDGE BASE</span><strong>{displayName}</strong></div>
             <BookOpen size={18} />
