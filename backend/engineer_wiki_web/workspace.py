@@ -5,8 +5,6 @@ import os
 import re
 import shutil
 import subprocess
-from collections.abc import Mapping
-import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -15,7 +13,6 @@ from .models import KnowledgeBase
 from .paths import PathPolicyError, resolve_workspace_path
 
 _RUN_ID_RE = re.compile(r"^run_[0-9a-f]{32}$")
-_BINDING_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 _MANIFEST_NAME = "workspace.json"
 
 
@@ -165,30 +162,13 @@ class WorkspaceManager:
         *,
         run_id: str,
         knowledge_base: KnowledgeBase,
-        operation: str,
-        source_revisions: Mapping[str, str],
         wiki_base_commit: str,
-        registry_base_commit: str | None = None,
     ) -> PreparedWorkspace:
+        """Prepare immutable inputs for one read-only Wiki query."""
         if not _RUN_ID_RE.fullmatch(run_id):
             raise WorkspaceError("run_id 格式无效")
-        if operation not in {"init", "query", "ingest", "update"}:
-            raise WorkspaceError("当前 Workspace Manager 不支持该 operation")
-
-        configured_sources = {item.source_binding_id: item for item in knowledge_base.sources}
-        if set(source_revisions) - set(configured_sources):
-            raise WorkspaceError("Source Revision 包含未配置的 Source Binding")
-        if operation in {"init", "ingest", "update"} and not source_revisions:
-            raise WorkspaceError("写入型 Run 必须固定至少一个 Source Revision")
-        if operation == "query" and not source_revisions:
-            source_revisions = {}
         if not re.fullmatch(r"[0-9a-fA-F]{40}", wiki_base_commit):
             raise WorkspaceError("Wiki base commit 必须是完整 40 位 SHA")
-        if operation in {"init", "ingest", "update"} and (
-            registry_base_commit is None
-            or not re.fullmatch(r"[0-9a-fA-F]{40}", registry_base_commit)
-        ):
-            raise WorkspaceError("写入型 Run 必须固定 Registry base commit")
 
         run_root = self.workspaces_root / run_id
         if run_root.exists() or run_root.is_symlink():
@@ -207,60 +187,24 @@ class WorkspaceManager:
                 access="read_only",
             ))
 
-            selected_sources = [
-                configured_sources[binding_id]
-                for binding_id in sorted(source_revisions)
-            ]
-            for binding in selected_sources:
-                if not _BINDING_ID_RE.fullmatch(binding.source_binding_id):
-                    raise WorkspaceError("Source Binding ID 格式无效")
-                source_repo, _ = self._repository(binding.repository)
-                source_sha = self._fixed_commit(
-                    source_repo, source_revisions[binding.source_binding_id]
-                )
-                created.append(self._add_worktree(
-                    source_repository=source_repo,
-                    locator=binding.repository,
-                    target=run_root / "sources" / binding.source_binding_id,
-                    commit_sha=source_sha,
-                    role=f"source:{binding.source_binding_id}",
-                    access="read_only",
-                ))
-
             wiki_repo, _ = self._repository(knowledge_base.wiki.repository)
             wiki_sha = self._fixed_commit(wiki_repo, wiki_base_commit)
-            wiki_access = "read_only" if operation in {"query", "lint"} else "candidate"
             created.append(self._add_worktree(
                 source_repository=wiki_repo,
                 locator=knowledge_base.wiki.repository,
                 target=run_root / "wiki",
                 commit_sha=wiki_sha,
                 role="wiki",
-                access=wiki_access,
+                access="read_only",
             ))
-
-            if operation in {"init", "ingest", "update"}:
-                registry_repo, _ = self._repository(knowledge_base.wiki.registry)
-                registry_sha = self._fixed_commit(registry_repo, registry_base_commit)
-                created.append(self._add_worktree(
-                    source_repository=registry_repo,
-                    locator=knowledge_base.wiki.registry,
-                    target=run_root / "registry",
-                    commit_sha=registry_sha,
-                    role="registry",
-                    access="candidate",
-                ))
 
             manifest = {
                 "manifest_version": 1,
                 "run_id": run_id,
                 "knowledge_base_id": knowledge_base.knowledge_base_id,
-                "operation": operation,
+                "operation": "query",
                 "wiki_base_commit": wiki_sha,
-                "source_revisions": {
-                    binding_id: source_revisions[binding_id]
-                    for binding_id in sorted(source_revisions)
-                },
+                "source_revisions": {},
                 "repositories": [
                     {
                         "role": item.role,
@@ -339,8 +283,7 @@ class WorkspaceManager:
             relative = item.get("path")
             if (
                 not isinstance(relative, str)
-                or relative not in {"skill", "wiki", "registry"}
-                and not re.fullmatch(r"sources/[A-Za-z0-9][A-Za-z0-9._-]{0,127}", relative)
+                or relative not in {"skill", "wiki"}
             ):
                 raise WorkspaceError("Workspace manifest 包含未授权路径")
             candidate = run_root / relative
