@@ -874,7 +874,8 @@ class RunStore:
                 raise RunStateConflict("Query 尚未准备完成")
             plan = json.loads(row["workspace_plan_json"])
             if (validated.snapshot_id != plan.get("snapshot_id")
-                    or validated.wiki_commit_sha != plan.get("wiki_base_commit")):
+                    or validated.wiki_commit_sha != plan.get("wiki_base_commit")
+                    or validated.skill_commit_sha != plan.get("skill_commit_sha")):
                 raise RunStateConflict("Query 结果未绑定当前快照")
             connection.execute(
                 """UPDATE runs SET execution_status='completed', stage='finished',
