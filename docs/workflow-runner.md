@@ -1,6 +1,6 @@
 # Workflow Runner 执行契约
 
-> 文档状态：执行架构设计基线；Run Control Plane 已实现，Workspace Manager 与内部准备生命周期已实现，Wiki-only Query 外部 Adapter 传输链路已实现，真实 Agent Host 和完整 Skill 执行尚未验证  
+> 文档状态：执行架构设计基线；Run Control Plane 已实现，Workspace Manager 与内部准备生命周期已实现，Wiki-only Query 外部及内置 Docker 模型 Adapter 已实现，真实模型端点和完整 Skill 执行尚未验收  
 > 适用范围：本地 Engineer Wiki Web、多个 Knowledge Base、固定版本 Engineer LLM Wiki Skills  
 > 上游规范：[Engineer LLM Wiki](https://github.com/SwartzMss/engineer-llm-wiki)
 
@@ -39,7 +39,7 @@ Web Backend 不直接调用模型 API，也不在自身代码中重新实现 Age
 | Run Store | 持久化 Run、幂等键、事件游标、执行租约和工作区引用 |
 | Publication Executor | 独立执行已获明确授权的发布操作；不属于普通 Skill Run |
 
-Runner 与 Backend 可以同机部署，也可以作为独立本地进程。Agent Host 的具体产品、调用协议和进程模型尚未选定；必须通过 Adapter 隔离，不得让 Web API 依赖某个 Agent CLI 的命令行参数。
+Runner 与 Backend 可以同机部署，也可以作为独立本地进程。Query 已提供受限 OpenAI-compatible 模型 Adapter，完整写入型 Agent Host 的具体产品、调用协议和进程模型尚未选定；必须通过 Adapter 隔离，不得让 Web API 依赖某个 Agent CLI 的命令行参数。
 
 ## 3. Skill 路由与任务边界
 
@@ -141,7 +141,7 @@ Workspace Manager 必须验证路径规范化结果、符号链接和挂载边�
 
 ## 8. Agent Host Adapter 契约
 
-具体 Agent Host 未确定。Adapter 至少需要提供以下逻辑能力：
+完整工作流的 Agent Host 尚未确定。Adapter 至少需要提供以下逻辑能力：
 
 | 能力 | 说明 |
 |---|---|
@@ -198,7 +198,7 @@ Run Store 必须在启动外部执行前持久化任务和幂等信息，并持�
 - 清理前检查符号链接，并通过原始仓库的 `git worktree remove` 移除登记的 Worktree；不接受浏览器传入清理路径。
 - 内部 WorkspaceLifecycle 已连接 Run Store；无自动队列消费者、Agent Host 或新增 API。
 
-**重要边界：** POSIX 只读权限位是基础防误写措施，不是对同一操作系统账户运行的恶意进程的安全隔离。Agent Host 接入前，必须再用独立低权限账户、容器 / mount namespace 或等效 OS sandbox 强制执行只读 Source / Skill 和候选写入边界。当前不宣称已经具备强隔离。
+**重要边界：** POSIX 只读权限位是基础防误写措施，不是对同一操作系统账户运行的恶意进程的安全隔离。Agent Host 接入前，必须再用独立低权限账户、容器 / mount namespace 或等效 OS sandbox 强制执行只读 Source / Skill 和候选写入边界。当前只读 Query 的内置 Docker Adapter 不挂载任何仓库；写入型候选 Workspace 尚无强制隔离。
 
 ### 11.3 后续实施
 
@@ -225,4 +225,4 @@ Run Store 必须在启动外部执行前持久化任务和幂等信息，并持�
 
 ## Query Worker 第一阶段
 
-已实现独立的 Wiki-only Query Worker、外部 JSON Adapter 协议、快照绑定结果持久化及 Web 问答入口。其执行范围、宿主限制、启动方式及验收要求见 [Query Worker 契约](query-worker.md)。完整上游 Skill 执行、实际宿主、强制隔离、Source 辅助查询和写入工作流仍待实现。
+已实现独立的 Wiki-only Query Worker、外部 JSON Adapter 协议、快照绑定结果持久化及 Web 问答入口。其执行范围、宿主限制、启动方式及验收要求见 [Query Worker 契约](query-worker.md)。内置 [Model Query Adapter](model-query-adapter.md) 使用 Linux Docker 与 OpenAI-compatible API，并支持固定规范/Profile 的受限工具读取。真实模型端点验收、完整上游 Skill Runtime、Source 辅助查询和写入工作流仍待实现。
