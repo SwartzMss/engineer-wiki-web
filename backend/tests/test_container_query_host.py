@@ -154,6 +154,20 @@ HTTPServer(('0.0.0.0', 8000), Handler).serve_forever()
         assert created.status_code == 202, created.text
         run_id = created.json()["run_id"]
         host = ContainerQueryHost(image, network, "/var/run/docker.sock", timeout=45)
+        original_call = host._call
+        def check_created_container(prefix, args, extra=None):
+            created = original_call(prefix, args, extra)
+            if args[0] == "create":
+                actual = json.loads(docker("inspect", created.stdout.strip()))[0]
+                config = actual["HostConfig"]
+                assert config["ReadonlyRootfs"] is True
+                assert config["Privileged"] is False
+                assert not config.get("Binds")
+                assert all(mount["Type"] == "tmpfs" for mount in actual["Mounts"])
+                assert actual["Config"]["User"] == "65532:65532"
+                assert "ALL" in config["CapDrop"]
+            return created
+        monkeypatch.setattr(host, "_call", check_created_container)
         before = docker("ps", "-aq", "--filter", "label=engineer-wiki.component=query-adapter")
         result = QueryWorker(root, store, host, "container-test").run_once()
         assert result["execution_status"] == "completed", result
