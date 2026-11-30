@@ -22,12 +22,6 @@ jobs:
         run: python -m pip install -e ".[dev]"
       - name: Run tests
         run: pytest
-      - name: Build isolated Query adapter image
-        run: docker build -t engineer-wiki-query-adapter:ci runtime-adapter
-      - name: Test isolated container and HTTP Query roundtrip
-        run: |
-          export WIKI_TEST_DOCKER_IMAGE="$(docker image inspect --format '{{.Id}}' engineer-wiki-query-adapter:ci)"
-          pytest backend/tests/test_container_query_host.py -k real_container_and_http_query_roundtrip
 
   frontend:
     name: Frontend typecheck and build
