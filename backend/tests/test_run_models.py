@@ -4,100 +4,49 @@ from pydantic import ValidationError
 from engineer_wiki_web.run_models import RunCreateRequest
 
 
-def _request(operation: str, input_data: dict, **overrides) -> dict:
+def _request(input_data: dict, **overrides) -> dict:
     payload = {
         "contract_version": "1",
         "idempotency_key": "request-001",
         "knowledge_base_id": "demo",
-        "operation": operation,
+        "operation": "query",
         "input": input_data,
     }
     payload.update(overrides)
     return payload
 
 
-def test_query_run_requires_a_question():
+def test_query_requires_a_non_empty_question():
     with pytest.raises(ValidationError):
-        RunCreateRequest.model_validate(_request("query", {}))
+        RunCreateRequest.model_validate(_request({}))
+    with pytest.raises(ValidationError):
+        RunCreateRequest.model_validate(_request({"question": "   "}))
 
 
-def test_query_run_accepts_only_query_fields():
-    parsed = RunCreateRequest.model_validate(
-        _request("query", {"question": "启动流程是什么？"})
-    )
-
+def test_query_accepts_only_a_question():
+    parsed = RunCreateRequest.model_validate(_request({"question": "启动流程是什么？"}))
     assert parsed.operation == "query"
     assert parsed.input.question == "启动流程是什么？"
 
 
-def test_ingest_run_requires_a_bounded_source_scope():
-    parsed = RunCreateRequest.model_validate(
-        _request(
-            "ingest",
-            {
-                "goal": "梳理启动主流程",
-                "source_scope": [
-                    {"source_binding_id": "demo-source", "paths": ["src/runtime/"]}
-                ],
-            },
-        )
-    )
-
-    assert parsed.input.source_scope[0].paths == ["src/runtime/"]
-
-
-def test_run_input_rejects_fields_for_another_operation():
+@pytest.mark.parametrize("operation", ["init", "ingest", "update", "lint"])
+def test_web_rejects_knowledge_production_operations(operation: str):
     with pytest.raises(ValidationError):
-        RunCreateRequest.model_validate(
-            _request("query", {"question": "问题", "goal": "不允许"})
-        )
+        RunCreateRequest.model_validate(_request({"question": "test"}, operation=operation))
 
 
-@pytest.mark.parametrize(
-    "path",
-    ["/etc/passwd", "C:\\Windows", "../outside", "src/../../outside", "src//runtime", "./src"],
-)
-def test_source_scope_rejects_absolute_and_traversal_paths(path: str):
+def test_query_rejects_source_scopes_and_arbitrary_commands():
+    for extra in (
+        {"source_binding_ids": ["demo-source"]},
+        {"goal": "修改 Wiki"},
+        {"command": "rm -rf /"},
+    ):
+        with pytest.raises(ValidationError):
+            RunCreateRequest.model_validate(_request({"question": "test", **extra}))
+
+
+def test_idempotency_key_is_bounded_and_validated():
     with pytest.raises(ValidationError):
-        RunCreateRequest.model_validate(
-            _request(
-                "ingest",
-                {
-                    "goal": "梳理启动主流程",
-                    "source_scope": [
-                        {"source_binding_id": "demo-source", "paths": [path]}
-                    ],
-                },
-            )
-        )
-
-
-def test_duplicate_source_bindings_in_scope_are_rejected():
+        RunCreateRequest.model_validate(_request({"question": "test"}, idempotency_key="../escape"))
     with pytest.raises(ValidationError):
-        RunCreateRequest.model_validate(
-            _request(
-                "ingest",
-                {
-                    "goal": "梳理启动主流程",
-                    "source_scope": [
-                        {"source_binding_id": "demo-source", "paths": ["src/a"]},
-                        {"source_binding_id": "demo-source", "paths": ["src/b"]},
-                    ],
-                },
-            )
-        )
-
-
-def test_lint_run_requires_a_change_id():
-    parsed = RunCreateRequest.model_validate(
-        _request("lint", {"change_id": "change-2026-001"})
-    )
-
-    assert parsed.input.change_id == "change-2026-001"
-
-
-def test_arbitrary_command_fields_are_rejected():
-    with pytest.raises(ValidationError):
-        RunCreateRequest.model_validate(
-            _request("query", {"question": "问题", "command": "rm -rf /"})
-        )
+        RunCreateRequest.model_validate(_request({"question": "test"}, idempotency_key="x" * 129))
