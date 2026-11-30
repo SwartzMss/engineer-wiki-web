@@ -1,78 +1,75 @@
 # Engineer Wiki Web
 
-面向工程知识库的本地 Web 应用。一个 Web 实例可以管理多个 Knowledge Base；每个知识库绑定独立 Wiki、固定版本的 Engineer LLM Wiki Skill，以及一个或多个 Git Source。
+Engineer Wiki Web 是一个轻量的工程知识浏览与问答应用。
 
-Web 负责知识库配置、已发布知识的阅读与检索，以及后续工作流的交互入口。知识模型、知识抽取和治理规则由 [Engineer LLM Wiki](https://github.com/SwartzMss/engineer-llm-wiki) 提供，Web 不重新实现 Wiki Core。
+**Web 只消费已发布知识，不负责生产和维护知识。**
 
-## 当前实现
+- 图谱：浏览 Wiki 页面之间的链接关系。
+- Reader：查看已发布页面、Claims、Evidence 和来源版本。
+- Search：搜索当前已发布知识。
+- Chat：针对已发布 Wiki 提问，并查看可验证引用。
 
-### 已实现
+知识 Init、Ingest、Update、Lint、Review 和 Publish 由 [Engineer LLM Wiki](https://github.com/SwartzMss/engineer-llm-wiki) Skills 在 Web 之外完成。用户可以在 IDE、Codex CLI、TRAE CLI 或其他已批准的 Agent 环境中执行；发布后的 Git 内容由 Web 读取。
 
-- **Knowledge Base 管理**：加载多个 YAML 配置，校验字段、重复 ID、YAML 重复键及版本约束。
-- **工作区与 Git 校验**：限制仓库路径在授权工作区内；检查符号链接、挂载点、Git worktree 元数据、仓库身份和版本可用性。
-- **Published Snapshot Reader**：固定读取 Wiki target branch 的完整 commit，只展示通过发布记录和目标 Git 历史校验的页面。
-- **知识溯源展示**：展示 Markdown 页面、Claims、Evidence、Source ID、Revision ID 和原生 Locator；页面内部链接只允许跳转到当前可见快照。
-- **全文搜索**：基于 SQLite FTS5 trigram 建立快照绑定索引；不支持 trigram 的 SQLite 环境回退到字面子串扫描。
-- **页面关系图**：基于 Markdown CommonMark AST 提取内部页面链接，支持入链、出链、双向和有界深度导航。
-- **Run Control Plane**：基于 SQLite 持久化 Run，支持幂等创建、事件游标、状态查询和取消。
-- **Agent Worker**：共用任务领取、能力过滤、固定宿主/Skill/Workspace 绑定、执行事件、租约与取消；目前仅启用 Query Handler，候选写入仍禁止。
-- **Query Worker / Web 问答入口**：独立 Worker 可消费 Wiki-only Query，调用管理员提供的外部 JSON Adapter，保存绑定快照的答案和引用。尚无内置 CLI 宿主。
-- **Workspace Manager**：按 Run 创建固定 commit 的隔离 Git Worktree；Source / Skill 以只读权限位准备，Wiki / Registry 候选独立可写，并通过 Run manifest 管理清理。
-- **安全与一致性**：Reader、搜索和图谱共用 Published Snapshot；Markdown 不启用原始 HTML，并经过 sanitize 过滤。
-- **自动化检查**：提供后端测试、前端 TypeScript 检查、生产构建和 GitHub Actions CI。
+## 当前功能
 
-### 尚未实现
+- 多 Knowledge Base YAML 配置与本地仓库校验。
+- Published Snapshot Reader：只展示通过发布记录和目标 Git 历史校验的页面。
+- Wiki Reader：Markdown、Claims、Evidence、Source ID、Revision ID 和原生 Locator。
+- 全文搜索：基于 SQLite FTS5 trigram，必要时回退到字面子串扫描。
+- 页面关系图：从 CommonMark AST 提取内部页面链接。
+- Wiki-only Chat：Query Worker 调用管理员配置的外部 JSON Adapter，验证答案引用并保存问答历史。
+- 安全边界：Reader、Search、Graph 和 Query 均绑定已发布快照；Web 不写入 Source、Wiki 或 Registry。
 
-- 完整上游 wiki-query Skill Runtime、Source 辅助查询及真实 CLI 宿主验收。
-- Source 文件内容和行级预览、图片资产预览。
-- 写入型 Agent Host 及候选工作区 OS 隔离尚未实现；只有管理员显式启动 Query Worker 才消费 Query，其他操作保持 queued。
-- Ingest、Update、Lint 的实际 Skill 执行，以及候选 Diff、人工审核、批准和独立发布的 Web 工作流界面。
+## 明确不做
+
+- Web 内的 Init / Ingest / Update / Lint / Review / Publish。
+- Wiki 页面编辑器、候选 Diff 和知识审批工作流。
+- 通用 Agent Worker、通用 Operation Handler 或 Agent Session 管理。
+- 内置模型 API / Tool Calling Runtime。
+- RAG、Embedding 或向量数据库。
+
+知识生产和治理以 Engineer LLM Wiki Skills 与 Git 仓库为准。Web 不维护第二套知识事实或生产状态。
 
 ## 技术栈
 
-| 层 | 当前实现 |
+| 层 | 技术 |
 |---|---|
 | 前端 | React、TypeScript、Vite |
 | 后端 | Python 3.11+、FastAPI、Pydantic、PyYAML |
 | Markdown | react-markdown、remark-gfm、rehype-sanitize |
 | 页面关系解析 | markdown-it-py CommonMark AST |
-| 搜索索引 | Python sqlite3、SQLite FTS5 trigram；不可用时回退字面扫描 |
-| 测试与 CI | pytest、httpx、TypeScript build、GitHub Actions |
+| 搜索索引 | Python sqlite3、SQLite FTS5 trigram |
+| 测试 | pytest、httpx、TypeScript build、GitHub Actions |
 
 ## 项目结构
 
-~~~text
+```text
 .
 ├── backend/
 │   ├── engineer_wiki_web/
-│   │   ├── config.py          # Knowledge Base 配置加载与校验
-│   │   ├── git.py             # Git 仓库与对象读取
-│   │   ├── reader.py          # Published Snapshot 校验与页面读取
+│   │   ├── reader.py          # 已发布快照校验与页面读取
 │   │   ├── search.py          # 快照绑定全文搜索
-│   │   ├── graph.py           # Markdown 页面关系提取与图谱
-│   │   ├── run_models.py      # Run 请求与输入契约
-│   │   ├── run_store.py       # SQLite Run Store 与状态 / 事件管理
-│   │   ├── workspace.py       # Run 隔离 Git Worktree 管理
-│   │   └── main.py            # FastAPI 路由
+│   │   ├── graph.py           # 页面关系提取与图谱
+│   │   ├── query_worker.py    # 只读问答执行
+│   │   ├── query_contract.py  # 答案和引用校验
+│   │   ├── run_store.py       # Query 状态、事件和结果
+│   │   └── workspace.py       # 固定版本的只读 Query Worktree
 │   └── tests/
-├── frontend/
-│   └── src/                   # React 管理界面、Reader、搜索与图谱
-├── config/
-│   └── knowledge-bases.example.yaml
-├── docs/
-│   ├── architecture.md
-│   ├── wiki-reader.md
-│   ├── search-and-navigation.md
-│   └── workflow-runner.md
-├── .github/workflows/ci.yml
-└── pyproject.toml
-~~~
+├── frontend/src/              # Knowledge Base、Reader、Search、Graph、Chat
+├── config/knowledge-bases.example.yaml
+└── docs/
+    ├── architecture.md
+    ├── wiki-reader.md
+    ├── search-and-navigation.md
+    └── query-worker.md
+```
 
-## 本地工作区布局
+## 本地工作区
 
-建议将 Web、Skill、Source、Wiki 和 Registry 分别检出到同一个授权工作区下：
+建议将 Web、Skill、Source、Wiki 和 Registry 检出到同一个授权工作区：
 
-~~~text
+```text
 engineering-wiki/
 ├── engineer-wiki-web/
 ├── engineer-llm-wiki/
@@ -82,26 +79,23 @@ engineering-wiki/
 │   ├── qnx-wiki/
 │   └── qnx-wiki-records/
 └── runtime/
-    ├── config/
-    │   └── knowledge-bases.yaml
-    └── state/
-        └── runs.sqlite3
-~~~
+    ├── config/knowledge-bases.yaml
+    ├── state/runs.sqlite3
+    └── workspaces/
+```
 
-目录名和布局可以不同，实际关联由配置文件决定。Source、Wiki、Skill 和 Registry 的路径必须是相对于授权工作区根目录的路径。
+实际目录由配置文件决定。所有仓库必须位于授权工作区根目录内。
 
 ## 配置
 
-复制示例配置并按本地仓库实际情况修改：
-
-~~~bash
+```bash
 mkdir -p runtime/config
 cp engineer-wiki-web/config/knowledge-bases.example.yaml runtime/config/knowledge-bases.yaml
-~~~
+```
 
-配置结构示例：
+配置示例：
 
-~~~yaml
+```yaml
 schema_version: 1
 knowledge_bases:
   - knowledge_base_id: qnx
@@ -120,116 +114,96 @@ knowledge_bases:
         revision_selector: refs/heads/main
         source_id: null
         access: read_only
-~~~
+```
 
-配置约束：
+约束：
 
-- **knowledge_base_id** 使用小写字母、数字和连字符，并且在配置中唯一。
-- 每个 Knowledge Base 只能配置一个 Wiki 目标，必须配置固定 Skill commit 和至少一个 Source。
-- 当前 Source Adapter 仅支持 **git**，且 access 固定为 **read_only**。
-- revision_selector 支持 branch、tag 或完整 commit SHA；运行时必须解析到完整 commit SHA。推荐使用 refs/heads/branch 或 refs/tags/tag 消除歧义。
-- skill.commit_sha 必须是完整 40 位 SHA，且该 commit 已存在于本地 Skill 仓库。
-- repository 和 registry 不允许使用绝对路径或 ..。解析符号链接后仍必须位于授权工作区根目录内。
+- `knowledge_base_id` 使用小写字母、数字和连字符，且必须唯一。
+- 每个 Knowledge Base 绑定一个 Wiki、一个固定 Skill commit 和至少一个 Git Source。
+- Source 当前仅支持 Git Adapter，且只读。
+- `skill.commit_sha` 必须是本地存在的完整 40 位 SHA。
+- 所有 repository / registry 路径必须是授权工作区内的相对路径。
 - 不要在配置文件中保存 Token、SSH 私钥或其他凭据。
-- Source 在应用中始终按只读来源处理；应用不会对 Source 执行写操作。
 
 ## 启动
 
 需要 Python 3.11+、Node.js 20+ 和 Git。
 
-### 1. 启动后端
+### 1. 后端
 
-在 engineer-wiki-web 仓库根目录执行：
-
-~~~bash
+```bash
 python -m venv .venv
-
-# Linux / macOS
 source .venv/bin/activate
-
-# Windows PowerShell
-# .venv\Scripts\Activate.ps1
-
 python -m pip install -e ".[dev]"
 
-# 将工作区根目录设置为包含 engineer-wiki-web、engineer-llm-wiki、sources 和 knowledge 的目录。
 export ENGINEER_WIKI_WORKSPACE_ROOT="$(cd .. && pwd)"
 export ENGINEER_WIKI_CONFIG="runtime/config/knowledge-bases.yaml"
 
-# Windows PowerShell 示例：
-# $env:ENGINEER_WIKI_WORKSPACE_ROOT = (Resolve-Path ..).Path
-# $env:ENGINEER_WIKI_CONFIG = "runtime/config/knowledge-bases.yaml"
-
 uvicorn engineer_wiki_web.main:app --app-dir backend --reload --host 127.0.0.1 --port 8000
-~~~
+```
 
-如果配置文件缺失或格式错误，后端仍会启动；管理首页会显示配置文件位置和错误信息。
+Windows PowerShell：
 
-### 2. 启动前端
+```powershell
+.venv\Scripts\Activate.ps1
+$env:ENGINEER_WIKI_WORKSPACE_ROOT = (Resolve-Path ..).Path
+$env:ENGINEER_WIKI_CONFIG = "runtime/config/knowledge-bases.yaml"
+```
 
-另开终端，在 engineer-wiki-web/frontend 目录执行：
+### 2. 前端
 
-~~~bash
+```bash
+cd frontend
 npm install
 npm run dev
-~~~
+```
 
-浏览器打开 http://127.0.0.1:5173。Vite 开发服务器会将 /api 请求代理到 http://127.0.0.1:8000。后端 API 文档位于 http://127.0.0.1:8000/docs。
+浏览器打开 http://127.0.0.1:5173，后端 API 文档位于 http://127.0.0.1:8000/docs。
 
-## 当前 API
+### 3. 可选：启用 Web Chat
+
+Web 服务默认不启动 Query Worker。只有在管理员准备好受控的外部 JSON Adapter 后，才启动 Worker：
+
+```bash
+export ENGINEER_WIKI_WORKSPACE_ROOT="/path/to/authorized/workspace"
+python -m engineer_wiki_web.query_worker \
+  --adapter /absolute/path/to/query-adapter \
+  --external-isolation-confirmed
+```
+
+Adapter 负责调用实际 Agent / 模型并返回约定的 JSON 答案。部署方负责 Adapter 的 OS 隔离、凭据和网络策略。当前 Web 尚未内置 Codex CLI 或 TRAE CLI Adapter。
+
+## API
 
 | 方法与路径 | 用途 |
 |---|---|
-| GET /api/v1/health | 服务健康状态 |
-| GET /api/v1/knowledge-bases | Knowledge Base 列表 |
-| GET /api/v1/knowledge-bases/{knowledge_base_id} | Knowledge Base 详情与校验状态 |
-| GET /api/v1/knowledge-bases/{knowledge_base_id}/snapshot | 当前 Published Snapshot |
-| GET /api/v1/knowledge-bases/{knowledge_base_id}/pages/{page_id} | 已发布页面正文与溯源信息 |
-| GET /api/v1/knowledge-bases/{knowledge_base_id}/search | 当前快照全文搜索 |
-| GET /api/v1/knowledge-bases/{knowledge_base_id}/graph | 当前快照页面关系图 |
-| POST /api/v1/runs | 创建 Run（Query 可由独立 Worker 消费） |
-| GET /api/v1/runs/{run_id} | 查询 Run 状态 |
-| GET /api/v1/runs/{run_id}/events | 按 cursor 读取 Run 事件 |
-| POST /api/v1/runs/{run_id}/cancel | 取消排队任务或请求协作式取消 |
+| GET `/api/v1/health` | 健康状态 |
+| GET `/api/v1/knowledge-bases` | 知识库列表 |
+| GET `/api/v1/knowledge-bases/{id}/snapshot` | 当前已发布快照 |
+| GET `/api/v1/knowledge-bases/{id}/pages/{page_id}` | 页面正文和溯源信息 |
+| GET `/api/v1/knowledge-bases/{id}/search` | 全文搜索 |
+| GET `/api/v1/knowledge-bases/{id}/graph` | 页面关系图 |
+| POST `/api/v1/runs` | 创建只读 Query |
+| GET `/api/v1/runs/{run_id}` | 问答状态和结果 |
+| GET `/api/v1/runs/{run_id}/events` | 问答事件 |
+| POST `/api/v1/runs/{run_id}/cancel` | 取消问答 |
 
-Run Control Plane 将数据保存在授权工作区的 `runtime/state/runs.sqlite3`（POSIX 环境下数据库文件权限为 0600）。Query Worker 是独立、显式启动的进程；默认不启动。Run API 返回 `query_result` 和最近 Worker 心跳提示，其他操作仍仅持久化。外部 Adapter 由部署方负责隔离和凭据；详见 [Query Worker 契约](docs/query-worker.md)。
+Run API 只接受 `operation=query`。历史数据库中遗留的其他 operation 不会被新 Worker 消费；新的写入型 Run 会被 API 拒绝。
 
-## 测试与构建
+## 测试
 
-后端：
-
-~~~bash
+```bash
 python -m pip install -e ".[dev]"
 pytest
-~~~
 
-前端：
-
-~~~bash
 cd frontend
 npm install
 npm run build
-~~~
+```
 
-npm run build 会先执行 TypeScript 检查，再生成生产构建产物。
+## 文档
 
-## 环境变量
-
-| 变量 | 默认值 | 说明 |
-|---|---|---|
-| ENGINEER_WIKI_WORKSPACE_ROOT | 当前工作目录 | 授权工作区根目录；所有配置中的仓库路径都必须位于该目录内 |
-| ENGINEER_WIKI_CONFIG | runtime/config/knowledge-bases.yaml | 配置文件路径；相对路径按授权工作区根目录解析 |
-
-## 设计文档
-
-- [总体架构与接口契约](docs/architecture.md)
-- [Wiki Reader 实现契约](docs/wiki-reader.md)
-- [Published Snapshot 搜索与导航契约](docs/search-and-navigation.md)
-- [Workflow Runner 执行契约](docs/workflow-runner.md)
-- [Query Worker 与外部 Adapter](docs/query-worker.md)
-
-## 后续路线
-
-下一阶段按 [可移植 Agent Host 契约](docs/workflow-runner.md#8-agent-host-adapter-契约) 在已实现通用执行边界的基础上建立独立文件型候选工作区，优先接入 Codex CLI，验证真实 Query、Init、Ingest，再实现 Lint、人工审核与独立发布、Update；随后以 TRAE CLI 验证宿主可替换性。模型、认证与工具循环由 CLI 宿主负责，Web 不自行实现 Coding Agent。
-
-当前版本提供 Wiki-only Query 的外部 Adapter 传输链路，尚未接入真实 CLI 或完整 Agent Skill 执行，不包含 RAG、Embedding 或向量数据库。
+- [架构与产品边界](docs/architecture.md)
+- [Wiki Reader](docs/wiki-reader.md)
+- [Search 与 Graph](docs/search-and-navigation.md)
+- [Query Worker](docs/query-worker.md)
