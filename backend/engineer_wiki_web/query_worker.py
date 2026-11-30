@@ -44,48 +44,66 @@ class ExternalQueryHost:
         self.timeout = timeout
 
     def execute(self, request: dict, checkpoint: Callable[[], None]) -> dict:
-        payload = json.dumps(request, ensure_ascii=False).encode()
-        if len(payload) > MAX_REQUEST:
-            raise ValueError("Query 输入超过上限")
-        with tempfile.TemporaryDirectory(prefix="wiki-query-") as cwd, tempfile.TemporaryFile() as inp, tempfile.TemporaryFile() as out:
-            inp.write(payload)
-            inp.seek(0)
-            checkpoint()
-            with subprocess.Popen(
-                [str(self.executable)], stdin=inp, stdout=out,
-                stderr=subprocess.DEVNULL, cwd=cwd, start_new_session=True,
-                env={"PATH": os.defpath, "LANG": "C.UTF-8"},
-            ) as process:
-                deadline = time.monotonic() + self.timeout
-                try:
-                    while process.poll() is None:
-                        checkpoint()
-                        if os.fstat(out.fileno()).st_size > MAX_RESPONSE:
-                            raise ValueError("Adapter 输出超过上限")
-                        if time.monotonic() >= deadline:
-                            raise TimeoutError("Adapter 超时")
-                        time.sleep(0.2)
+        return exchange_json([str(self.executable)], request, checkpoint, self.timeout,
+                             {"PATH": os.defpath, "LANG": "C.UTF-8"})
+
+
+class HostStopUnconfirmed(RuntimeError):
+    """Do not claim a terminal outcome when host termination is unconfirmed."""
+
+
+def exchange_json(command: list[str], request: dict, checkpoint: Callable[[], None],
+                  timeout: float, env: dict[str, str]) -> dict:
+    payload = json.dumps(request, ensure_ascii=False).encode()
+    if len(payload) > MAX_REQUEST:
+        raise ValueError("Query 输入超过上限")
+    with tempfile.TemporaryDirectory(prefix="wiki-query-") as cwd, tempfile.TemporaryFile() as inp, tempfile.TemporaryFile() as out:
+        inp.write(payload)
+        inp.seek(0)
+        checkpoint()
+        with subprocess.Popen(
+            command, stdin=inp, stdout=out,
+            stderr=subprocess.DEVNULL, cwd=cwd, start_new_session=True,
+            env=env,
+        ) as process:
+            deadline = time.monotonic() + timeout
+            try:
+                while process.poll() is None:
                     checkpoint()
-                    if process.returncode != 0:
-                        raise RuntimeError("Adapter 执行失败")
-                finally:
-                    # Stop remaining processes in the adapter group. This is not
-                    # proof that a hostile descendant cannot escape the group.
-                    try:
-                        os.killpg(process.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
-                    process.wait()
-            out.seek(0)
-            raw = out.read(MAX_RESPONSE + 1)
-            if len(raw) > MAX_RESPONSE:
-                raise ValueError("Adapter 输出超过上限")
-            return json.loads(raw)
+                    if os.fstat(out.fileno()).st_size > MAX_RESPONSE:
+                        raise ValueError("Adapter 输出超过上限")
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError("Adapter 超时")
+                    time.sleep(0.2)
+                checkpoint()
+                if process.returncode != 0:
+                    raise RuntimeError("Adapter 执行失败")
+            finally:
+                # Stop remaining processes in the adapter group. This is not
+                # proof that a hostile descendant cannot escape the group.
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                process.wait()
+        out.seek(0)
+        raw = out.read(MAX_RESPONSE + 1)
+        if len(raw) > MAX_RESPONSE:
+            raise ValueError("Adapter 输出超过上限")
+        return json.loads(raw)
 
 
 def _read_skill(root: Path, sha: str) -> dict[str, str]:
     result = {}
-    for path in ("SKILL.md", "skills/wiki-query/SKILL.md"):
+    paths = ["SKILL.md", "skills/wiki-query/SKILL.md"]
+    entries = subprocess.check_output(
+        ["git", "-C", str(root), "ls-tree", "-r", "-z", "--name-only", sha, "--", "docs", "profiles"],
+        timeout=15,
+    ).decode("utf-8").split("\\0")
+    paths.extend(path for path in entries if path.endswith(".md"))
+    if len(paths) > 128:
+        raise ValueError("Skill 引用文件数量超过限制")
+    for path in paths:
         spec = f"{sha}:{path}"
         size = int(subprocess.check_output(
             ["git", "-C", str(root), "cat-file", "-s", spec], timeout=15
@@ -166,6 +184,9 @@ class QueryWorker:
                 raise ValueError("Published Snapshot 已变化")
             result = bind_answer(raw, snapshot, plan["skill_commit_sha"])
             return self.store.complete_query(run_id, self.worker_id, result.model_dump())
+        except HostStopUnconfirmed:
+            # Keep the Run nonterminal until lease recovery; never certify a stop.
+            raise
         except QueryCancelled:
             try:
                 return self.store.acknowledge_cancel(run_id, self.worker_id)
@@ -184,17 +205,31 @@ class QueryWorker:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Opt-in Wiki-only Query worker")
-    parser.add_argument("--adapter", type=Path, required=True,
-                        help="operator-supplied isolated JSON adapter executable")
+    hosts = parser.add_mutually_exclusive_group(required=True)
+    hosts.add_argument("--adapter", type=Path,
+                       help="operator-supplied isolated JSON adapter executable")
+    hosts.add_argument("--model-image", help="local immutable Docker image ID (sha256:...)")
+    parser.add_argument("--model-network", help="operator-provisioned Docker bridge network")
+    parser.add_argument("--docker-socket", default="/var/run/docker.sock",
+                        help="local Docker Unix socket path")
     parser.add_argument("--timeout", type=float, default=300)
     parser.add_argument("--once", action="store_true")
     parser.add_argument("--external-isolation-confirmed", action="store_true",
                         help="operator confirmation, not a sandbox verification")
     args = parser.parse_args()
-    if not args.external_isolation_confirmed:
-        parser.error("必须先确认外部 Adapter 的隔离和信任边界")
+    if args.adapter:
+        if not args.external_isolation_confirmed:
+            parser.error("必须先确认外部 Adapter 的隔离和信任边界")
+        if args.model_network:
+            parser.error("--model-network 仅用于 --model-image")
+        host = ExternalQueryHost(args.adapter, args.timeout)
+    else:
+        if not args.model_network:
+            parser.error("--model-image 需要 --model-network")
+        from .container_query_host import ContainerQueryHost
+        host = ContainerQueryHost(args.model_image, args.model_network, args.docker_socket,
+                                  args.timeout)
     settings = Settings.from_env()
-    host = ExternalQueryHost(args.adapter, args.timeout)
     store = RunStore.for_workspace(settings.workspace_root)
     worker_id = "query-" + uuid.uuid4().hex
     worker = QueryWorker(settings.workspace_root, store, host, worker_id)
