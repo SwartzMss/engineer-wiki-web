@@ -157,6 +157,47 @@ Adapter 必须验证实际加载的 Skill 版本与配置 commit 一致。若宿
 
 Runner 不暴露通用 `execute(command)` 接口。具体 CLI / SDK 的参数拼装、输出解析和进程管理只能存在于 Adapter 内部，并通过固定参数映射完成。
 
+### 8.1 宿主选型与能力边界
+
+Model Provider 是模型服务（如 vLLM / OpenAI-compatible API）；Agent Host 是负责工具调用、上下文、文件操作与 Skill 执行的运行时（如现有 Model Query Adapter、Codex CLI、TRAE CLI）。二者不是同一抽象。Web 不负责实现通用 Coding Agent，也不强制任一模型服务或 CLI。
+
+| Adapter | 当前状态 | MVP 路径 |
+| --- | --- | --- |
+| 内置 OpenAI-compatible Model Query Adapter | 已实现有限工具 Query，真实模型待验收 | 保留为只读问答及仅有模型 API 的部署选项 |
+| Codex CLI | 未接入 | 首选完整文件型 Skill Runtime POC，使用非交互 exec |
+| TRAE CLI 2.0（traecli） | 未接入 | 第二个完整文件型 Skill Runtime POC，验证对应部署版本 |
+| External JSON Adapter | 已实现 Query 传输 | 保留部署方扩展入口；不等同于通用写入执行契约 |
+
+Codex CLI 与 TRAE CLI 2.0 均提供非交互执行、JSONL 事件及最终结果文件/JSON Schema 约束；参考 [Codex non-interactive mode](https://developers.openai.com/codex/noninteractive) 与 [TRAE CLI 命令行参数](https://docs.trae.cn/cli_command-line-parameters)。TRAE 2.0 还提供 [ACP](https://docs.trae.cn/cli_agent-client-protocol)，Codex 提供 [SDK / app-server](https://developers.openai.com/blog/codex-as-a-platform)。MVP 优先使用一次性非交互命令，不引入长期协议服务。CLI 的会话恢复、组织登录、实际模型端点、技能发现、沙箱兼容性和输出事件格式必须按实际安装版本单独验收，不能仅凭参数相似认定互换。TRAE CLI 2.0 与开源 trae-agent、TRAE CLI 1.0 不视为同一实现。
+
+### 8.2 最小可移植执行契约
+
+沿用第 8 节的逻辑能力，不要求 MVP 引入新的插件框架或立即实现全部 session API。实现第一个文件型宿主时，将公共运行逻辑提取到 Worker，把命令行参数、配置目录、认证及事件解析留在各 Adapter。部署方选择固定宿主及版本；前端只能选择已登记的宿主 ID（如后续开放选择），不能提供 executable、CLI flags、模型 URL、环境变量或任意路径。
+
+Run 在执行前持久化宿主 ID、已验证版本、支持的 operation 与 workspace plan；宿主能力不足时不消费该 operation，或显式 BLOCKED，不自动降级为其他宿主。一次 Run 的宿主身份、Skill commit、Source revisions 和 Wiki 基线固定；原始输出不是治理结果。
+
+统一输入至少含 run_id、operation、由服务端映射的 skill_id、结构化用户输入、固定 Skill 及各来源/目标版本、已授权的工作区角色与相对引用。统一返回 execution outcome、经验证的产物引用、可选宿主 session ID 和终止确认；Query 保留现有 query_result 契约，写入型执行返回候选产物而非发布。标准 Run Event 是有界、脱敏的运行状态与摘要，不默认向浏览器转发完整 CLI 工具输出、模型推理、源码或凭据。CLI 退出码与最终 JSON 仅证明宿主执行状态，不能替代上游 Lint、候选校验、人工决策或 Publication。
+
+不把已实现的 QueryHost.execute(dict, checkpoint) 生硬扩展为通用文件写入接口：Wiki-only 传输与文件型执行可以有独立 Adapter 实现，但共享 Run 生命周期、版本绑定、能力检查和产物回收边界。
+
+### 8.3 CLI 工作区与 Skill 加载
+
+目前 linked Git worktree 的 .git 元数据指向原仓库的 common git directory；不得直接将可写 linked worktree 及 common git directory 暴露给 CLI。文件型宿主需要独立的候选 Git checkout（可用经验证的独立 clone/bundle），不共享原仓库对象存储的可写引用、远端凭据或宿主配置。由 Worker 创建/核验，宿主只看到必要的容器内路径：
+
+- 固定版本 Source 与 Skill：只读，包含所需 Git 定位能力；限制为显式授权来源与版本。
+- Query：只暴露 Reader 已验证的页面/证据视图；不能直接暴露包含未发布页面的完整 Wiki checkout。
+- Init/Ingest/Update：仅候选 Wiki、必要候选 Registry 和本 Run 的输出目录可写。生产 Wiki/Registry、Run Store、其他 Run、宿主 HOME 和 Docker socket 不可访问。Registry 写入范围必须符合具体 Skill 阶段。
+- Skill 从固定 checkout 显式加载根入口及对应 `skills/wiki-*/SKILL.md`，保留 `docs/`、`profiles/`、`references/` 等相对结构与脚本依赖；不能回落到用户全局安装的同名 Skill。用真实宿主 POC 验证加载与文件访问，不预设所有 CLI 的发现目录相同。
+
+CLI 自身的权限模式是纵深防御，外部 OS 隔离仍为执行前提。模型凭据、批准的网络目的地和 CLI 配置由部署方注入；不得将 Source 发送到未经组织批准的服务。不得自动运行安装、更新或授权命令，也不得在同一 Run 过程中切换宿主。取消/超时必须确认本地宿主终止；无法确认则保留中断状态和候选。
+
+### 8.4 实施顺序与验收
+
+1. 文件型执行工作区与产物回收：先用可信假宿主验证角色隔离、固定 Git 版本、产物归属、写入锁、禁止发布及失败保留。
+2. Codex CLI 或部署方实际可用的 TRAE CLI 2.0：固定版本非交互 POC，验证 Skill 依赖、结构化结果、事件、终止与实际模型/认证。不得因只使用模拟进程而标为真实 CLI 已验收。
+3. 在已验收宿主上执行 wiki-init → wiki-ingest，仅候选；再实现 wiki-lint 同上下文语义审核与独立人工发布。Lint 必须在同一调用/上下文中完成上游要求的两个阶段，不能用两个独立 exec 代替。
+4. 第二个 CLI 复用相同工作区和治理契约，仅实现宿主差异；两个宿主通过相同的任务和产物验收测试。ACP、SDK/app-server 与长期会话管理按实际需求后置。
+
 ## 9. 取消、超时与中断恢复
 
 - 取消是协作式请求，不代表回滚已经发生的文件或 Git 操作。
