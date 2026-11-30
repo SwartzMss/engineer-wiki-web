@@ -397,3 +397,16 @@ h1 { margin: 0; font-size: 30px; letter-spacing: -1px; color: #1a2940; font-weig
 }
 
 .reader-empty-warnings { max-width: 100%; margin-top: 16px; text-align: left; }
+
+
+/* Query Run panel */
+.reader-query-panel { margin: 12px; padding: 12px; border: 1px solid #d4dce6; border-radius: 8px; min-width: 0; }
+.reader-query-panel summary { cursor: pointer; font-weight: 600; font-size: 13px; }
+.reader-query-panel form { display: grid; gap: 8px; margin-top: 12px; }
+.reader-query-panel label, .reader-query-panel p, .reader-query-panel small { font-size: 12px; overflow-wrap: anywhere; }
+.reader-query-panel textarea { width: 100%; box-sizing: border-box; resize: vertical; padding: 8px; font: inherit; color: inherit; background: transparent; border: 1px solid #d4dce6; border-radius: 5px; }
+.reader-query-panel button { cursor: pointer; padding: 6px; border: 1px solid #d4dce6; border-radius: 5px; background: transparent; color: inherit; text-align: left; overflow-wrap: anywhere; }
+.reader-query-panel button:disabled { cursor: not-allowed; opacity: .55; }
+.reader-query-answer { white-space: pre-wrap; overflow-wrap: anywhere; margin: 10px 0; font-size: 13px; line-height: 1.6; }
+.reader-query-citations { list-style: none; padding: 0; display: grid; gap: 4px; }
+.reader-query-citations button { max-width: 100%; }
