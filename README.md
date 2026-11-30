@@ -230,6 +230,6 @@ npm run build 会先执行 TypeScript 检查，再生成生产构建产物。
 
 ## 后续路线
 
-下一阶段在目标环境验证内置模型 Adapter 的真实 Query、模型工具调用和网络策略，再逐步实现 Source 辅助查询、完整 Skill Runtime、Ingest、Update、Lint、人工审核及独立发布。
+下一阶段在目标环境验证内置模型 Adapter 的真实 Query，并按 [可移植 Agent Host 契约](docs/workflow-runner.md#8-agent-host-adapter-契约) 建立独立文件型候选工作区，接入 Codex CLI 或实际可用的 TRAE CLI 2.0，再实现 Init、Ingest、Lint、人工审核与独立发布、Update。内置模型 API Adapter 保留为可选 Wiki-only Query 路径；不强制将写入工作流绑定至它。
 
 当前版本提供 Wiki-only Query 的模型调用与容器执行链路，尚未验证真实模型端点或完整 Agent Skill 执行，不包含 RAG、Embedding 或向量数据库。
