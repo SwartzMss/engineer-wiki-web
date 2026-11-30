@@ -15,6 +15,7 @@ Web 负责知识库配置、已发布知识的阅读与检索，以及后续工�
 - **全文搜索**：基于 SQLite FTS5 trigram 建立快照绑定索引；不支持 trigram 的 SQLite 环境回退到字面子串扫描。
 - **页面关系图**：基于 Markdown CommonMark AST 提取内部页面链接，支持入链、出链、双向和有界深度导航。
 - **Run Control Plane**：基于 SQLite 持久化 Run，支持幂等创建、事件游标、状态查询和取消。
+- **Agent Worker**：共用任务领取、能力过滤、固定宿主/Skill/Workspace 绑定、执行事件、租约与取消；目前仅启用 Query Handler，候选写入仍禁止。
 - **Query Worker / Web 问答入口**：独立 Worker 可消费 Wiki-only Query，调用管理员提供的外部 JSON Adapter，保存绑定快照的答案和引用。尚无内置 CLI 宿主。
 - **Workspace Manager**：按 Run 创建固定 commit 的隔离 Git Worktree；Source / Skill 以只读权限位准备，Wiki / Registry 候选独立可写，并通过 Run manifest 管理清理。
 - **安全与一致性**：Reader、搜索和图谱共用 Published Snapshot；Markdown 不启用原始 HTML，并经过 sanitize 过滤。
@@ -229,6 +230,6 @@ npm run build 会先执行 TypeScript 检查，再生成生产构建产物。
 
 ## 后续路线
 
-下一阶段按 [可移植 Agent Host 契约](docs/workflow-runner.md#8-agent-host-adapter-契约) 实现通用执行边界和独立文件型候选工作区，优先接入 Codex CLI，验证真实 Query、Init、Ingest，再实现 Lint、人工审核与独立发布、Update；随后以 TRAE CLI 验证宿主可替换性。模型、认证与工具循环由 CLI 宿主负责，Web 不自行实现 Coding Agent。
+下一阶段按 [可移植 Agent Host 契约](docs/workflow-runner.md#8-agent-host-adapter-契约) 在已实现通用执行边界的基础上建立独立文件型候选工作区，优先接入 Codex CLI，验证真实 Query、Init、Ingest，再实现 Lint、人工审核与独立发布、Update；随后以 TRAE CLI 验证宿主可替换性。模型、认证与工具循环由 CLI 宿主负责，Web 不自行实现 Coding Agent。
 
 当前版本提供 Wiki-only Query 的外部 Adapter 传输链路，尚未接入真实 CLI 或完整 Agent Skill 执行，不包含 RAG、Embedding 或向量数据库。
