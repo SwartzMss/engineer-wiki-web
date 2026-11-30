@@ -240,29 +240,6 @@ def get_published_page(knowledge_base_id: str, page_id: str) -> dict:
         raise _reader_error(error) from error
 
 
-def _validate_run_source_bindings(request: RunCreateRequest, knowledge_base) -> None:
-    configured = {source.source_binding_id for source in knowledge_base.sources}
-    selected: set[str] = set()
-    if request.operation == "init":
-        selected = set(request.input.source_binding_ids or configured)
-    elif request.operation == "query":
-        selected = set(request.input.source_binding_ids or [])
-    elif request.operation in {"ingest", "update"}:
-        selected = {
-            item.source_binding_id for item in (request.input.source_scope or [])
-        }
-
-    unknown = sorted(selected - configured)
-    if unknown:
-        raise HTTPException(
-            status_code=422,
-            detail={
-                "code": "INVALID_RUN_INPUT",
-                "message": f"Source Binding 不属于该 Knowledge Base：{', '.join(unknown)}",
-            },
-        )
-
-
 def _load_run_store(settings: Settings) -> RunStore:
     try:
         return RunStore.for_workspace(settings.workspace_root)
@@ -302,7 +279,7 @@ def _run_store_http_error(error: Exception) -> HTTPException:
 
 
 _RUNNER_NOT_CONNECTED_MESSAGE = (
-    "任务已持久化；仅外部配置的 Query Worker 可消费 Query，其他操作尚未接入。"
+    "问题已保存；管理员启动 Query Worker 后即可执行。"
 )
 
 
@@ -321,7 +298,6 @@ def create_run(request: RunCreateRequest) -> dict:
             }
 
         settings, knowledge_base = _load_reader_knowledge_base(request.knowledge_base_id)
-        _validate_run_source_bindings(request, knowledge_base)
         run, created = store.create_run(
             request,
             config_snapshot=knowledge_base.model_dump(mode="json"),
