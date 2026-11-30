@@ -1,6 +1,6 @@
 # Workflow Runner 执行契约
 
-> 文档状态：执行架构设计基线；Run Control Plane 已实现，Workspace Manager 与内部准备生命周期已实现，Agent Host 和 Skill 执行尚未实现  
+> 文档状态：执行架构设计基线；Run Control Plane 已实现，Workspace Manager 与内部准备生命周期已实现，Wiki-only Query 外部 Adapter 传输链路已实现，真实 Agent Host 和完整 Skill 执行尚未验证  
 > 适用范围：本地 Engineer Wiki Web、多个 Knowledge Base、固定版本 Engineer LLM Wiki Skills  
 > 上游规范：[Engineer LLM Wiki](https://github.com/SwartzMss/engineer-llm-wiki)
 
@@ -181,13 +181,13 @@ Run Store 必须在启动外部执行前持久化任务和幂等信息，并持�
 
 ### 11.1 已实现：Run Control Plane
 
-- SQLite Run Store 位于授权工作区的 `runtime/state/runs.sqlite3`，使用 schema version 2（自动迁移 version 1）；POSIX 环境下数据库文件权限限制为 0600；不支持的版本或不完整数据库结构会失败关闭。
+- SQLite Run Store 位于授权工作区的 `runtime/state/runs.sqlite3`，使用 schema version 3（自动迁移 version 1/2）；POSIX 环境下数据库文件权限限制为 0600；不支持的版本或不完整数据库结构会失败关闭。
 - `POST /api/v1/runs` 校验 operation-specific input、Knowledge Base 存在性和 Source Binding 引用，并保存请求及提交时的 Knowledge Base 配置快照。
 - 同一 Knowledge Base 下，相同幂等键和请求摘要返回原 Run；相同幂等键对应不同请求时返回 `IDEMPOTENCY_CONFLICT`。
 - `GET /api/v1/runs/{run_id}` 查询 Run；事件接口使用每个 Run 独立的递增 cursor 和 limit 分页。
 - queued Run 可立即取消；starting / running Run 只记录 `cancel_requested`，必须由持有有效执行租约的 Runner 在安全检查点确认。
 - Store 内部已提供 claim、heartbeat、progress、complete、fail、cancel acknowledgement 和过期租约中断标记能力，供后续 Runner 接入。
-- **当前没有 Worker 消费队列，也没有 Agent Host**。新建 Run 保持 `queued / awaiting_runner`，API 明确返回 `runner_available: false`，不得将其描述为已经开始执行。
+- **默认不启动 Worker。** 独立 Query Worker 可消费 Query；其他操作保持 `queued / awaiting_runner`。`runner_available` 对 Query 反映近期 Worker 心跳，不证明真实模型宿主就绪。
 
 ### 11.2 已实现：Workspace Manager 基础模块
 
@@ -220,4 +220,9 @@ Run Store 必须在启动外部执行前持久化任务和幂等信息，并持�
 
 ## Workspace 准备生命周期
 
-内部调用 `WorkspaceLifecycle.claim_and_prepare()`：claim 后使用提交时配置解析版本，Query 必须通过 Published Snapshot 校验；SQLite 先登记准备计划，再创建 Worktree，成功标记 ready（Run 仍为 starting）。重复 claim 不会重新准备。同一 Run 已登记的 preparing / ready 状态不自动重试。`inspect()` 对照数据库、manifest、Git 身份及固定 HEAD 检查恢复元数据，不恢复 Agent 会话。仅允许显式清理已结束且已确认无活动宿主的 Query 工作区；写入候选、中断和不完整清理保留供人工核对。当前未实现自动调度、跨任务写入锁或冻结候选 Lint，不可用于真实 Agent 执行。
+内部调用 `WorkspaceLifecycle.claim_and_prepare()`：claim 后使用提交时配置解析版本，Query 必须通过 Published Snapshot 校验；SQLite 先登记准备计划，再创建 Worktree，成功标记 ready（Run 仍为 starting）。重复 claim 不会重新准备。同一 Run 已登记的 preparing / ready 状态不自动重试。`inspect()` 对照数据库、manifest、Git 身份及固定 HEAD 检查恢复元数据，不恢复 Agent 会话。仅允许显式清理已结束且已确认无活动宿主的 Query 工作区；写入候选、中断和不完整清理保留供人工核对。当前仅实现 Query 独立调度，不支持跨任务写入锁或冻结候选 Lint；未完成真实 Agent 和强制隔离验收前，不可用于真实 Agent 执行。
+
+
+## Query Worker 第一阶段
+
+已实现独立的 Wiki-only Query Worker、外部 JSON Adapter 协议、快照绑定结果持久化及 Web 问答入口。其执行范围、宿主限制、启动方式及验收要求见 [Query Worker 契约](query-worker.md)。完整上游 Skill 执行、实际宿主、强制隔离、Source 辅助查询和写入工作流仍待实现。
