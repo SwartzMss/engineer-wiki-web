@@ -15,16 +15,16 @@ Web 负责知识库配置、已发布知识的阅读与检索，以及后续工�
 - **全文搜索**：基于 SQLite FTS5 trigram 建立快照绑定索引；不支持 trigram 的 SQLite 环境回退到字面子串扫描。
 - **页面关系图**：基于 Markdown CommonMark AST 提取内部页面链接，支持入链、出链、双向和有界深度导航。
 - **Run Control Plane**：基于 SQLite 持久化 Run，支持幂等创建、事件游标、状态查询和取消。
-- **Query Worker / Web 问答入口**：独立 Worker 可消费 Wiki-only Query，调用管理员提供的外部 JSON Adapter，保存绑定快照的答案和引用；未内置真实模型宿主或 OS sandbox。
+- **Query Worker / Web 问答入口**：独立 Worker 可消费 Wiki-only Query，调用外部 JSON Adapter 或内置 Linux Docker Model Query Adapter，保存绑定快照的答案和引用。内置 Adapter 支持 OpenAI-compatible API，实际模型推理仍需目标环境验收。
 - **Workspace Manager**：按 Run 创建固定 commit 的隔离 Git Worktree；Source / Skill 以只读权限位准备，Wiki / Registry 候选独立可写，并通过 Run manifest 管理清理。
 - **安全与一致性**：Reader、搜索和图谱共用 Published Snapshot；Markdown 不启用原始 HTML，并经过 sanitize 过滤。
 - **自动化检查**：提供后端测试、前端 TypeScript 检查、生产构建和 GitHub Actions CI。
 
 ### 尚未实现
 
-- 完整上游 wiki-query Skill 执行、真实模型宿主和 Source 辅助查询。
+- 完整上游 wiki-query Skill Runtime、Source 辅助查询及真实模型端点验收。
 - Source 文件内容和行级预览、图片资产预览。
-- 完整 Agent Host 和强制 OS 隔离尚未实现；只有管理员显式启动 Query Worker 才消费 Query，其他操作保持 queued。
+- 写入型 Agent Host 及候选工作区 OS 隔离尚未实现；只有管理员显式启动 Query Worker 才消费 Query，其他操作保持 queued。
 - Ingest、Update、Lint 的实际 Skill 执行，以及候选 Diff、人工审核、批准和独立发布的 Web 工作流界面。
 
 ## 技术栈
@@ -191,7 +191,7 @@ npm run dev
 | GET /api/v1/runs/{run_id}/events | 按 cursor 读取 Run 事件 |
 | POST /api/v1/runs/{run_id}/cancel | 取消排队任务或请求协作式取消 |
 
-Run Control Plane 将数据保存在授权工作区的 `runtime/state/runs.sqlite3`（POSIX 环境下数据库文件权限为 0600）。Query Worker 是独立、显式启动的进程；默认不启动。Run API 返回 `query_result` 和最近 Worker 心跳提示，其他操作仍仅持久化。真实 Agent、隔离和凭据由部署方的 Adapter 负责，详见 [Query Worker 契约](docs/query-worker.md)。
+Run Control Plane 将数据保存在授权工作区的 `runtime/state/runs.sqlite3`（POSIX 环境下数据库文件权限为 0600）。Query Worker 是独立、显式启动的进程；默认不启动。Run API 返回 `query_result` 和最近 Worker 心跳提示，其他操作仍仅持久化。内置模型 Adapter 的容器隔离、模型端点配置和启动方式见 [Model Query Adapter](docs/model-query-adapter.md)；外部 Adapter 仍由部署方负责隔离和凭据。
 
 ## 测试与构建
 
@@ -226,9 +226,10 @@ npm run build 会先执行 TypeScript 检查，再生成生产构建产物。
 - [Published Snapshot 搜索与导航契约](docs/search-and-navigation.md)
 - [Workflow Runner 执行契约](docs/workflow-runner.md)
 - [Query Worker 与外部 Adapter](docs/query-worker.md)
+- [Model Query Adapter](docs/model-query-adapter.md)
 
 ## 后续路线
 
-下一阶段验证目标环境的 OS sandbox、真实 Agent Host Adapter 和完整上游 wiki-query Skill；再逐步实现 Source 辅助查询、Ingest、Update、Lint、人工审核及独立发布。
+下一阶段在目标环境验证内置模型 Adapter 的真实 Query、模型工具调用和网络策略，再逐步实现 Source 辅助查询、完整 Skill Runtime、Ingest、Update、Lint、人工审核及独立发布。
 
-当前版本提供 Wiki-only Query 的有限传输链路，尚未验证真实 Agent Skill 执行，不包含 RAG、Embedding 或向量数据库。
+当前版本提供 Wiki-only Query 的模型调用与容器执行链路，尚未验证真实模型端点或完整 Agent Skill 执行，不包含 RAG、Embedding 或向量数据库。
