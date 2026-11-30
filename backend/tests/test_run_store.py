@@ -16,20 +16,15 @@ from engineer_wiki_web.run_store import (
 def _request(
     *,
     idempotency_key: str = "request-001",
-    goal: str = "梳理启动主流程",
+    question: str = "启动主流程是什么？",
 ) -> RunCreateRequest:
     return RunCreateRequest.model_validate(
         {
             "contract_version": "1",
             "idempotency_key": idempotency_key,
             "knowledge_base_id": "demo",
-            "operation": "ingest",
-            "input": {
-                "goal": goal,
-                "source_scope": [
-                    {"source_binding_id": "demo-source", "paths": ["src/runtime/"]}
-                ],
-            },
+            "operation": "query",
+            "input": {"question": question},
         }
     )
 
@@ -53,7 +48,7 @@ def test_run_is_persisted_and_initial_event_is_created(tmp_path):
 
     assert loaded["execution_status"] == "queued"
     assert loaded["stage"] == "awaiting_runner"
-    assert loaded["request"]["operation"] == "ingest"
+    assert loaded["request"]["operation"] == "query"
     assert events["next_cursor"] == 1
     assert events["events"][0]["event_type"] == "run.queued"
 
@@ -77,7 +72,7 @@ def test_same_idempotency_key_with_different_payload_conflicts(tmp_path):
 
     with pytest.raises(IdempotencyConflict):
         store.create_run(
-            _request(goal="另一个任务"),
+            _request(question="另一个问题"),
             config_snapshot={"wiki": {"repository": "knowledge/wiki"}},
         )
 
@@ -180,4 +175,5 @@ def test_query_run_has_no_ai_review_phase(tmp_path):
     run, created = store.create_run(request, config_snapshot={})
 
     assert created is True
-    assert run["review"]["execution_status"] is None
+    assert "review" not in run
+    assert "agent_host" not in run
