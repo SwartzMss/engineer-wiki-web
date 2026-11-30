@@ -31,8 +31,8 @@ class WorkspaceLifecycle:
         run_id = run["run_id"]
         try:
             request, config = self.store.workspace_inputs(run_id, worker_id)
-            if request["operation"] != "query":
-                raise WorkspaceError("Web 只执行只读 Query")
+            if request["operation"] != "query" or set(request["input"]) != {"question"}:
+                raise WorkspaceError("Web 只执行不带 Source 范围的只读 Wiki Query")
             kb = KnowledgeBase.model_validate(config)
             snapshot = read_published_snapshot(kb, self.root)
             wiki = snapshot["wiki_commit_sha"]
