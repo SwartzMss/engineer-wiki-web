@@ -24,8 +24,8 @@ class WorkspaceLifecycle:
         inspect_repository(path, self.root)
         return path
 
-    def claim_and_prepare(self, worker_id: str) -> dict | None:
-        run = self.store.claim_next_run(worker_id, lease_seconds=3600)
+    def claim_and_prepare(self, worker_id: str, *, operation: str | None = None) -> dict | None:
+        run = self.store.claim_next_run(worker_id, lease_seconds=3600, operation=operation)
         if run is None:
             return None
         run_id = run["run_id"]
@@ -49,7 +49,8 @@ class WorkspaceLifecycle:
                 for key in selected
             }
             if operation == "query":
-                wiki = read_published_snapshot(kb, self.root)["wiki_commit_sha"]
+                snapshot = read_published_snapshot(kb, self.root)
+                wiki = snapshot["wiki_commit_sha"]
                 registry = None
             else:
                 wiki = resolve_commit(self._repo(kb.wiki.repository),
@@ -57,6 +58,8 @@ class WorkspaceLifecycle:
                 registry = inspect_repository(self._repo(kb.wiki.registry), self.root).head_sha
             plan = {"source_revisions": revisions, "wiki_base_commit": wiki,
                     "registry_base_commit": registry, "skill_commit_sha": kb.skill.commit_sha.lower()}
+            if operation == "query":
+                plan["snapshot_id"] = snapshot["snapshot_id"]
             self.store.reserve_workspace(run_id, worker_id, plan)
             self.manager.prepare(run_id=run_id, knowledge_base=kb, operation=operation,
                                  source_revisions=revisions, wiki_base_commit=wiki,
