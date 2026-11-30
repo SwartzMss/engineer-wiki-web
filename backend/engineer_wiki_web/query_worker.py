@@ -188,7 +188,11 @@ def main() -> None:
                         help="operator-supplied isolated JSON adapter executable")
     parser.add_argument("--timeout", type=float, default=300)
     parser.add_argument("--once", action="store_true")
+    parser.add_argument("--external-isolation-confirmed", action="store_true",
+                        help="operator confirmation, not a sandbox verification")
     args = parser.parse_args()
+    if not args.external_isolation_confirmed:
+        parser.error("必须先确认外部 Adapter 的隔离和信任边界")
     settings = Settings.from_env()
     host = ExternalQueryHost(args.adapter, args.timeout)
     store = RunStore.for_workspace(settings.workspace_root)
