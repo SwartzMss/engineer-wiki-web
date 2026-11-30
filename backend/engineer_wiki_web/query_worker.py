@@ -12,19 +12,20 @@ import uuid
 from pathlib import Path
 from typing import Callable, Protocol
 
+from .agent_contract import (AgentCancelled, ExecutionContext, ExecutionControl, ExecutionResult,
+                             HostCapabilities, HostStopUnconfirmed)
+from .agent_worker import AgentWorker
 from .models import KnowledgeBase
-from .query_contract import bind_answer
+from .query_contract import HostAnswer, bind_answer
 from .reader import load_published_snapshot_data
-from .run_store import RunStateConflict, RunStore
+from .run_store import RunStore
 from .settings import Settings
-from .workspace_lifecycle import WorkspaceLifecycle
 
 MAX_REQUEST = 4 * 1024 * 1024
 MAX_RESPONSE = 512 * 1024
 
 
-class QueryCancelled(Exception):
-    pass
+QueryCancelled = AgentCancelled
 
 
 class QueryHost(Protocol):
@@ -46,10 +47,6 @@ class ExternalQueryHost:
     def execute(self, request: dict, checkpoint: Callable[[], None]) -> dict:
         return exchange_json([str(self.executable)], request, checkpoint, self.timeout,
                              {"PATH": os.defpath, "LANG": "C.UTF-8"})
-
-
-class HostStopUnconfirmed(RuntimeError):
-    """Do not claim a terminal outcome when host termination is unconfirmed."""
 
 
 def exchange_json(command: list[str], request: dict, checkpoint: Callable[[], None],
@@ -119,91 +116,82 @@ def _read_skill(root: Path, sha: str, checkpoint: Callable[[], None] = lambda: N
     return result
 
 
-class QueryWorker:
-    def __init__(self, root: Path, store: RunStore, host: QueryHost, worker_id: str):
-        self.root = root.resolve(strict=True)
-        self.store = store
+class LegacyQueryAdapter:
+    """Bridge the existing JSON protocol; no host filesystem references are sent."""
+
+    def __init__(self, host: QueryHost):
         self.host = host
+
+    def capabilities(self) -> HostCapabilities:
+        # This identifies the transport contract, not a verified CLI version.
+        return HostCapabilities(host_id="external-json", version="contract-v1", operations=("query",))
+
+    def execute(self, context: ExecutionContext, payload: dict,
+                control: ExecutionControl) -> ExecutionResult:
+        answer = HostAnswer.model_validate(self.host.execute(payload, control.checkpoint))
+        return ExecutionResult(operation="query", outcome=answer.outcome, query=answer)
+
+
+class QueryOperation:
+    operation = "query"
+
+    def __init__(self, root: Path, store: RunStore, worker_id: str):
+        self.root = root
+        self.store = store
         self.worker_id = worker_id
-        self.lifecycle = WorkspaceLifecycle(self.root, store)
 
-    def run_once(self) -> dict | None:
-        self.store.announce_query_worker(self.worker_id)
-        self.store.interrupt_expired_leases()
-        run = self.lifecycle.claim_and_prepare(self.worker_id, operation="query")
-        if run is None or run["execution_status"] != "starting":
-            return run
-        run_id = run["run_id"]
-        next_heartbeat = 0.0
+    @staticmethod
+    def blocked(message: str) -> ExecutionResult:
+        return ExecutionResult(operation="query", outcome="BLOCKED",
+                               query=HostAnswer(outcome="BLOCKED", answer=message))
 
-        def checkpoint() -> None:
-            nonlocal next_heartbeat
-            if self.store.get_run(run_id)["execution_status"] == "cancel_requested":
-                raise QueryCancelled()
-            if time.monotonic() >= next_heartbeat:
-                self.store.heartbeat(run_id, self.worker_id, lease_seconds=30)
-                self.store.announce_query_worker(self.worker_id)
-                next_heartbeat = time.monotonic() + 5
+    def _snapshot(self, context: ExecutionContext, record: dict) -> dict:
+        kb = KnowledgeBase.model_validate(record["config"])
+        snapshot = load_published_snapshot_data(kb, self.root)
+        if (snapshot["snapshot_id"] != context.snapshot_id
+                or snapshot["wiki_commit_sha"] != context.wiki_base_commit):
+            raise ValueError("Published Snapshot 已变化，必须创建新 Run")
+        return snapshot
 
-        try:
-            record = self.lifecycle.inspect(run_id)
-            if record["state"] != "ready":
-                raise ValueError("Workspace 未准备完成")
-            plan = record["plan"]
-            kb = KnowledgeBase.model_validate(record["config"])
-            checkpoint()
-            self.store.mark_running(run_id, self.worker_id)
-            snapshot = load_published_snapshot_data(kb, self.root)
-            if (snapshot["snapshot_id"] != plan["snapshot_id"]
-                    or snapshot["wiki_commit_sha"] != plan["wiki_base_commit"]):
-                raise ValueError("Published Snapshot 已变化，必须创建新 Run")
-            # This first adapter supports Wiki-only Query. Never silently drop
-            # the user's request for explicit Source access.
-            if run["request"]["input"].get("source_binding_ids"):
-                raw = {"outcome": "BLOCKED", "answer": "当前 Adapter 仅支持已发布 Wiki，尚不支持 Source 辅助查询。"}
-            elif not snapshot["page_details"]:
-                raw = {"outcome": "BLOCKED", "answer": "当前快照没有已发布页面。"}
-            else:
-                skill = _read_skill(self.root / record["ref"] / "skill", plan["skill_commit_sha"], checkpoint)
-                request = {
-                    "contract_version": "1", "operation": "query", "mode": "wiki_only",
-                    "question": run["request"]["input"]["question"],
-                    "knowledge_base_id": kb.knowledge_base_id,
-                    "snapshot_id": snapshot["snapshot_id"],
-                    "wiki_commit_sha": snapshot["wiki_commit_sha"],
-                    "skill_commit_sha": plan["skill_commit_sha"],
-                    "skill_instructions": skill,
-                    "pages": list(snapshot["page_details"].values()),
-                }
-                if len(json.dumps(request, ensure_ascii=False).encode()) > MAX_REQUEST:
-                    raw = {"outcome": "BLOCKED", "answer": "已发布快照超过 Adapter 输入上限，尚未接入分段检索。"}
-                else:
-                    checkpoint()
-                    raw = self.host.execute(request, checkpoint)
-            checkpoint()
-            # Never return an answer against a newly changed publication set.
-            current = load_published_snapshot_data(kb, self.root)
-            if current["snapshot_id"] != plan["snapshot_id"]:
-                raise ValueError("Published Snapshot 已变化")
-            result = bind_answer(raw, snapshot, plan["skill_commit_sha"])
-            return self.store.complete_query(run_id, self.worker_id, result.model_dump())
-        except HostStopUnconfirmed:
-            # Keep the Run nonterminal until lease recovery; never certify a stop.
-            raise
-        except QueryCancelled:
-            try:
-                return self.store.acknowledge_cancel(run_id, self.worker_id)
-            except RunStateConflict:
-                pass
-        except Exception:
-            try:
-                if self.store.get_run(run_id)["execution_status"] == "cancel_requested":
-                    return self.store.acknowledge_cancel(run_id, self.worker_id)
-                return self.store.fail_run(run_id, self.worker_id, message="Query 执行失败；请检查 Adapter、固定快照与执行租约。")
-            except RunStateConflict:
-                pass
-        self.store.interrupt_expired_leases()
-        return self.store.get_run(run_id)
+    def prepare(self, context: ExecutionContext, record: dict,
+                control: ExecutionControl) -> dict | ExecutionResult:
+        snapshot = self._snapshot(context, record)
+        if context.input.source_binding_ids:
+            return self.blocked("当前 Adapter 仅支持已发布 Wiki，尚不支持 Source 辅助查询。")
+        if not snapshot["page_details"]:
+            return self.blocked("当前快照没有已发布页面。")
+        skill = _read_skill(self.root / context.workspace_ref / "skill",
+                            context.skill_commit_sha, control.checkpoint)
+        payload = {
+            "contract_version": "1", "operation": "query", "mode": "wiki_only",
+            "question": context.input.question,
+            "knowledge_base_id": context.knowledge_base_id,
+            "snapshot_id": context.snapshot_id,
+            "wiki_commit_sha": context.wiki_base_commit,
+            "skill_commit_sha": context.skill_commit_sha,
+            "skill_instructions": skill,
+            "pages": list(snapshot["page_details"].values()),
+        }
+        if len(json.dumps(payload, ensure_ascii=False).encode()) > MAX_REQUEST:
+            return self.blocked("已发布快照超过 Adapter 输入上限，尚未接入分段检索。")
+        return payload
+
+    def complete(self, context: ExecutionContext, record: dict,
+                 result: ExecutionResult, control: ExecutionControl) -> dict:
+        snapshot = self._snapshot(context, record)
+        if result.query is None:
+            raise ValueError("缺少 Query 结果")
+        bound = bind_answer(result.query.model_dump(), snapshot, context.skill_commit_sha)
+        control.checkpoint()
+        return self.store.complete_query(context.run_id, self.worker_id, bound.model_dump())
+
+
+class QueryWorker(AgentWorker):
+    """Existing Query entry point backed by the shared execution lifecycle."""
+
+    def __init__(self, root: Path, store: RunStore, host: QueryHost, worker_id: str):
+        super().__init__(root, store, LegacyQueryAdapter(host), worker_id,
+                         (QueryOperation(root.resolve(strict=True), store, worker_id),))
 
 
 def main() -> None:
@@ -233,7 +221,7 @@ def main() -> None:
         # Interrupted runs/workspaces are retained for inspection, never retried.
         pass
     finally:
-        store.withdraw_query_worker(worker_id)
+        worker.close()
 
 
 if __name__ == "__main__":

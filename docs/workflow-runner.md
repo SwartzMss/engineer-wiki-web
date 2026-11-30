@@ -1,6 +1,6 @@
 # Workflow Runner 执行契约
 
-> 文档状态：执行架构设计基线；Run Control Plane 已实现，Workspace Manager 与内部准备生命周期已实现，Wiki-only Query 外部 JSON Adapter 已实现，CLI 宿主与完整 Skill 执行尚未实现  
+> 文档状态：执行架构设计基线；Run Control Plane 已实现，Workspace Manager 与内部准备生命周期已实现，通用 Agent Worker 及 Wiki-only Query 外部 JSON Adapter 已实现，CLI 宿主与完整 Skill 执行尚未实现  
 > 适用范围：本地 Engineer Wiki Web、多个 Knowledge Base、固定版本 Engineer LLM Wiki Skills  
 > 上游规范：[Engineer LLM Wiki](https://github.com/SwartzMss/engineer-llm-wiki)
 
@@ -178,6 +178,14 @@ Run 在执行前持久化宿主 ID、已验证版本、支持的 operation 与 w
 统一输入至少含 run_id、operation、由服务端映射的 skill_id、结构化用户输入、固定 Skill 及各来源/目标版本、已授权的工作区角色与相对引用。统一返回 execution outcome、经验证的产物引用、可选宿主 session ID 和终止确认；Query 保留现有 query_result 契约，写入型执行返回候选产物而非发布。标准 Run Event 是有界、脱敏的运行状态与摘要，不默认向浏览器转发完整 CLI 工具输出、模型推理、源码或凭据。CLI 退出码与最终 JSON 仅证明宿主执行状态，不能替代上游 Lint、候选校验、人工决策或 Publication。
 
 不把已实现的 QueryHost.execute(dict, checkpoint) 生硬扩展为通用文件写入接口：Wiki-only 传输与文件型执行可以有独立 Adapter 实现，但共享 Run 生命周期、版本绑定、能力检查和产物回收边界。
+
+### 已实现的最小运行契约
+
+- `agent_contract.py`：HostCapabilities（固定宿主 ID、版本声明、operation 集合）、ExecutionContext（Run、Skill ID、输入和已固定的 Git 版本/Workspace）、ExecutionResult（Query 答案或未验证候选产物定位）、ExecutionControl（checkpoint / progress）。不接收浏览器提交的执行命令、路径或宿主配置。
+- `agent_worker.py`：复用 Run Store 和 WorkspaceLifecycle；按宿主能力与已注册 Handler 的交集原子领取 FIFO 队列，执行前将宿主声明写入现有 workspace plan。宿主版本变化时停止，不切换宿主。Run API 附加 `agent_host`（尚未绑定的任务及历史任务为 null），不增加 SQLite schema。
+- Agent Worker 负责统一租约、取消、结果 operation 校验和固定的三类 progress 事件；事件不包含原始 CLI 日志或凭据。宿主必须在返回/抛出正常错误前确认本地停止；停止无法确认时使用 HostStopUnconfirmed，停止 Worker 并保留 Run 待租约恢复。现有外部 JSON Adapter 只提供传输版本声明，不能证明真实 CLI 版本或强制隔离。
+- QueryOperation 负责已发布快照、Skill 输入及答案引用校验；LegacyQueryAdapter 保持现有 stdin/stdout JSON 格式。写入型 Handler 目前被显式拒绝，CandidateArtifact 仅为待校验的相对路径声明，未实现文件回收、写入锁、宿主 session 或发布。不得把宿主返回的 PASS 当成候选审核通过。
+- 具体 CLI 的超时与进程终止由 Adapter 实现；旧 JSON Adapter 仍受已有 `--timeout` 限制。通用 Worker 的 checkpoint 为协作式，不是能够强制终止任意 Python 宿主的安全机制。
 
 ### 8.3 CLI 工作区与 Skill 加载
 

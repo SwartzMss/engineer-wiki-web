@@ -1,6 +1,6 @@
 # Query Worker 与 Adapter
 
-本阶段接通 Web → Run Store → Query Worker → 外部 JSON Adapter → Run Store → Web 的执行和结果链路。只支持 Wiki-only Query；不是完整 wiki-query Skill 执行器，也不实现 Init、Ingest、Update、Lint 或 Publication。
+Query 通过通用 Agent Worker 和 QueryOperation Handler 接通 Web → Run Store → Worker → 外部 JSON Adapter → Run Store → Web 的执行和结果链路。只支持 Wiki-only Query；不是完整 wiki-query Skill 执行器，也不实现 Init、Ingest、Update、Lint 或 Publication。
 
 ## 启动边界
 
@@ -34,7 +34,8 @@ outcome 支持 PASS / PARTIAL / BLOCKED / FAIL；PASS 必须带页面引用，Ev
 ## 生命周期
 
 - SQLite schema 3 自动迁移 schema 1/2，保存 Query Result 和短时 Worker 心跳。
-- Worker 仅 claim query。其他 operation 继续排队，等待各自执行器。
+- Worker 仅 claim 已注册且宿主支持的 query。其他 operation 继续排队，等待隔离与各自执行器。
+- 固定宿主 ID/版本声明/能力写入 Workspace 计划，Run API 的 agent_host 返回绑定信息；外部 JSON Adapter 声明的是 contract-v1，而非已验证的 CLI 版本。
 - 固定 Snapshot ID、Wiki commit 和 Skill commit，准备工作区后再执行；租约续期、取消与超时由独立 Worker 控制。
 - Query result 与 completed 状态在同一个事务中写入。GET /api/v1/runs/{run_id} 返回 query_result。
 - runner_available 表示最近 30 秒内有 Query Worker 心跳，不证明真实模型宿主可用，也不是强制健康检查。
