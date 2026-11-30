@@ -23,7 +23,7 @@ Web 负责知识库配置、已发布知识的阅读与检索，以及后续工�
 
 - 基于上游 wiki-query Skill 的 AI 问答及 Evidence 跳转。
 - Source 文件内容和行级预览、图片资产预览。
-- Workspace Manager 已提供可调用的工作区准备 / 清理模块，但尚未接入 Run Worker；Runner Worker 和 Agent Host 尚未实现，创建的 Run 仍保持 queued。
+- 内部 WorkspaceLifecycle 已接入 Run claim、固定版本计划持久化与恢复检查；自动 Worker 调度及 Agent Host 尚未实现，新建 Run 仍保持 queued。
 - Ingest、Update、Lint 的实际 Skill 执行，以及候选 Diff、人工审核、批准和独立发布的 Web 工作流界面。
 
 ## 技术栈
@@ -190,7 +190,7 @@ npm run dev
 | GET /api/v1/runs/{run_id}/events | 按 cursor 读取 Run 事件 |
 | POST /api/v1/runs/{run_id}/cancel | 取消排队任务或请求协作式取消 |
 
-Run Control Plane 将数据保存在授权工作区的 `runtime/state/runs.sqlite3`（POSIX 环境下数据库文件权限为 0600）。当前版本尚未接入 Runner / Agent Host：新任务会保持 `queued`，API 会明确返回这一限制；排队任务可立即取消，运行中的任务取消则需要 Runner 在安全检查点确认。Workspace Manager 当前是后端内部模块，尚未由 Run Worker 自动调用。人工决策和 Publication 接口尚未实现。
+Run Control Plane 将数据保存在授权工作区的 `runtime/state/runs.sqlite3`（POSIX 环境下数据库文件权限为 0600）。当前版本尚未接入 Runner / Agent Host：新任务会保持 `queued`，API 会明确返回这一限制；排队任务可立即取消，运行中的任务取消则需要 Runner 在安全检查点确认。WorkspaceLifecycle 可由内部调用方 claim 并准备工作区，尚无自动队列消费者。人工决策和 Publication 接口尚未实现。
 
 ## 测试与构建
 
@@ -227,6 +227,6 @@ npm run build 会先执行 TypeScript 检查，再生成生产构建产物。
 
 ## 后续路线
 
-下一阶段先把 Workspace Manager 接入受控 Runner 生命周期，再验证 Agent Host Adapter；随后接入上游 wiki-query，实现带 Evidence 引用的 AI 问答，并逐步实现 Ingest、Update、Lint、人工审核和独立发布工作流。
+下一阶段补齐 Worker 调度与 OS sandbox，再验证 Agent Host Adapter；随后接入上游 wiki-query，实现带 Evidence 引用的 AI 问答，并逐步实现 Ingest、Update、Lint、人工审核和独立发布工作流。
 
 当前版本尚未执行 Agent Skill，不包含 RAG、Embedding 或向量数据库。

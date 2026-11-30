@@ -96,6 +96,7 @@ class RunStore:
             if self.database_path.exists() and not self.database_path.is_file():
                 raise RunStoreError("Run Store 数据库路径不是普通文件")
             self._initialize()
+            self._migrate_workspace()
             os.chmod(self.database_path, 0o600)
         except RunStoreError:
             raise
@@ -128,11 +129,11 @@ class RunStore:
     def _initialize(self) -> None:
         with self._connection() as connection:
             version = int(connection.execute("PRAGMA user_version").fetchone()[0])
-            if version not in {0, 1}:
+            if version not in {0, 1, 2}:
                 raise RunStoreError(
-                    f"Run Store schema 版本不受支持：{version}；当前支持版本为 1"
+                    f"Run Store schema 版本不受支持：{version}；当前支持版本为 2"
                 )
-            if version == 1:
+            if version in {1, 2}:
                 tables = {
                     row["name"]
                     for row in connection.execute(
@@ -277,6 +278,7 @@ class RunStore:
             }
         return {
             "run_id": row["run_id"],
+            "workspace": {"state": row["workspace_state"], "ref": row["workspace_ref"]},
             "knowledge_base_id": row["knowledge_base_id"],
             "operation": row["operation"],
             "request": request,
@@ -749,3 +751,76 @@ class RunStore:
                     created_at=current,
                 )
             return len(rows)
+
+    def _migrate_workspace(self) -> None:
+        with self._transaction() as connection:
+            version = connection.execute("PRAGMA user_version").fetchone()[0]
+            if version == 1:
+                connection.execute("ALTER TABLE runs ADD COLUMN workspace_state TEXT")
+                connection.execute("ALTER TABLE runs ADD COLUMN workspace_ref TEXT")
+                connection.execute("ALTER TABLE runs ADD COLUMN workspace_plan_json TEXT")
+                connection.execute("PRAGMA user_version = 2")
+            columns = {row["name"] for row in connection.execute("PRAGMA table_info(runs)")}
+            if not {"workspace_state", "workspace_ref", "workspace_plan_json"}.issubset(columns):
+                raise RunStoreError("Workspace 数据库结构不完整")
+
+    def workspace_inputs(self, run_id: str, worker_id: str) -> tuple[dict, dict]:
+        with self._transaction() as connection:
+            row = self._require_worker_lease(connection, run_id, worker_id, {"starting"})
+            return json.loads(row["request_json"]), json.loads(row["config_snapshot_json"])
+
+    def reserve_workspace(self, run_id: str, worker_id: str, plan: dict) -> None:
+        with self._transaction() as connection:
+            row = self._require_worker_lease(connection, run_id, worker_id, {"starting"})
+            if row["workspace_state"] is not None:
+                raise RunStateConflict("Workspace 已登记，禁止重复准备")
+            connection.execute(
+                "UPDATE runs SET workspace_state = 'preparing', workspace_ref = ?, workspace_plan_json = ?, updated_at = ? WHERE run_id = ?",
+                (f"runtime/workspaces/{run_id}", json.dumps(plan, sort_keys=True), _timestamp(), run_id),
+            )
+            self._append_event(connection, run_id=run_id, event_type="workspace.preparing",
+                               stage="starting", message="已持久化固定版本和 Workspace 引用。")
+
+    def mark_workspace_ready(self, run_id: str, worker_id: str) -> None:
+        with self._transaction() as connection:
+            row = self._require_worker_lease(connection, run_id, worker_id, {"starting"})
+            if row["workspace_state"] != "preparing":
+                raise RunStateConflict("Workspace 尚未登记")
+            connection.execute(
+                "UPDATE runs SET workspace_state = 'ready', updated_at = ? WHERE run_id = ?",
+                (_timestamp(), run_id),
+            )
+            self._append_event(connection, run_id=run_id, event_type="workspace.ready",
+                               stage="starting", message="固定版本 Workspace 已准备。")
+
+    def workspace_record(self, run_id: str) -> dict:
+        with self._connection() as connection:
+            row = self._get_row(connection, run_id)
+            return {
+                "state": row["workspace_state"],
+                "ref": row["workspace_ref"],
+                "plan": json.loads(row["workspace_plan_json"]) if row["workspace_plan_json"] else None,
+                "execution_status": row["execution_status"],
+                "operation": row["operation"],
+                "config": json.loads(row["config_snapshot_json"]),
+            }
+
+    def begin_workspace_cleanup(self, run_id: str) -> None:
+        with self._transaction() as connection:
+            row = self._get_row(connection, run_id)
+            if (row["operation"] != "query"
+                or row["execution_status"] not in {"completed", "cancelled", "failed"}
+                or row["workspace_state"] != "ready"):
+                raise RunStateConflict("仅允许清理已结束且已确认安全的只读 Workspace")
+            connection.execute("UPDATE runs SET workspace_state = 'cleaning', updated_at = ? WHERE run_id = ?",
+                               (_timestamp(), run_id))
+
+    def mark_workspace_cleaned(self, run_id: str) -> None:
+        with self._transaction() as connection:
+            row = self._get_row(connection, run_id)
+            if row["workspace_state"] != "cleaning":
+                raise RunStateConflict("Workspace 未进入清理状态")
+            connection.execute("UPDATE runs SET workspace_state = 'cleaned', updated_at = ? WHERE run_id = ?",
+                               (_timestamp(), run_id))
+            self._append_event(connection, run_id=run_id, event_type="workspace.cleaned",
+                               stage=row["stage"], message="只读 Workspace 已清理。")
