@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from .agent_contract import HostCapabilities
 from .git import inspect_repository, resolve_commit
 from .models import KnowledgeBase
 from .paths import resolve_workspace_path
@@ -24,8 +25,15 @@ class WorkspaceLifecycle:
         inspect_repository(path, self.root)
         return path
 
-    def claim_and_prepare(self, worker_id: str, *, operation: str | None = None) -> dict | None:
-        run = self.store.claim_next_run(worker_id, lease_seconds=3600, operation=operation)
+    def claim_and_prepare(self, worker_id: str, *, operation: str | None = None,
+                          host: HostCapabilities | None = None,
+                          operations: tuple[str, ...] | None = None) -> dict | None:
+        if host is not None:
+            requested = operations if operations is not None else ((operation,) if operation else ())
+            if not requested or not set(requested).issubset(host.operations):
+                raise ValueError("Worker operation 未获宿主能力授权")
+        run = self.store.claim_next_run(worker_id, lease_seconds=3600, operation=operation,
+                                        operations=operations)
         if run is None:
             return None
         run_id = run["run_id"]
@@ -60,6 +68,8 @@ class WorkspaceLifecycle:
                     "registry_base_commit": registry, "skill_commit_sha": kb.skill.commit_sha.lower()}
             if operation == "query":
                 plan["snapshot_id"] = snapshot["snapshot_id"]
+            if host is not None:
+                plan["agent_host"] = host.model_dump(mode="json")
             self.store.reserve_workspace(run_id, worker_id, plan)
             self.manager.prepare(run_id=run_id, knowledge_base=kb, operation=operation,
                                  source_revisions=revisions, wiki_base_commit=wiki,
