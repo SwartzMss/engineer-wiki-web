@@ -116,3 +116,25 @@ def test_v2_query_migration_preserves_runs(tmp_path):
     assert reopened.query_worker_available()
     reopened.withdraw_query_worker("test-worker")
     assert not reopened.query_worker_available()
+
+
+@pytest.mark.skipif(__import__("os").name != "posix", reason="POSIX external adapter")
+def test_external_adapter_json_transport_and_timeout(tmp_path):
+    import sys
+    from engineer_wiki_web.query_worker import ExternalQueryHost
+
+    adapter = tmp_path / "adapter"
+    adapter.write_text(
+        f"#!{sys.executable}\n"
+        "import json, sys\n"
+        "request = json.load(sys.stdin)\n"
+        "json.dump({'outcome': 'BLOCKED', 'answer': request['question']}, sys.stdout)\n",
+        encoding="utf-8",
+    )
+    adapter.chmod(0o700)
+    host = ExternalQueryHost(adapter, timeout=3)
+    assert host.execute({"question": "test"}, lambda: None)["answer"] == "test"
+
+    adapter.write_text(f"#!{sys.executable}\nimport time\ntime.sleep(60)\n", encoding="utf-8")
+    with pytest.raises(TimeoutError):
+        ExternalQueryHost(adapter, timeout=1).execute({}, lambda: None)
