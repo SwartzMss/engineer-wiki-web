@@ -128,6 +128,8 @@ class RunStore:
             connection.close()
 
     def _initialize(self) -> None:
+        # Legacy operation values remain in the SQLite constraint for existing databases;
+        # the public request model and this Worker accept Query only.
         with self._connection() as connection:
             version = int(connection.execute("PRAGMA user_version").fetchone()[0])
             if version not in {0, 1, 2, 3}:
@@ -384,7 +386,7 @@ class RunStore:
                 run_id=run_id,
                 event_type="run.queued",
                 stage="awaiting_runner",
-                message="任务已持久化，等待受支持的 Runner 接管。",
+                message="问题已保存，等待 Query Worker 接管。",
                 created_at=now,
             )
             row = self._get_row(connection, run_id)
