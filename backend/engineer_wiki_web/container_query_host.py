@@ -92,7 +92,7 @@ class ContainerQueryHost:
         flags = [
             "create", "--name", name, "--pull", "never", "--interactive",
             "--label", "engineer-wiki.component=query-adapter",
-            "--network", self.network_id, "--restart", "no",
+            "--network", self.network_id, "--restart", "no", "--ipc", "private", "--no-healthcheck",
             "--read-only", "--user", "65532:65532", "--cap-drop", "ALL",
             "--security-opt", "no-new-privileges", "--pids-limit", "64",
             "--memory", "256m", "--memory-swap", "256m", "--cpus", "1",
