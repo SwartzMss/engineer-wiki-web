@@ -1,3 +1,4 @@
+import pytest
 from fastapi.testclient import TestClient
 
 from engineer_wiki_web.main import app
