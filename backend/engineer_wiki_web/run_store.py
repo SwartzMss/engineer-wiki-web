@@ -97,6 +97,7 @@ class RunStore:
                 raise RunStoreError("Run Store 数据库路径不是普通文件")
             self._initialize()
             self._migrate_workspace()
+            self._migrate_query()
             os.chmod(self.database_path, 0o600)
         except RunStoreError:
             raise
@@ -129,11 +130,11 @@ class RunStore:
     def _initialize(self) -> None:
         with self._connection() as connection:
             version = int(connection.execute("PRAGMA user_version").fetchone()[0])
-            if version not in {0, 1, 2}:
+            if version not in {0, 1, 2, 3}:
                 raise RunStoreError(
-                    f"Run Store schema 版本不受支持：{version}；当前支持版本为 2"
+                    f"Run Store schema 版本不受支持：{version}；当前支持版本为 3"
                 )
-            if version in {1, 2}:
+            if version in {1, 2, 3}:
                 tables = {
                     row["name"]
                     for row in connection.execute(
@@ -285,6 +286,7 @@ class RunStore:
             "execution_status": row["execution_status"],
             "stage": row["stage"],
             "outcome": row["outcome"],
+            "query_result": json.loads(row["query_result_json"]) if row["query_result_json"] else None,
             "change": change,
             "review": {
                 "execution_status": row["review_execution_status"],
@@ -399,9 +401,7 @@ class RunStore:
                 run_id=run_id,
                 event_type="run.queued",
                 stage="awaiting_runner",
-                message=(
-                    "任务已持久化，等待 Runner 接管；当前版本尚未接入 Agent Host，不会执行 Skill。"
-                ),
+                message="任务已持久化，等待受支持的 Runner 接管。",
                 created_at=now,
             )
             row = self._get_row(connection, run_id)
@@ -486,7 +486,9 @@ class RunStore:
                 )
             return self._public_run(self._get_row(connection, run_id))
 
-    def claim_next_run(self, worker_id: str, *, lease_seconds: int = 30) -> dict | None:
+    def claim_next_run(self, worker_id: str, *, lease_seconds: int = 30, operation: str | None = None) -> dict | None:
+        if operation is not None and operation not in {"init", "query", "ingest", "update", "lint"}:
+            raise ValueError("operation 无效")
         if not _WORKER_ID_RE.fullmatch(worker_id):
             raise ValueError("worker_id 格式无效")
         if not 5 <= lease_seconds <= 3600:
@@ -498,10 +500,10 @@ class RunStore:
             row = connection.execute(
                 """
                 SELECT * FROM runs
-                WHERE execution_status = 'queued'
+                WHERE execution_status = 'queued' AND (? IS NULL OR operation = ?)
                 ORDER BY created_at ASC, run_id ASC
                 LIMIT 1
-                """
+                """, (operation, operation)
             ).fetchone()
             if row is None:
                 return None
@@ -824,3 +826,62 @@ class RunStore:
                                (_timestamp(), run_id))
             self._append_event(connection, run_id=run_id, event_type="workspace.cleaned",
                                stage=row["stage"], message="只读 Workspace 已清理。")
+
+
+    def _migrate_query(self) -> None:
+        with self._transaction() as connection:
+            version = connection.execute("PRAGMA user_version").fetchone()[0]
+            if version == 2:
+                connection.execute("ALTER TABLE runs ADD COLUMN query_result_json TEXT")
+                connection.execute("""CREATE TABLE query_workers (
+                    worker_id TEXT PRIMARY KEY, expires_at TEXT NOT NULL
+                )""")
+                connection.execute("PRAGMA user_version = 3")
+            columns = {row["name"] for row in connection.execute("PRAGMA table_info(runs)")}
+            tables = {row["name"] for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'")}
+            if "query_result_json" not in columns or "query_workers" not in tables:
+                raise RunStoreError("Query 数据库结构不完整")
+
+    def announce_query_worker(self, worker_id: str) -> None:
+        if not _WORKER_ID_RE.fullmatch(worker_id):
+            raise ValueError("worker_id 格式无效")
+        with self._transaction() as connection:
+            connection.execute("DELETE FROM query_workers WHERE expires_at <= ?", (_timestamp(),))
+            connection.execute(
+                "INSERT INTO query_workers(worker_id, expires_at) VALUES (?, ?) "
+                "ON CONFLICT(worker_id) DO UPDATE SET expires_at=excluded.expires_at",
+                (worker_id, _timestamp(_now() + timedelta(seconds=30))),
+            )
+
+    def withdraw_query_worker(self, worker_id: str) -> None:
+        with self._transaction() as connection:
+            connection.execute("DELETE FROM query_workers WHERE worker_id = ?", (worker_id,))
+
+    def query_worker_available(self) -> bool:
+        with self._connection() as connection:
+            return connection.execute(
+                "SELECT 1 FROM query_workers WHERE expires_at > ? LIMIT 1", (_timestamp(),)
+            ).fetchone() is not None
+
+    def complete_query(self, run_id: str, worker_id: str, result: dict) -> dict:
+        from .query_contract import QueryResult
+        validated = QueryResult.model_validate(result)
+        now = _timestamp()
+        with self._transaction() as connection:
+            row = self._require_worker_lease(connection, run_id, worker_id, {"running"})
+            if row["operation"] != "query" or row["workspace_state"] != "ready":
+                raise RunStateConflict("Query 尚未准备完成")
+            plan = json.loads(row["workspace_plan_json"])
+            if (validated.snapshot_id != plan.get("snapshot_id")
+                    or validated.wiki_commit_sha != plan.get("wiki_base_commit")):
+                raise RunStateConflict("Query 结果未绑定当前快照")
+            connection.execute(
+                """UPDATE runs SET execution_status='completed', stage='finished',
+                   outcome=?, query_result_json=?, completed_at=?, updated_at=?,
+                   lease_owner=NULL, lease_expires_at=NULL WHERE run_id=?""",
+                (validated.outcome, validated.model_dump_json(), now, now, run_id),
+            )
+            self._append_event(connection, run_id=run_id, event_type="run.completed",
+                               stage="finished", message="Query 已结束，结果与快照绑定。")
+            return self._public_run(self._get_row(connection, run_id))
