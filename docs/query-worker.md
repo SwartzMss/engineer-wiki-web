@@ -1,21 +1,21 @@
-# Query Worker 与外部 Adapter（第一阶段）
+# Query Worker 与 Adapter
 
 本阶段接通 Web → Run Store → Query Worker → 外部 JSON Adapter → Run Store → Web 的执行和结果链路。只支持 Wiki-only Query；不是完整 wiki-query Skill 执行器，也不实现 Init、Ingest、Update、Lint 或 Publication。
 
 ## 启动边界
 
-Web 服务默认不启动 Worker。管理员可以在已建立 OS 隔离的 POSIX 环境中单独启动 Worker，并指定受信任的 Adapter 包装程序：
+Web 服务默认不启动 Worker。Linux 内置模型 Adapter 见 [Model Query Adapter](model-query-adapter.md)。也可以在已建立 OS 隔离的 POSIX 环境中单独启动 Worker，并指定受信任的外部 Adapter 包装程序：
 
 ```bash
 export ENGINEER_WIKI_WORKSPACE_ROOT=/path/to/authorized/workspace
 python -m engineer_wiki_web.query_worker --adapter /absolute/path/to/isolated-query-adapter --external-isolation-confirmed
 ```
 
-`--external-isolation-confirmed` 仅记录管理员已确认外部隔离，并不是运行时安全验证；缺少此参数时拒绝启动。使用 `--once` 只尝试消费一次，`--timeout` 设置 Adapter 超时（秒）。该程序必须由部署方实现并审核；不能直接把 Codex、Claude Code 等任意 CLI 当作 JSON Adapter。当前仓库没有实际模型宿主、模型凭据管理或 OS sandbox 实现。外部程序必须自行建立强制隔离、凭据和网络策略；进程组终止、只读权限位和独立临时目录均不是安全沙箱。未完成宿主 POC 和隔离验证时，只应使用可信测试 Adapter，不应执行真实 Agent。
+`--external-isolation-confirmed` 仅记录管理员已确认外部隔离，并不是运行时安全验证；缺少此参数时拒绝启动。使用 `--once` 只尝试消费一次，`--timeout` 设置 Adapter 超时（秒）。该程序必须由部署方实现并审核；不能直接把 Codex、Claude Code 等任意 CLI 当作 JSON Adapter。这条外部 Adapter 路径不使用内置 Docker 隔离；外部程序必须自行建立强制隔离、凭据和网络策略；进程组终止、只读权限位和独立临时目录均不是安全沙箱。未完成宿主 POC 和隔离验证时，只应使用可信测试 Adapter，不应执行真实 Agent。
 
 ## 输入与输出
 
-Adapter 不接收浏览器提供的命令或路径。进程以 JSON stdin/stdout 通信，输入上限 4 MiB，输出上限 512 KiB。输入包含 contract_version=1、operation=query、mode=wiki_only、question、knowledge_base_id、snapshot_id、wiki_commit_sha、skill_commit_sha、固定版本的根 Skill 与 wiki-query Skill 指令以及 Reader 已验证的 page details。Adapter 不接收工作区的路径、Git 对象、隐藏页面或原始 Source。此有限上下文尚不足以执行完整上游 Skill 的所有引用和工具操作。
+Adapter 不接收浏览器提供的命令或路径。进程以 JSON stdin/stdout 通信，输入上限 4 MiB，输出上限 512 KiB。输入包含 contract_version=1、operation=query、mode=wiki_only、question、knowledge_base_id、snapshot_id、wiki_commit_sha、skill_commit_sha、固定版本的根 Skill、wiki-query Skill、docs/profiles 下 Markdown 规范和 Reader 已验证的 page details。Adapter 不接收工作区的路径、Git 对象、隐藏页面或原始 Source。此有限上下文尚不足以执行完整上游 Skill 的所有引用和工具操作。
 
 输出严格遵循以下结构：
 
@@ -43,4 +43,4 @@ outcome 支持 PASS / PARTIAL / BLOCKED / FAIL；PASS 必须带页面引用，Ev
 
 ## 后续验收
 
-先在目标环境运行真实宿主 POC，验证受控隔离、上游 Skill 依赖加载、会话和模型凭据、取消/停止证明；再支持有界 Source 核验、长 Wiki 分段检索，以及写入类工作流。不要将此次传输链路测试视为真实模型端到端验收。
+在目标环境运行内置或外部宿主 POC，验证真实模型调用、受控隔离、上游 Skill 依赖加载、会话和模型凭据、取消/停止证明；再支持有界 Source 核验、长 Wiki 分段检索，以及写入类工作流。不要将此次传输链路测试视为真实模型端到端验收。
