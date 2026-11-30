@@ -236,7 +236,7 @@ def test_query_cleanup_is_terminal_and_idempotent(tmp_path, monkeypatch):
     from engineer_wiki_web.workspace_lifecycle import WorkspaceLifecycle
     kb, commits = _knowledge_base(tmp_path)
     monkeypatch.setattr("engineer_wiki_web.workspace_lifecycle.read_published_snapshot",
-                        lambda *args: {"wiki_commit_sha": commits["wiki"]})
+                        lambda *args: {"wiki_commit_sha": commits["wiki"], "snapshot_id": "a" * 64})
     store = RunStore.for_workspace(tmp_path)
     run = _enqueue(store, kb, "query")
     lifecycle = WorkspaceLifecycle(tmp_path, store)
