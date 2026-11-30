@@ -177,3 +177,21 @@ def test_query_run_has_no_ai_review_phase(tmp_path):
     assert created is True
     assert "review" not in run
     assert "agent_host" not in run
+
+
+def test_worker_never_claims_legacy_knowledge_production_runs(tmp_path):
+    import sqlite3
+
+    store = RunStore(tmp_path / "runs.sqlite3")
+    legacy = _create(store)
+    with sqlite3.connect(store.database_path) as connection:
+        connection.execute(
+            "UPDATE runs SET operation = 'ingest' WHERE run_id = ?",
+            (legacy["run_id"],),
+        )
+    query = _create(store, _request(idempotency_key="query-002"))
+
+    claimed = store.claim_next_run("query-worker")
+
+    assert claimed["run_id"] == query["run_id"]
+    assert store.get_run(legacy["run_id"])["execution_status"] == "queued"
