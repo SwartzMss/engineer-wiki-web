@@ -16,6 +16,11 @@ class RunModel(BaseModel):
 class RunInput(RunModel):
     question: str = Field(min_length=1, max_length=4000)
     snapshot_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    chat_id: str | None = Field(default=None, pattern=r"^chat_[0-9a-f]{32}$")
+
+
+class ChatCreateRequest(RunModel):
+    snapshot_id: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
 class RunCreateRequest(RunModel):
