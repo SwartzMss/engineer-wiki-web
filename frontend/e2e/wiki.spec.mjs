@@ -1,0 +1,138 @@
+import { test, expect } from '@playwright/test';
+
+const kb = 'demo';
+const original = 'a'.repeat(64);
+const summary = (id, title, path) => ({
+  page_id: id, title, path, page_type: 'document', content_status: 'accepted',
+  change_id: '', source_count: 0,
+});
+const overview = summary('overview', '演示总览', 'index.md');
+const core = summary('core', '核心模块', 'modules/core.md');
+const pages = [overview, core];
+
+async function fixture(page) {
+  const state = { snapshot: original, chats: [], runs: [], reads: [] };
+  const session = (chat, after = 0) => {
+    const turns = state.runs.filter(run => run.request.input.chat_id === chat.chat_id);
+    const last = turns.at(-1);
+    const active = !!last && ['queued', 'running', 'cancel_requested'].includes(last.execution_status);
+    return { ...chat, active, can_continue: !last || last.execution_status === 'completed',
+      runner_available: true, after_turn: after, turn_count: turns.length, turns: turns.slice(after) };
+  };
+  await page.route('**/api/v1/**', async route => {
+    const url = new URL(route.request().url());
+    const path = url.pathname;
+    const method = route.request().method();
+    const send = json => route.fulfill({ json });
+    const base = '/api/v1/knowledge-bases/demo';
+    if (path === '/api/v1/knowledge-bases') return send({
+      config_status: 'loaded', config_file: 'runtime/config/knowledge-bases.yaml', errors: [],
+      knowledge_bases: [{ knowledge_base_id: kb, display_name: '演示知识库', path: 'examples/wiki',
+        validation: { status: 'ready', checks: [], error_count: 0, warning_count: 0 } }],
+    });
+    if (path === base + '/snapshot') return send({
+      knowledge_base_id: kb, display_name: '演示知识库', snapshot_id: state.snapshot,
+      page_count: 2, hidden_page_count: 0, warning_count: 0, pages, warnings: [],
+    });
+    if (path.startsWith(base + '/pages/')) {
+      const item = pages.find(p => path.endsWith('/' + p.page_id));
+      return send({ ...item, knowledge_base_id: kb, snapshot_id: state.snapshot, source_revisions: [],
+        markdown: item === overview ? '这里是演示入口。[阅读核心模块](modules/core.md)' : '启动流程：初始化后开始处理任务。' });
+    }
+    if (path === base + '/search') return send({
+      knowledge_base_id: kb, snapshot_id: state.snapshot, query: url.searchParams.get('q'),
+      total: 1, limit: 20, offset: 0, results: [{ ...core, snippet: '启动流程：初始化', matched_fields: ['body'], source_ids: [] }],
+    });
+    if (path === base + '/graph') return send({
+      knowledge_base_id: kb, snapshot_id: state.snapshot, nodes: pages,
+      edges: [{ source_page_id: 'overview', target_page_id: 'core', link_text: '核心模块', target_path: 'modules/core.md', anchor: null }],
+      warnings: [], truncated: false,
+    });
+    if (path === base + '/chats') {
+      if (method === 'GET') return send({ chats: state.chats });
+      const chat = { chat_id: 'chat-' + (state.chats.length + 1), knowledge_base_id: kb,
+        snapshot_id: route.request().postDataJSON().snapshot_id, created_at: '2026-01-01T00:00:00Z', title: '' };
+      state.chats.unshift(chat);
+      return send(session(chat));
+    }
+    if (path.startsWith('/api/v1/chats/')) {
+      const chat = state.chats.find(item => path.endsWith('/' + item.chat_id));
+      const after = Number(url.searchParams.get('after_turn') || 0);
+      state.reads.push(after);
+      return send(session(chat, after));
+    }
+    if (path === '/api/v1/runs' && method === 'POST') {
+      const request = route.request().postDataJSON();
+      const chat = state.chats.find(item => item.chat_id === request.input.chat_id);
+      const previous = state.runs.filter(run => run.request.input.chat_id === chat.chat_id);
+      const run = { run_id: 'run-' + (state.runs.length + 1), request, turn: previous.length + 1,
+        preview: '', failure_message: null, execution_status: 'queued', stage: 'queued',
+        runner_available: true, outcome: null, query_result: null };
+      state.runs.push(run);
+      if (!chat.title) chat.title = request.input.question;
+      return send(run);
+    }
+    if (path.endsWith('/cancel')) {
+      const id = path.split('/').at(-2);
+      const run = state.runs.find(item => item.run_id === id);
+      Object.assign(run, { execution_status: 'cancelled', stage: 'cancelled', preview: '' });
+      return send(run);
+    }
+    return route.fulfill({ status: 404, json: { detail: 'unexpected API: ' + path } });
+  });
+  return state;
+}
+
+async function openReader(page) {
+  await page.goto('/');
+  await page.getByRole('button', { name: /打开 Wiki Reader/ }).click();
+  await expect(page.locator('.reader-article h1')).toHaveText('演示总览');
+}
+
+test('Reader navigates Markdown links, search and graph', async ({ page }) => {
+  await fixture(page);
+  await openReader(page);
+  await page.getByRole('link', { name: '阅读核心模块' }).click();
+  await expect(page.locator('.reader-article h1')).toHaveText('核心模块');
+  await page.getByRole('button', { name: '关联页面' }).click();
+  await expect(page.getByLabel('页面关系图').getByText('1 条链接')).toBeVisible();
+  await page.getByRole('button', { name: '打开页面：演示总览' }).click();
+  await expect(page.locator('.reader-article h1')).toHaveText('演示总览');
+  await page.getByLabel('搜索知识').fill('启动流程');
+  await page.locator('.reader-search-result').click();
+  await expect(page.locator('.reader-article h1')).toHaveText('核心模块');
+});
+
+test('Chat renders Markdown, retains history, cancels follow-up and rejects stale snapshot', async ({ page }) => {
+  const state = await fixture(page);
+  await openReader(page);
+  const input = page.getByLabel('问题', { exact: true });
+  await input.fill('介绍模块');
+  await page.getByRole('button', { name: '发送', exact: true }).click();
+  await expect.poll(() => state.runs.length).toBe(1);
+  await expect(page.getByRole('button', { name: '停止生成' })).toBeVisible();
+  Object.assign(state.runs[0], {
+    execution_status: 'completed', stage: 'completed', outcome: 'PASS',
+    query_result: { outcome: 'PASS', answer: '## 模块职责\n\n**初始化**', snapshot_id: original, citations: [{ page_id: 'core' }] },
+  });
+  await expect(page.locator('.chat-markdown h2')).toHaveText('模块职责');
+  await page.locator('.reader-query-citations').getByRole('button', { name: 'core' }).click();
+  await expect(page.locator('.reader-article h1')).toHaveText('核心模块');
+  await input.fill('继续追问');
+  await page.getByRole('button', { name: '发送', exact: true }).click();
+  await expect.poll(() => state.runs.length).toBe(2);
+  await page.getByRole('button', { name: '停止生成' }).click();
+  await expect(page.getByText('已取消', { exact: true })).toBeVisible();
+  await expect.poll(() => state.reads.includes(1)).toBe(true);
+  await expect(page.locator('.chat-markdown h2')).toHaveText('模块职责');
+  await expect(input).toBeDisabled();
+  state.snapshot = 'b'.repeat(64);
+  await page.getByRole('button', { name: '重新验证快照' }).click();
+  await expect(page.getByText('Wiki 快照已变化，历史回答仅供参考，请新建会话。')).toBeVisible();
+  await expect(page.locator('.reader-query-citations').getByRole('button', { name: 'core' })).toBeDisabled();
+  await page.getByRole('button', { name: '新建会话' }).click();
+  await expect(input).toBeEnabled();
+  await page.getByLabel('历史会话').selectOption(state.chats[0].chat_id);
+  await expect(page.locator('.chat-markdown h2')).toHaveText('模块职责');
+  await expect(input).toBeDisabled();
+});

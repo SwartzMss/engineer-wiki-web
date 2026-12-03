@@ -47,3 +47,7 @@ flowchart LR
 接口见 FastAPI /docs；阅读规则见 [Reader](directory-reader.md)，索引和图谱见 [Search / Graph](search-and-navigation.md)。
 
 Web 进程按授权数据库路径及文件身份复用 RunStore，SQLite 连接仍按操作打开和关闭；首次使用或数据库替换时初始化。数据库恢复、替换或 schema 升级应停服务进行。
+
+## 数据升级
+
+SQLite 当前 schema 为 v4，支持从 v3 一次性事务迁移，保留 Chat、问题、回答和事件，移除废弃工作流列并中断不应恢复的旧执行；不修改 Wiki。v1/v2 必须先升级到 v3。配置仅接受目录字段。升级前停止后端及 Worker，备份数据库；索引可重建。

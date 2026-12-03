@@ -1,6 +1,6 @@
 # TRAE ACP 问答
 
-Web 直接使用 ACP v1 与本地 TRAE Agent 通信，不需要模型 API、外部 JSON Adapter 或 engineer-llm-wiki Skill 仓库。Python SDK 固定为 agent-client-protocol 1.1.0，与 Kestra Lite ACP 分支保持一致。
+Web 直接使用 ACP v1 与本地 TRAE Agent 通信，不需要模型 API、外部 JSON Adapter 或 engineer-llm-wiki Skill 仓库。Python SDK 固定为 agent-client-protocol 1.1.0。
 
 ## 启动
 
@@ -46,6 +46,6 @@ Worker 每 5 秒续约，租约 120 秒；读取目录和构建查询视图也�
 
 ## 验收
 
-前端 `npm test` 验证请求门控、取消和旧轮询响应的竞争、幂等重试、提交后状态更新以及 Markdown 服务端渲染（含 HTML、链接和图片安全测试）；浏览器交互与真实 Agent 的端到端测试仍需实机验证。
+前端 `npm test` 验证请求门控、取消和旧轮询响应的竞争、幂等重试、提交后状态更新以及 Markdown 服务端渲染（含 HTML、链接和图片安全测试）；Chromium 浏览器回归测试使用模拟 HTTP API，验证实际界面导航、问答、取消和快照变化；完整真实 Agent 端到端仍需按[验收清单](acceptance.md)执行。
 
 模拟 ACP Server 验证 initialize/new/prompt、消息分片、额外权限拒绝、异常停止、超时和取消；Worker 集成测试验证目录视图、引用、快照变化、只读源及清理。实际 TRAE 的启动参数、只读隔离、文件搜索、跨进程 Session 恢复和登录在 Linux / Windows 的行为仍需实机验证，不能将模拟测试视为真实 TRAE 验收。

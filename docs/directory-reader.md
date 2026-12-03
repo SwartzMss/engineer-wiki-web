@@ -12,6 +12,32 @@ knowledge_bases:
 
 path 相对于 ENGINEER_WIKI_WORKSPACE_ROOT。若工程 Wiki 产物的 Markdown 位于仓库内的 wiki/ 子目录，可直接指定 knowledge/qnx-wiki/wiki。管理员负责选择允许用户读取的最终知识目录；目录模式不执行发布审核，不证明来源元数据有效，也不自动识别任意未标注的草稿。不要直接接入含有保密内容或未授权候选的生产工作区。index.md 原样保留以供导航，不解析生产端表格或过滤其中候选摘要；管理员应提供不含未授权摘要的最终索引。
 
+## 接入示例
+
+内置演示：从 README 的工作区根目录复制配置即可读取 `engineer-wiki-web/examples/wiki`，包含两个可见页面、候选页及管理记录，适合验证过滤和导航。
+
+真实 Engineer LLM Wiki 产物（以下为路径示例，非实际业务内容）：
+
+```text
+knowledge/project-wiki/
+├── AGENTS.md
+└── wiki/
+    ├── index.md
+    ├── log.md
+    ├── _meta/
+    └── modules/overview.md
+```
+
+```yaml
+schema_version: 1
+knowledge_bases:
+  - knowledge_base_id: project
+    display_name: 项目工程知识库
+    path: knowledge/project-wiki/wiki
+```
+
+只指向最终知识页面目录，不指向生产端 Skill 仓库或包含原始源码的工作区。无需执行 ingest 或 Git 操作。页面可携带生产端 frontmatter；Web 只消费目录和可见页面，不执行发布审核。管理员先确认 index.md 不包含未授权候选摘要。
+
 ## 读取规则
 
 - 递归读取 UTF-8 Markdown（.md），以目录为根解析相对链接。无需 frontmatter；有 frontmatter 时可识别 id、title、type、content_status、change_id 和 source_revisions。无有效 ID 时使用路径摘要。

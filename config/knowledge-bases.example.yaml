@@ -1,5 +1,5 @@
 schema_version: 1
 knowledge_bases:
-  - knowledge_base_id: qnx
-    display_name: QNX 工程知识库
-    path: knowledge/qnx-wiki
+  - knowledge_base_id: demo
+    display_name: 演示工程知识库
+    path: engineer-wiki-web/examples/wiki
