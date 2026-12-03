@@ -17,7 +17,6 @@ import {
   Server,
   Settings2,
   ShieldCheck,
-  TerminalSquare,
   TriangleAlert,
 } from 'lucide-react';
 import { fetchKnowledgeBases } from './api';
@@ -164,10 +163,9 @@ export default function App() {
         <div className="sidebar-section-label">工作区</div>
         <div className="sidebar-nav-item sidebar-nav-active"><BookOpen size={17} /> 知识库总览</div>
         
-        <div className="sidebar-nav-item sidebar-nav-muted"><TerminalSquare size={17} /> 工作流任务 <span>即将开放</span></div>
         <div className="sidebar-bottom">
           <div className="local-badge"><span className="local-dot" /> 本地工作区</div>
-          <p>知识由 Engineer LLM Wiki 构建与治理，Web 负责统一浏览和管理。</p>
+          <p>浏览、搜索和对话，统一消费授权 Wiki 目录。</p>
           <a href="https://github.com/SwartzMss/engineer-llm-wiki" target="_blank" rel="noreferrer">Engineer LLM Wiki <ArrowUpRight size={13} /></a>
         </div>
       </aside>
@@ -188,7 +186,7 @@ export default function App() {
             <div>
               <div className="eyebrow"><span /> ENGINEERING KNOWLEDGE WORKSPACE</div>
               <h1>工程知识库</h1>
-              <p>统一管理工程来源与 Wiki 知识空间，让知识可追溯、可验证、可持续维护。</p>
+              <p>浏览工程知识目录，搜索相关页面，查看页面关系并按需问答。</p>
             </div>
             <div className="heading-art" aria-hidden="true">
               <div className="art-orbit orbit-one" /><div className="art-orbit orbit-two" />
@@ -273,7 +271,7 @@ export default function App() {
 
           <footer className="page-footer">
             <span>ENGINEER WIKI WEB <span className="footer-separator">/</span> LOCAL FIRST</span>
-            <span>知识内容与治理规则由 Engineer LLM Wiki 提供</span>
+            <span>只读 Wiki 知识消费工作台</span>
           </footer>
         </div>
       </main>
