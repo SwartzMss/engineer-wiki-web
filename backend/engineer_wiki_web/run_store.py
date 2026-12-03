@@ -983,3 +983,4 @@ class RunStore:
         with self._transaction() as connection:
             self._require_worker_lease(connection, run_id, worker_id, {"running"})
             connection.execute("UPDATE chat_turns SET preview=? WHERE run_id=?", (preview[:40000], run_id))
+

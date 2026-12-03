@@ -1,4 +1,4 @@
-"""Single-turn ACP v1 client for TRAE; no legacy exec or JSON adapter."""
+"""ACP v1 client with optional durable session recovery and provisional reply previews."""
 from __future__ import annotations
 
 import asyncio
@@ -100,6 +100,7 @@ class WikiClient(Client):
         kind = data.get("sessionUpdate")
         if kind == "tool_call":
             self.final_start = len(self.parts)
+            self.flush_preview(force=True)
         elif kind == "agent_message_chunk":
             block = data.get("content", {})
             if block.get("type") == "text":

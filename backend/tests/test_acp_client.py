@@ -78,3 +78,41 @@ def test_acp_cancel_before_launch(tmp_path):
         raise QueryCancelled()
     with pytest.raises(QueryCancelled):
         _run(tmp_path, "ok", checkpoint=cancel)
+
+
+def test_acp_chat_loads_same_session_without_history_replay(tmp_path):
+    script = tmp_path / "chat_agent.py"
+    agent = AGENT.replace(
+        '"agentCapabilities": {}', '"agentCapabilities": {"loadSession": True}'
+    ).replace(
+        '    elif method == "session/prompt":',
+        '''    elif method == "session/load":
+        assert msg["params"]["sessionId"] == "test-session"
+        update("test-session", "history replay")
+        send({"id": msg["id"], "result": {}})
+    elif method == "session/prompt":
+        assert msg["params"]["sessionId"] == "test-session"'''
+    )
+    script.write_text(agent, encoding="utf-8")
+    previews = []
+    def turn(expected=None):
+        return asyncio.run(run_turn(
+            [sys.executable, str(script), "ok"], workspace=str(tmp_path),
+            env=os.environ.copy(), prompt="test", checkpoint=lambda: None, timeout=10,
+            chat=True, expected_session=expected, on_preview=previews.append,
+        ))
+    output, session = turn()
+    assert session == "test-session"
+    assert turn(session) == (output, session)
+    assert previews and all("history replay" not in value for value in previews)
+
+
+def test_acp_chat_refuses_missing_load_capability(tmp_path):
+    script = tmp_path / "no_load.py"
+    script.write_text(AGENT, encoding="utf-8")
+    with pytest.raises(RuntimeError, match="session/load"):
+        asyncio.run(run_turn(
+            [sys.executable, str(script), "ok"], workspace=str(tmp_path),
+            env=os.environ.copy(), prompt="test", checkpoint=lambda: None,
+            timeout=10, chat=True,
+        ))

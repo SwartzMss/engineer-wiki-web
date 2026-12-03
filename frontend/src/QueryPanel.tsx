@@ -20,8 +20,8 @@ export default function QueryPanel({ knowledgeBaseId, snapshotId, onNavigate }: 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const retry = useRef<{ question: string; chatId: string; key: string } | null>(null);
-  const active = chat?.active ?? false;
   const current = chat?.chat_id === selected ? chat : null;
+  const active = current?.active ?? false;
   const last = current?.turns.at(-1);
   const outdated = !!current && current.snapshot_id !== snapshotId;
   const blocked = !!current && !current.active && !current.can_continue;
@@ -52,7 +52,7 @@ export default function QueryPanel({ knowledgeBaseId, snapshotId, onNavigate }: 
       try {
         const next = await fetchChat(selected, controller.signal);
         if (controller.signal.aborted) return;
-        setChat(next);
+        setChat(old => old?.chat_id === next.chat_id && old.turns.length > next.turns.length ? old : next);
         setLoading(false);
         timer = setTimeout(poll, next.active ? 600 : 2500);
       } catch (err) {
