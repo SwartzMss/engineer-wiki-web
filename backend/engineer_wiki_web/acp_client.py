@@ -152,7 +152,7 @@ async def _request(awaitable, *, checkpoint, deadline, owner, client, stderr_tas
 
 
 async def run_turn(command, *, workspace, env, prompt, checkpoint, timeout,
-                   chat=False, expected_session=None, on_preview=None):
+                   expected_session=None, on_preview=None):
     client = WikiClient(on_preview)
     deadline = time.monotonic() + timeout
     checkpoint()
@@ -173,7 +173,7 @@ async def run_turn(command, *, workspace, env, prompt, checkpoint, timeout,
         if init.protocol_version != 1:
             raise RuntimeError("TRAE 未协商 ACP v1")
         capabilities = init.model_dump(mode="json", by_alias=True).get("agentCapabilities") or {}
-        if chat and not capabilities.get("loadSession"):
+        if not capabilities.get("loadSession"):
             raise RuntimeError("TRAE ACP 不支持 session/load，不能建立可恢复会话")
         if expected_session:
             client.session_id = expected_session
@@ -197,11 +197,11 @@ async def run_turn(command, *, workspace, env, prompt, checkpoint, timeout,
         if not output:
             raise RuntimeError("ACP 未返回最终答案")
         successful = True
-        return (output, client.session_id) if chat else output
+        return output, client.session_id
     finally:
         # Chat resumes only after a clean process exit, never silently starts a new session.
         try:
-            await owner.stop(graceful=chat and successful)
+            await owner.stop(graceful=successful)
         except Exception as error:
             raise HostStopUnconfirmed("无法确认 ACP 进程树已停止") from error
         finally:

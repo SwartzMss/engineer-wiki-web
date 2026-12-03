@@ -10,12 +10,12 @@ from .settings import Settings
 from .validation import validate_knowledge_base
 from .reader import (
     ReaderError,
-    load_published_snapshot_data,
-    read_published_page,
-    read_published_snapshot,
+    load_snapshot_data,
+    read_page,
+    read_snapshot,
 )
-from .graph import GraphError, build_published_graph
-from .search import SearchError, search_published_snapshot
+from .graph import GraphError, build_graph
+from .search import SearchError, search_snapshot
 from .run_models import ChatCreateRequest, RunCreateRequest
 from .run_store import (
     IdempotencyConflict,
@@ -121,10 +121,10 @@ def _reader_error(error: ReaderError) -> HTTPException:
 
 
 @app.get("/api/v1/knowledge-bases/{knowledge_base_id}/snapshot")
-def get_published_snapshot(knowledge_base_id: str) -> dict:
+def get_snapshot(knowledge_base_id: str) -> dict:
     settings, knowledge_base = _load_reader_knowledge_base(knowledge_base_id)
     try:
-        return read_published_snapshot(knowledge_base, settings.workspace_root)
+        return read_snapshot(knowledge_base, settings.workspace_root)
     except ReaderError as error:
         raise _reader_error(error) from error
 
@@ -159,13 +159,13 @@ def search_pages(
             or any(ord(char) < 32 for char in snapshot_id)
         ):
             raise SearchError("snapshot_id 参数无效", "invalid_query")
-        snapshot = load_published_snapshot_data(knowledge_base, settings.workspace_root)
+        snapshot = load_snapshot_data(knowledge_base, settings.workspace_root)
         if snapshot_id is not None and snapshot_id != snapshot["snapshot_id"]:
             raise SearchError(
                 "Wiki 快照已变化，请刷新后重新搜索",
                 "snapshot_changed",
             )
-        return search_published_snapshot(
+        return search_snapshot(
             knowledge_base,
             settings.workspace_root,
             snapshot,
@@ -211,13 +211,13 @@ def graph_pages(
             or any(ord(char) < 32 for char in snapshot_id)
         ):
             raise GraphError("snapshot_id 参数无效", "invalid_query")
-        snapshot = load_published_snapshot_data(knowledge_base, settings.workspace_root)
+        snapshot = load_snapshot_data(knowledge_base, settings.workspace_root)
         if snapshot_id is not None and snapshot_id != snapshot["snapshot_id"]:
             raise GraphError(
-                "Published Snapshot 已变化，请刷新快照后重新获取图谱",
+                "Wiki 快照 已变化，请刷新快照后重新获取图谱",
                 "snapshot_changed",
             )
-        return build_published_graph(
+        return build_graph(
             knowledge_base,
             snapshot,
             page_id=page_id,
@@ -232,10 +232,10 @@ def graph_pages(
 
 
 @app.get("/api/v1/knowledge-bases/{knowledge_base_id}/pages/{page_id}")
-def get_published_page(knowledge_base_id: str, page_id: str) -> dict:
+def get_page(knowledge_base_id: str, page_id: str) -> dict:
     settings, knowledge_base = _load_reader_knowledge_base(knowledge_base_id)
     try:
-        return read_published_page(knowledge_base, settings.workspace_root, page_id)
+        return read_page(knowledge_base, settings.workspace_root, page_id)
     except ReaderError as error:
         raise _reader_error(error) from error
 
@@ -296,7 +296,7 @@ def list_chats(knowledge_base_id: str) -> dict:
 def create_chat(knowledge_base_id: str, request: ChatCreateRequest) -> dict:
     settings, kb = _load_reader_knowledge_base(knowledge_base_id)
     try:
-        snapshot = load_published_snapshot_data(kb, settings.workspace_root)
+        snapshot = load_snapshot_data(kb, settings.workspace_root)
         if snapshot["snapshot_id"] != request.snapshot_id:
             raise RunStateConflict("Wiki 快照已变化，请刷新", "CHAT_SNAPSHOT_CHANGED")
         return _load_run_store(settings).create_chat(knowledge_base_id, request.snapshot_id)

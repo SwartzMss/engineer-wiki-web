@@ -9,7 +9,7 @@ from engineer_wiki_web.models import KnowledgeBase
 from engineer_wiki_web.search import (
     SearchError,
     _supports_fts5_trigram,
-    search_published_snapshot,
+    search_snapshot,
 )
 
 
@@ -18,25 +18,7 @@ def _knowledge_base(knowledge_base_id: str = "demo") -> KnowledgeBase:
         {
             "knowledge_base_id": knowledge_base_id,
             "display_name": "Demo Wiki",
-            "wiki": {
-                "repository": "knowledge/wiki",
-                "target_branch": "main",
-                "registry": "knowledge/records",
-            },
-            "skill": {
-                "repository": "skills/engineer-llm-wiki",
-                "commit_sha": "a" * 40,
-            },
-            "sources": [
-                {
-                    "source_binding_id": "demo-source",
-                    "adapter": "git",
-                    "repository": "sources/demo",
-                    "revision_selector": "refs/heads/main",
-                    "source_id": "source-demo",
-                    "access": "read_only",
-                }
-            ],
+            "path": "knowledge/wiki",
         }
     )
 
@@ -46,8 +28,6 @@ def _page(
     *,
     title: str = "",
     body: str = "",
-    claim: str = "",
-    evidence: str = "",
     page_type: str = "process",
     content_status: str = "accepted",
     source_id: str = "source-demo",
@@ -60,8 +40,6 @@ def _page(
         "content_status": content_status,
         "change_id": "change-001",
         "markdown": body,
-        "claims": [{"statement": claim}] if claim else [],
-        "evidence": [{"source_name": "Demo Source", "excerpt": evidence}] if evidence else [],
         "source_revisions": [{"source_id": source_id, "revision_id": "r" * 40}],
     }
 
@@ -69,15 +47,13 @@ def _page(
 def _snapshot(pages: list[dict], snapshot_id: str = "snapshot-001") -> dict:
     return {
         "knowledge_base_id": "demo",
-        "wiki_repository_id": "wiki-repo",
         "snapshot_id": snapshot_id,
-        "wiki_commit_sha": "b" * 40,
         "page_details": {page["page_id"]: page for page in pages},
     }
 
 
 def _search(tmp_path: Path, snapshot: dict, query: str, **kwargs) -> dict:
-    return search_published_snapshot(
+    return search_snapshot(
         _knowledge_base(),
         tmp_path,
         snapshot,
@@ -86,29 +62,23 @@ def _search(tmp_path: Path, snapshot: dict, query: str, **kwargs) -> dict:
     )
 
 
-def test_search_matches_title_claim_body_and_evidence_with_field_priority(tmp_path: Path):
+def test_search_matches_title_and_body_with_field_priority(tmp_path: Path):
     snapshot = _snapshot(
         [
             _page("a-title", title="startup lifecycle"),
-            _page("b-claim", claim="startup lifecycle"),
             _page("c-body", body="startup lifecycle"),
-            _page("d-evidence", evidence="startup lifecycle"),
         ]
     )
 
     result = _search(tmp_path, snapshot, "startup")
 
-    assert result["total"] == 4
+    assert result["total"] == 2
     assert [item["page_id"] for item in result["results"]] == [
         "a-title",
-        "b-claim",
         "c-body",
-        "d-evidence",
     ]
     assert result["results"][0]["matched_fields"] == ["title"]
-    assert result["results"][1]["matched_fields"] == ["claims"]
-    assert result["results"][2]["matched_fields"] == ["body"]
-    assert result["results"][3]["matched_fields"] == ["evidence"]
+    assert result["results"][1]["matched_fields"] == ["body"]
 
 
 def test_search_supports_chinese_short_queries_and_source_filters(tmp_path: Path):
@@ -166,7 +136,7 @@ def test_search_pagination_is_stable_and_returns_bounded_snippets(tmp_path: Path
     assert len(first["results"][0]["snippet"]) <= 180
 
 
-def test_search_rebuilds_when_snapshot_changes_even_if_commit_is_same(tmp_path: Path):
+def test_search_rebuilds_when_snapshot_changes(tmp_path: Path):
     first_snapshot = _snapshot([_page("page-a", title="alpha startup")], "snapshot-one")
     second_snapshot = _snapshot([_page("page-b", title="beta shutdown")], "snapshot-two")
 
@@ -185,7 +155,7 @@ def test_search_index_is_isolated_per_knowledge_base(tmp_path: Path):
 
     other_kb = _knowledge_base("other")
     other_snapshot = {**snapshot, "knowledge_base_id": "other"}
-    search_published_snapshot(other_kb, tmp_path, other_snapshot, query="startup")
+    search_snapshot(other_kb, tmp_path, other_snapshot, query="startup")
 
     assert (tmp_path / "runtime/search-index/demo.sqlite3").is_file()
     assert (tmp_path / "runtime/search-index/other.sqlite3").is_file()

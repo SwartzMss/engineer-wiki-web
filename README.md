@@ -1,6 +1,6 @@
 # Engineer Wiki Web
 
-面向工程师的轻量级知识库 Web 应用，提供 Wiki 目录的浏览、搜索和关系导航，和 TRAE ACP 问答。
+面向工程师的轻量级知识库 Web 应用，提供 Wiki 目录浏览、全文搜索、关系图谱和 TRAE ACP 多轮对话。
 
 知识可以来自 [Engineer LLM Wiki](https://github.com/SwartzMss/engineer-llm-wiki)、人工维护或其他 Markdown 工具；Web 不参与知识生产。
 
@@ -8,12 +8,12 @@
 
 | 功能 | 说明 |
 |---|---|
-| Reader | 阅读 Markdown 页面及可选 frontmatter；Git 发布模式仍支持 Claims / Evidence |
+| Reader | 阅读 Markdown 页面、可选 frontmatter 及来源版本 |
 | Search | 全文检索 Wiki 知识，支持类型、状态和来源筛选 |
 | Graph | 查看页面间的 Markdown 链接关系 |
 | Chat | 通过 TRAE ACP 对 Wiki 按需搜索、阅读及多轮对话 |
 
-支持多个 Knowledge Base。新知识库默认只指定 Wiki 目录，无需 Git、Skill、Source 或 Registry。现有 Git 发布 Reader 暂时保留；问答统一使用 TRAE ACP。
+支持多个 Knowledge Base。每个知识库只指定 ID、名称和 Wiki 目录，无需 Git、Skill、Source 或 Registry。问答统一使用 TRAE ACP。
 
 ## 快速开始
 
@@ -80,6 +80,10 @@ python -m engineer_wiki_web.query_worker --external-isolation-confirmed
 
 无需外部 JSON Adapter 或独立模型 API。支持多轮会话、历史消息、生成中预览、取消及页面引用。TRAE 必须支持 ACP session/load。安全边界和实机验证要求见 [TRAE ACP 问答](docs/query-worker.md)。
 
+## 数据维护
+
+升级前停止后端及 Worker，并备份 runtime/state/runs.sqlite3。当前 SQLite schema 为 v4；首次启动可从 v3 事务迁移，保留 Chat、问题、回答和事件，移除废弃工作流及工作区字段，中断旧的未结束执行，不删除原始 Wiki 文件。v1/v2 须先用支持相应版本的程序升级至 v3。搜索索引自动重建。知识库配置只接受目录字段，不自动转换其他配置。
+
 ## 开发
 
 后端使用 Python / FastAPI / SQLite，前端使用 React / TypeScript / Vite。
@@ -90,6 +94,5 @@ python -m engineer_wiki_web.query_worker --external-isolation-confirmed
 
 - [架构与职责](docs/architecture.md)
 - [普通 Wiki 目录模式](docs/directory-reader.md)
-- [Git 发布 Reader（迁移阶段）](docs/wiki-reader.md)
 - [Search 与 Graph](docs/search-and-navigation.md)
 - [Query Worker](docs/query-worker.md)

@@ -12,18 +12,16 @@ import {
   ChevronRight,
   CircleAlert,
   FileText,
-  GitBranch,
-  Link2,
   Network,
   RefreshCw,
   Search,
   ShieldCheck,
 } from 'lucide-react';
-import { ApiError, fetchPublishedGraph, fetchPublishedPage, fetchPublishedSearch, fetchPublishedSnapshot } from './api';
+import { ApiError, fetchWikiGraph, fetchWikiPage, fetchWikiSearch, fetchWikiSnapshot } from './api';
 import type {
   GraphDirection,
   GraphResponse,
-  PublishedSnapshot,
+  WikiSnapshot,
   SearchResponse,
   SearchResult,
   WikiPage,
@@ -52,19 +50,6 @@ function highlightQuery(text: string, query: string): ReactNode {
 
 function shortSha(value: string): string {
   return value.slice(0, 10) + '…' + value.slice(-6);
-}
-
-function locatorText(value: unknown): string {
-  if (typeof value === 'string') return value;
-  if (!value || typeof value !== 'object') return String(value ?? '未提供');
-  const locator = value as Record<string, unknown>;
-  if (typeof locator.path === 'string') {
-    if (typeof locator.start_line === 'number' && typeof locator.end_line === 'number') {
-      return locator.path + ':' + locator.start_line + '-' + locator.end_line;
-    }
-    return locator.path;
-  }
-  return JSON.stringify(value);
 }
 
 
@@ -411,10 +396,8 @@ function PageTree({
   pages,
   selectedPageId,
   onSelect,
-  directoryMode,
 }: {
   pages: WikiPageSummary[];
-  directoryMode: boolean;
   selectedPageId: string | null;
   onSelect: (pageId: string) => void;
 }) {
@@ -422,13 +405,13 @@ function PageTree({
     const result = new Map<string, WikiPageSummary[]>();
     for (const page of pages) {
       const parts = page.path.split('/');
-      const group = parts.slice(directoryMode ? 0 : 1, -1).join('/') || '根目录';
+      const group = parts.slice(0, -1).join('/') || '根目录';
       const existing = result.get(group) ?? [];
       existing.push(page);
       result.set(group, existing);
     }
     return [...result.entries()].sort(([a], [b]) => a.localeCompare(b));
-  }, [pages, directoryMode]);
+  }, [pages]);
 
   return (
     <div className="reader-page-tree">
@@ -455,7 +438,7 @@ function PageTree({
 }
 
 export default function ReaderView({ knowledgeBaseId, displayName, onBack }: ReaderProps) {
-  const [snapshot, setSnapshot] = useState<PublishedSnapshot | null>(null);
+  const [snapshot, setSnapshot] = useState<WikiSnapshot | null>(null);
   const [page, setPage] = useState<WikiPage | null>(null);
   const [selectedPageId, setSelectedPageId] = useState<string | null>(null);
   const [snapshotLoading, setSnapshotLoading] = useState(true);
@@ -480,7 +463,7 @@ export default function ReaderView({ knowledgeBaseId, displayName, onBack }: Rea
     setSnapshotLoading(true);
     setSnapshotError(null);
     try {
-      const result = await fetchPublishedSnapshot(knowledgeBaseId, signal);
+      const result = await fetchWikiSnapshot(knowledgeBaseId, signal);
       setSnapshot(result);
       setSelectedPageId((current) =>
         current && result.pages.some((item) => item.page_id === current)
@@ -524,7 +507,7 @@ export default function ReaderView({ knowledgeBaseId, displayName, onBack }: Rea
       setSearchLoading(true);
       setSearchError(null);
       setSearchResults(null);
-      void fetchPublishedSearch(
+      void fetchWikiSearch(
         knowledgeBaseId,
         {
           query,
@@ -585,7 +568,7 @@ export default function ReaderView({ knowledgeBaseId, displayName, onBack }: Rea
     setGraphLoading(true);
     setGraphError(null);
     setGraphData(null);
-    void fetchPublishedGraph(
+    void fetchWikiGraph(
       knowledgeBaseId,
       {
         pageId: selectedPageId,
@@ -635,10 +618,10 @@ export default function ReaderView({ knowledgeBaseId, displayName, onBack }: Rea
     setPageLoading(true);
     setPageError(null);
     setPage(null);
-    void fetchPublishedPage(knowledgeBaseId, selectedPageId, controller.signal)
+    void fetchWikiPage(knowledgeBaseId, selectedPageId, controller.signal)
       .then((result) => {
         if (snapshot && result.snapshot_id !== snapshot.snapshot_id) {
-          setPageError('Published Snapshot 已变化，正在刷新快照…');
+          setPageError('Wiki 快照 已变化，正在刷新快照…');
           void loadSnapshot();
           return;
         }
@@ -736,8 +719,8 @@ export default function ReaderView({ knowledgeBaseId, displayName, onBack }: Rea
                   onChange={(event) => setSearchContentStatus(event.target.value)}
                 >
                   <option value="">全部状态</option>
-                  <option value="accepted">{snapshot?.mode === "directory" ? "来源标注已接受" : "已接受"}</option>
-                  {snapshot?.mode === "directory" && <option value="unreviewed">未标注审核状态</option>}
+                  <option value="accepted">来源标注已接受</option>
+                  <option value="unreviewed">未标注审核状态</option>
                   <option value="stale">待复核</option>
                 </select>
                 <input
@@ -768,15 +751,13 @@ export default function ReaderView({ knowledgeBaseId, displayName, onBack }: Rea
                         <span className="reader-search-result-top">
                           <strong>{highlightQuery(result.title, searchQuery)}</strong>
                           <small className={result.content_status === 'stale' ? 'is-stale' : ''}>
-                            {result.content_status === 'stale' ? '待复核' : result.content_status === 'unreviewed' ? '未标注审核状态' : snapshot?.mode === 'directory' ? '来源标注已接受' : '已接受'}
+                            {result.content_status === 'stale' ? '待复核' : result.content_status === 'unreviewed' ? '未标注审核状态' : '来源标注已接受'}
                           </small>
                         </span>
                         <span className="reader-search-result-meta">
                           {result.page_type} · {result.matched_fields.map((field) => ({
                             title: '标题',
-                            claims: 'Claims',
                             body: '正文',
-                            evidence: 'Evidence',
                           })[field]).join(' / ')} · Source: {result.source_ids.join(', ') || '无'}
                         </span>
                         <span className="reader-search-result-snippet">
@@ -798,7 +779,7 @@ export default function ReaderView({ knowledgeBaseId, displayName, onBack }: Rea
                 <span>Wiki 页面</span>
                 <strong>{snapshot.page_count}</strong>
               </div>
-              <PageTree directoryMode={snapshot.mode === 'directory'} pages={snapshot.pages} selectedPageId={selectedPageId} onSelect={handleNavigate} />
+              <PageTree pages={snapshot.pages} selectedPageId={selectedPageId} onSelect={handleNavigate} />
               {snapshot.hidden_page_count > 0 && (
                 <div className="reader-hidden-note">
                   <ShieldCheck size={14} />
@@ -841,8 +822,8 @@ export default function ReaderView({ knowledgeBaseId, displayName, onBack }: Rea
             <>
               {snapshot && (
                 <div className="snapshot-strip">
-                  <div><ShieldCheck size={14} /><span>{snapshot.mode === 'directory' ? '目录内容快照（未校验发布）' : '已验证发布快照'}</span></div>
-                  <span className="snapshot-sha" title={snapshot.wiki_commit_sha ?? snapshot.snapshot_id}>{shortSha(snapshot.wiki_commit_sha ?? snapshot.snapshot_id)}</span>
+                  <div><ShieldCheck size={14} /><span>目录内容快照（未校验发布）</span></div>
+                  <span className="snapshot-sha" title={snapshot.snapshot_id}>{shortSha(snapshot.snapshot_id)}</span>
                   <span className="snapshot-count">{snapshot.page_count} 页 · {snapshot.hidden_page_count} 页隐藏</span>
                 </div>
               )}
@@ -876,7 +857,7 @@ export default function ReaderView({ knowledgeBaseId, displayName, onBack }: Rea
                   <div className="reader-article-meta">
                     <span className="reader-page-type">{page.page_type}</span>
                     <span className={'reader-content-status ' + (page.content_status === 'stale' ? 'is-stale' : '')}>
-                      {page.content_status === 'stale' ? '内容待复核' : page.content_status === 'unreviewed' ? '未标注审核状态' : snapshot?.mode === 'directory' ? '来源标注已接受' : '已接受'}
+                      {page.content_status === 'stale' ? '内容待复核' : page.content_status === 'unreviewed' ? '未标注审核状态' : '来源标注已接受'}
                     </span>
                     {page.change_id && <span className="reader-change-id">Change · {page.change_id}</span>}
                     <button
@@ -892,45 +873,13 @@ export default function ReaderView({ knowledgeBaseId, displayName, onBack }: Rea
                   <div className="reader-page-path">{page.path}</div>
                   <MarkdownContent page={page} pages={snapshot?.pages ?? []} onNavigate={handleNavigate} />
 
-                  {page.claims.length > 0 && (
+                  {page.source_revisions.length > 0 && (
                     <section className="reader-reference-section">
-                      <div className="reader-reference-heading"><h2>关联 Claims</h2><span>{page.claims.length}</span></div>
-                      {page.claims.map((claim) => (
-                        <div className="reader-claim" key={claim.claim_id}>
-                          <div className="reader-claim-top">
-                            <strong>{claim.claim_id}</strong>
-                            <span className={'claim-status claim-' + claim.status}>{claim.status}</span>
-                          </div>
-                          <p>{claim.statement}</p>
-                          {claim.reasoning && <div className="claim-note">推理：{claim.reasoning}</div>}
-                          {claim.limitations && <div className="claim-note">限制：{claim.limitations}</div>}
-                          {claim.evidence_refs.length > 0 && (
-                            <div className="claim-evidence-links">
-                              {claim.evidence_refs.map((ref) => (
-                                <span key={ref.evidence_id}>{ref.relation} · {ref.evidence_id}</span>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      ))}
-                    </section>
-                  )}
-
-                  {page.evidence.length > 0 && (
-                    <section className="reader-reference-section">
-                      <div className="reader-reference-heading"><h2>Evidence 来源</h2><span>{page.evidence.length}</span></div>
-                      {page.evidence.map((item) => (
-                        <div className="reader-evidence" key={item.evidence_id}>
-                          <div className="reader-evidence-top">
-                            <strong><Link2 size={13} /> {item.evidence_id}</strong>
-                            <span className={'evidence-status evidence-' + item.status}>{item.status}</span>
-                          </div>
-                          <div className="reader-evidence-source">{item.source_name} <span>({item.source_id})</span></div>
-                          <div className="reader-evidence-locator">{item.locator.type} · {locatorText(item.locator.value)}</div>
-                          <div className="reader-evidence-revision">
-                            <GitBranch size={12} /> {item.revision_id}
-                          </div>
-                          {item.excerpt && <blockquote>{item.excerpt}</blockquote>}
+                      <div className="reader-reference-heading"><h2>来源版本</h2><span>{page.source_revisions.length}</span></div>
+                      {page.source_revisions.map(item => (
+                        <div key={item.source_id + ':' + item.revision_id} className="reader-evidence">
+                          <strong>{item.source_id}</strong>
+                          <div className="reader-evidence-revision">{item.revision_id}</div>
                         </div>
                       ))}
                     </section>
@@ -938,7 +887,7 @@ export default function ReaderView({ knowledgeBaseId, displayName, onBack }: Rea
 
                   <section className="reader-page-footer">
                     <span>Wiki Snapshot</span>
-                    <code>{snapshot?.wiki_commit_sha ?? snapshot?.snapshot_id}</code>
+                    <code>{snapshot?.snapshot_id}</code>
                   </section>
                 </article>
               ) : (

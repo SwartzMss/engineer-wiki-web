@@ -10,7 +10,7 @@ def _request(input_data: dict, **overrides) -> dict:
         "idempotency_key": "request-001",
         "knowledge_base_id": "demo",
         "operation": "query",
-        "input": input_data,
+        "input": {"snapshot_id": "a" * 64, "chat_id": "chat_" + "a" * 32, **input_data},
     }
     payload.update(overrides)
     return payload
@@ -23,7 +23,7 @@ def test_query_requires_a_non_empty_question():
         RunCreateRequest.model_validate(_request({"question": "   "}))
 
 
-def test_query_accepts_only_a_question():
+def test_query_accepts_chat_question():
     parsed = RunCreateRequest.model_validate(_request({"question": "启动流程是什么？"}))
     assert parsed.operation == "query"
     assert parsed.input.question == "启动流程是什么？"
@@ -50,3 +50,11 @@ def test_idempotency_key_is_bounded_and_validated():
         RunCreateRequest.model_validate(_request({"question": "test"}, idempotency_key="../escape"))
     with pytest.raises(ValidationError):
         RunCreateRequest.model_validate(_request({"question": "test"}, idempotency_key="x" * 129))
+
+
+def test_query_requires_chat_and_snapshot():
+    for field in ("chat_id", "snapshot_id"):
+        payload = _request({"question": "test"})
+        del payload["input"][field]
+        with pytest.raises(ValidationError):
+            RunCreateRequest.model_validate(payload)

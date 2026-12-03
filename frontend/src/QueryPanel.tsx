@@ -139,9 +139,9 @@ export default function QueryPanel({ knowledgeBaseId, snapshotId, onNavigate }: 
               {result ? <>
                 <div className="reader-query-answer">{result.answer}</div>
                 {result.citations.length > 0 && <ul className="reader-query-citations">
-                  {result.citations.map(citation => <li key={citation.page_id + ':' + citation.evidence_id}>
+                  {result.citations.map(citation => <li key={citation.page_id}>
                     <button type="button" disabled={result.snapshot_id !== snapshotId}
-                      onClick={() => onNavigate(citation.page_id)}>{citation.page_id}{citation.evidence_id ? ' / ' + citation.evidence_id : ''}</button>
+                      onClick={() => onNavigate(citation.page_id)}>{citation.page_id}</button>
                   </li>)}
                 </ul>}
               </> : <>

@@ -7,8 +7,6 @@ export interface ResourceCheck {
   locator: string;
   status: CheckStatus;
   message: string;
-  repository_head_sha?: string | null;
-  resolved_commit_sha?: string | null;
   access_mode?: string | null;
 }
 
@@ -19,29 +17,10 @@ export interface KnowledgeBaseValidation {
   warning_count: number;
 }
 
-export interface SourceBinding {
-  source_binding_id: string;
-  adapter: 'git';
-  repository: string;
-  revision_selector: string;
-  source_id?: string | null;
-  access: 'read_only';
-}
-
 export interface KnowledgeBase {
   knowledge_base_id: string;
   display_name: string;
-  path?: string;
-  wiki?: {
-    repository: string;
-    target_branch: string;
-    registry: string;
-  };
-  skill?: {
-    repository: string;
-    commit_sha: string;
-  };
-  sources?: SourceBinding[];
+  path: string;
   validation: KnowledgeBaseValidation;
 }
 
@@ -59,7 +38,6 @@ export interface WikiPageSummary {
   path: string;
   content_status: 'accepted' | 'stale' | 'unreviewed';
   change_id: string;
-  claim_count: number;
   source_count: number;
 }
 
@@ -69,15 +47,10 @@ export interface ReaderWarning {
   message: string;
 }
 
-export interface PublishedSnapshot {
-  mode?: 'directory' | 'published';
+export interface WikiSnapshot {
   knowledge_base_id: string;
   display_name: string;
   snapshot_id: string;
-  wiki_repository_id: string;
-  target_branch: string | null;
-  wiki_commit_sha: string | null;
-  repository_head_sha: string | null;
   page_count: number;
   hidden_page_count: number;
   warning_count: number;
@@ -85,43 +58,10 @@ export interface PublishedSnapshot {
   warnings: ReaderWarning[];
 }
 
-export interface EvidenceView {
-  evidence_id: string;
-  source_id: string;
-  source_name: string;
-  revision_id: string;
-  locator: {
-    type: string;
-    value: unknown;
-  };
-  evidence_type?: string | null;
-  status: 'valid' | 'unverified' | 'stale' | 'inaccessible' | 'conflicting' | 'redacted';
-  excerpt?: string | null;
-}
-
-export interface ClaimEvidenceRef {
-  evidence_id: string;
-  relation: 'supports' | 'contradicts' | 'qualifies';
-}
-
-export interface ClaimView {
-  claim_id: string;
-  statement: string;
-  scope_type?: string | null;
-  scope_id?: string | null;
-  status: 'verified' | 'inferred' | 'unknown' | 'stale' | 'contradicted';
-  reasoning?: string | null;
-  limitations?: string | null;
-  evidence_refs: ClaimEvidenceRef[];
-}
-
 export interface WikiPage extends WikiPageSummary {
   knowledge_base_id: string;
   snapshot_id: string;
-  wiki_commit_sha: string | null;
   markdown: string;
-  claims: ClaimView[];
-  evidence: EvidenceView[];
   source_revisions: Array<{ source_id: string; revision_id: string }>;
 }
 
@@ -134,14 +74,13 @@ export interface SearchResult {
   content_status: 'accepted' | 'stale' | 'unreviewed';
   change_id: string;
   snippet: string;
-  matched_fields: Array<'title' | 'claims' | 'body' | 'evidence'>;
+  matched_fields: Array<'title' | 'body'>;
   source_ids: string[];
 }
 
 export interface SearchResponse {
   knowledge_base_id: string;
   snapshot_id: string;
-  wiki_commit_sha: string | null;
   query: string;
   total: number;
   limit: number;
@@ -176,7 +115,6 @@ export interface GraphWarning {
 export interface GraphResponse {
   knowledge_base_id: string;
   snapshot_id: string;
-  wiki_commit_sha: string | null;
   nodes: GraphNode[];
   edges: GraphEdge[];
   warnings: GraphWarning[];

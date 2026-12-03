@@ -4,32 +4,14 @@ from pydantic import ValidationError
 from engineer_wiki_web.models import KnowledgeBaseConfig
 
 
-def _config(repository: str = "sources/demo") -> dict:
+def _config(repository: str = "knowledge/wiki") -> dict:
     return {
         "schema_version": 1,
         "knowledge_bases": [
             {
                 "knowledge_base_id": "demo",
                 "display_name": "Demo 知识库",
-                "wiki": {
-                    "repository": "knowledge/demo-wiki",
-                    "target_branch": "main",
-                    "registry": "knowledge/demo-wiki-records",
-                },
-                "skill": {
-                    "repository": "engineer-llm-wiki",
-                    "commit_sha": "a" * 40,
-                },
-                "sources": [
-                    {
-                        "source_binding_id": "demo-source",
-                        "adapter": "git",
-                        "repository": repository,
-                        "revision_selector": "refs/heads/main",
-                        "source_id": None,
-                        "access": "read_only",
-                    }
-                ],
+                "path": repository,
             }
         ],
     }
@@ -45,7 +27,7 @@ def test_valid_config_loads_multiple_knowledge_bases():
     parsed = KnowledgeBaseConfig.model_validate(payload)
 
     assert len(parsed.knowledge_bases) == 2
-    assert parsed.knowledge_bases[0].sources[0].access == "read_only"
+    assert parsed.knowledge_bases[0].path == "knowledge/wiki"
 
 
 @pytest.mark.parametrize("locator", ["/etc", "C:\\Windows", "C:relative", "../outside", "sources/../../outside"])

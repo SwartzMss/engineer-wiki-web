@@ -96,9 +96,6 @@ class RunStore:
             if self.database_path.exists() and not self.database_path.is_file():
                 raise RunStoreError("Run Store 数据库路径不是普通文件")
             self._initialize()
-            self._migrate_workspace()
-            self._migrate_query()
-            self._initialize_chat()
             os.chmod(self.database_path, 0o600)
         except RunStoreError:
             raise
@@ -129,92 +126,90 @@ class RunStore:
             connection.close()
 
     def _initialize(self) -> None:
-        # Legacy operation values remain in the SQLite constraint for existing databases;
-        # the public request model and this Worker accept Query only.
+        # Schema v4 keeps conversation/run/event records, not obsolete workflow
+        # and worktree columns. Stop the previous Worker before upgrading.
         with self._connection() as connection:
-            version = int(connection.execute("PRAGMA user_version").fetchone()[0])
-            if version not in {0, 1, 2, 3}:
-                raise RunStoreError(
-                    f"Run Store schema 版本不受支持：{version}；当前支持版本为 3"
-                )
-            if version in {1, 2, 3}:
-                tables = {
-                    row["name"]
-                    for row in connection.execute(
-                        "SELECT name FROM sqlite_master WHERE type = 'table'"
-                    ).fetchall()
-                }
-                if not {"runs", "run_events"}.issubset(tables):
-                    raise RunStoreError("Run Store 数据库结构不完整")
-                return
-            connection.executescript(
-                """
-                BEGIN IMMEDIATE;
-
-                CREATE TABLE IF NOT EXISTS runs (
-                    run_id TEXT PRIMARY KEY,
-                    knowledge_base_id TEXT NOT NULL,
-                    operation TEXT NOT NULL CHECK (
-                        operation IN ('init', 'query', 'ingest', 'update', 'lint')
-                    ),
-                    idempotency_key TEXT NOT NULL,
-                    request_digest TEXT NOT NULL,
-                    request_json TEXT NOT NULL,
-                    config_snapshot_json TEXT NOT NULL,
-                    execution_status TEXT NOT NULL CHECK (
-                        execution_status IN (
-                            'queued', 'starting', 'running', 'cancel_requested',
-                            'completed', 'failed', 'cancelled', 'interrupted'
-                        )
-                    ),
-                    stage TEXT NOT NULL,
-                    outcome TEXT CHECK (
-                        outcome IS NULL OR outcome IN ('PASS', 'PARTIAL', 'BLOCKED', 'FAIL')
-                    ),
-                    change_id TEXT,
-                    change_status TEXT,
-                    review_execution_status TEXT CHECK (
-                        review_execution_status IS NULL OR review_execution_status IN (
-                            'NOT_RUN', 'RUNNING', 'COMPLETED', 'INVALID'
-                        )
-                    ),
-                    review_decision TEXT CHECK (
-                        review_decision IS NULL OR review_decision IN ('PASS', 'REVISE', 'REJECT')
-                    ),
-                    human_decision_ref TEXT,
-                    publication_ref TEXT,
-                    cancel_requested_at TEXT,
-                    lease_owner TEXT,
-                    lease_expires_at TEXT,
-                    created_at TEXT NOT NULL,
-                    updated_at TEXT NOT NULL,
-                    started_at TEXT,
-                    completed_at TEXT,
-                    UNIQUE (knowledge_base_id, idempotency_key)
-                );
-
-                CREATE INDEX IF NOT EXISTS idx_runs_status_created
-                    ON runs (execution_status, created_at);
-
-                CREATE TABLE IF NOT EXISTS run_events (
-                    event_id TEXT PRIMARY KEY,
-                    run_id TEXT NOT NULL REFERENCES runs(run_id) ON DELETE CASCADE,
-                    cursor INTEGER NOT NULL,
-                    event_type TEXT NOT NULL,
-                    stage TEXT NOT NULL,
-                    level TEXT NOT NULL CHECK (level IN ('info', 'warning', 'error')),
-                    message TEXT NOT NULL,
-                    created_at TEXT NOT NULL,
-                    UNIQUE (run_id, cursor)
-                );
-
-                CREATE INDEX IF NOT EXISTS idx_run_events_run_cursor
-                    ON run_events (run_id, cursor);
-
-                PRAGMA user_version = 1;
-                COMMIT;
-                """
-            )
+            connection.execute("PRAGMA foreign_keys=OFF")
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                version = int(connection.execute("PRAGMA user_version").fetchone()[0])
+                if version not in {0, 3, 4}:
+                    raise RunStoreError(f"Run Store schema {version} 不支持直接升级；请先备份并使用 v3 版本升级")
+                if version != 4:
+                    table = "runs_v4" if version == 3 else "runs"
+                    connection.execute(f"""CREATE TABLE {table} (
+                        run_id TEXT PRIMARY KEY, knowledge_base_id TEXT NOT NULL,
+                        operation TEXT NOT NULL, idempotency_key TEXT NOT NULL,
+                        request_digest TEXT NOT NULL, request_json TEXT NOT NULL,
+                        config_snapshot_json TEXT NOT NULL,
+                        execution_status TEXT NOT NULL CHECK (execution_status IN (
+                            'queued','starting','running','cancel_requested','completed','failed','cancelled','interrupted')),
+                        stage TEXT NOT NULL,
+                        outcome TEXT CHECK (outcome IS NULL OR outcome IN ('PASS','PARTIAL','BLOCKED','FAIL')),
+                        cancel_requested_at TEXT, lease_owner TEXT, lease_expires_at TEXT,
+                        created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+                        started_at TEXT, completed_at TEXT, query_result_json TEXT,
+                        UNIQUE(knowledge_base_id,idempotency_key)
+                    )""")
+                    if version == 3:
+                        columns = ("run_id,knowledge_base_id,operation,idempotency_key,request_digest,"
+                                   "request_json,config_snapshot_json,execution_status,stage,outcome,"
+                                   "cancel_requested_at,lease_owner,lease_expires_at,created_at,updated_at,"
+                                   "started_at,completed_at,query_result_json")
+                        connection.execute(f"INSERT INTO runs_v4 ({columns}) SELECT {columns} FROM runs")
+                        connection.execute("DROP TABLE runs")
+                        connection.execute("ALTER TABLE runs_v4 RENAME TO runs")
+                    connection.execute("""CREATE TABLE IF NOT EXISTS run_events (
+                        event_id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(run_id) ON DELETE CASCADE,
+                        cursor INTEGER NOT NULL, event_type TEXT NOT NULL, stage TEXT NOT NULL,
+                        level TEXT NOT NULL CHECK (level IN ('info','warning','error')),
+                        message TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(run_id,cursor)
+                    )""")
+                    connection.execute("""CREATE TABLE IF NOT EXISTS query_workers (
+                        worker_id TEXT PRIMARY KEY, expires_at TEXT NOT NULL
+                    )""")
+                    connection.execute("""CREATE TABLE IF NOT EXISTS chat_sessions (
+                        chat_id TEXT PRIMARY KEY, knowledge_base_id TEXT NOT NULL,
+                        snapshot_id TEXT NOT NULL, created_at TEXT NOT NULL
+                    )""")
+                    connection.execute("""CREATE TABLE IF NOT EXISTS chat_turns (
+                        run_id TEXT PRIMARY KEY REFERENCES runs(run_id),
+                        chat_id TEXT NOT NULL REFERENCES chat_sessions(chat_id),
+                        turn INTEGER NOT NULL, acp_session_id TEXT, cwd TEXT,
+                        preview TEXT NOT NULL DEFAULT '', UNIQUE(chat_id,turn)
+                    )""")
+                    connection.execute("CREATE INDEX IF NOT EXISTS idx_runs_status_created ON runs(execution_status,created_at)")
+                    connection.execute("CREATE INDEX IF NOT EXISTS idx_run_events_run_cursor ON run_events(run_id,cursor)")
+                    connection.execute("CREATE INDEX IF NOT EXISTS idx_chat_kb ON chat_sessions(knowledge_base_id,created_at)")
+                    if version == 3:
+                        # Preserve old records, but never execute an old standalone run
+                        # or resume an in-flight request after an offline upgrade.
+                        now = _timestamp()
+                        rows = connection.execute("""SELECT run_id FROM runs WHERE
+                            execution_status IN ('starting','running','cancel_requested')
+                            OR (execution_status='queued' AND NOT EXISTS (
+                                SELECT 1 FROM chat_turns t WHERE t.run_id=runs.run_id))
+                        """).fetchall()
+                        for row in rows:
+                            connection.execute("""UPDATE runs SET execution_status='interrupted',stage='interrupted',
+                                outcome='BLOCKED',updated_at=?,completed_at=?,lease_owner=NULL,lease_expires_at=NULL
+                                WHERE run_id=?""", (now, now, row["run_id"]))
+                            self._append_event(connection, run_id=row["run_id"], event_type="run.interrupted",
+                                               stage="interrupted", message="升级后不恢复旧执行，请新建会话。", level="warning")
+                        connection.execute("DELETE FROM query_workers")
+                    if connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
+                        raise RunStoreError("Chat 数据迁移外键校验失败")
+                    connection.execute("PRAGMA user_version=4")
+                required = {"runs", "run_events", "query_workers", "chat_sessions", "chat_turns"}
+                tables = {row["name"] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                if not required.issubset(tables):
+                    raise RunStoreError("Chat 数据库结构不完整")
+                connection.commit()
+            except BaseException:
+                connection.rollback()
+                raise
+            finally:
+                connection.execute("PRAGMA foreign_keys=ON")
 
     @contextmanager
     def _transaction(self) -> Iterator[sqlite3.Connection]:
@@ -275,7 +270,6 @@ class RunStore:
     def _public_run(row: sqlite3.Row) -> dict:
         return {
             "run_id": row["run_id"],
-            "workspace": {"state": row["workspace_state"], "ref": row["workspace_ref"]},
             "knowledge_base_id": row["knowledge_base_id"],
             "operation": row["operation"],
             "request": json.loads(row["request_json"]),
@@ -360,29 +354,28 @@ class RunStore:
                 return self._public_run(existing), False
 
             chat_id = request.input.chat_id
-            if chat_id:
-                chat = self._chat_row(connection, chat_id)
-                if chat["knowledge_base_id"] != request.knowledge_base_id:
-                    raise RunStateConflict("会话不属于当前知识库", "CHAT_KB_MISMATCH")
-                if chat["snapshot_id"] != request.input.snapshot_id:
-                    raise RunStateConflict("会话绑定其他 Wiki 快照，请新建会话", "CHAT_SNAPSHOT_CHANGED")
-                last = self._last_chat_turn(connection, chat_id)
-                if last is not None and last["execution_status"] not in {"completed", "failed", "cancelled", "interrupted"}:
-                    raise RunStateConflict("会话已有执行中的问题", "CHAT_BUSY")
-                if last is not None and (last["execution_status"] != "completed" or not last["acp_session_id"]):
-                    raise RunStateConflict("上一轮未可靠结束，请新建会话", "CHAT_NOT_RESUMABLE")
-                turn = last["turn"] + 1 if last else 1
-                if turn > 100:
-                    raise RunStateConflict("会话达到 100 轮上限，请新建会话", "CHAT_LIMIT")
+            chat = self._chat_row(connection, chat_id)
+            if chat["knowledge_base_id"] != request.knowledge_base_id:
+                raise RunStateConflict("会话不属于当前知识库", "CHAT_KB_MISMATCH")
+            if chat["snapshot_id"] != request.input.snapshot_id:
+                raise RunStateConflict("会话绑定其他 Wiki 快照，请新建会话", "CHAT_SNAPSHOT_CHANGED")
+            last = self._last_chat_turn(connection, chat_id)
+            if last is not None and last["execution_status"] not in {"completed", "failed", "cancelled", "interrupted"}:
+                raise RunStateConflict("会话已有执行中的问题", "CHAT_BUSY")
+            if last is not None and (last["execution_status"] != "completed" or not last["acp_session_id"]):
+                raise RunStateConflict("上一轮未可靠结束，请新建会话", "CHAT_NOT_RESUMABLE")
+            turn = last["turn"] + 1 if last else 1
+            if turn > 100:
+                raise RunStateConflict("会话达到 100 轮上限，请新建会话", "CHAT_LIMIT")
             run_id = f"run_{uuid.uuid4().hex}"
             connection.execute(
                 """
                 INSERT INTO runs (
                     run_id, knowledge_base_id, operation, idempotency_key,
                     request_digest, request_json, config_snapshot_json,
-                    execution_status, stage, review_execution_status,
+                    execution_status, stage,
                     created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', 'awaiting_runner', ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', 'awaiting_runner', ?, ?)
                 """,
                 (
                     run_id,
@@ -392,7 +385,6 @@ class RunStore:
                     request_digest,
                     request_json,
                     config_json,
-                    None,
                     now,
                     now,
                 ),
@@ -405,8 +397,7 @@ class RunStore:
                 message="问题已保存，等待 Query Worker 接管。",
                 created_at=now,
             )
-            if chat_id:
-                connection.execute("INSERT INTO chat_turns(run_id,chat_id,turn) VALUES (?,?,?)", (run_id,chat_id,turn))
+            connection.execute("INSERT INTO chat_turns(run_id,chat_id,turn) VALUES (?,?,?)", (run_id,chat_id,turn))
             row = self._get_row(connection, run_id)
             return self._public_run(row), True
 
@@ -501,6 +492,7 @@ class RunStore:
         with self._transaction() as connection:
             row = connection.execute(
                 "SELECT * FROM runs WHERE execution_status = 'queued' AND operation = 'query' "
+                "AND EXISTS (SELECT 1 FROM chat_turns t WHERE t.run_id=runs.run_id) "
                 "ORDER BY created_at ASC, run_id ASC LIMIT 1"
             ).fetchone()
             if row is None:
@@ -621,44 +613,6 @@ class RunStore:
             )
             return self._public_run(self._get_row(connection, run_id))
 
-    def complete_run(
-        self,
-        run_id: str,
-        worker_id: str,
-        *,
-        outcome: Literal["PASS", "PARTIAL", "BLOCKED", "FAIL"],
-    ) -> dict:
-        if outcome not in _RUN_OUTCOMES:
-            raise ValueError("Run outcome 无效")
-        now = _timestamp()
-        with self._transaction() as connection:
-            self._require_worker_lease(
-                connection,
-                run_id,
-                worker_id,
-                {"starting", "running", "cancel_requested"},
-            )
-            connection.execute(
-                """
-                UPDATE runs
-                SET execution_status = 'completed', stage = 'finished',
-                    outcome = ?, updated_at = ?, completed_at = ?,
-                    lease_owner = NULL, lease_expires_at = NULL
-                WHERE run_id = ?
-                """,
-                (outcome, now, now, run_id),
-            )
-            self._append_event(
-                connection,
-                run_id=run_id,
-                event_type="run.completed",
-                stage="finished",
-                message=f"Run 执行结束，结果：{outcome}。",
-                level="warning" if outcome in {"PARTIAL", "BLOCKED", "FAIL"} else "info",
-                created_at=now,
-            )
-            return self._public_run(self._get_row(connection, run_id))
-
     def fail_run(self, run_id: str, worker_id: str, *, message: str) -> dict:
         if not message.strip() or len(message) > 500:
             raise ValueError("message 必须为 1 到 500 个字符")
@@ -746,100 +700,16 @@ class RunStore:
                     run_id=run_id,
                     event_type="run.interrupted",
                     stage="interrupted",
-                    message="Runner 租约过期，任务被标记为中断；恢复前必须检查实际工作区和产物。",
+                    message="Runner 租约过期，任务被标记为中断；请确认 Agent 已停止后新建会话。",
                     level="warning",
                     created_at=current,
                 )
             return len(rows)
 
-    def _migrate_workspace(self) -> None:
-        with self._transaction() as connection:
-            version = connection.execute("PRAGMA user_version").fetchone()[0]
-            if version == 1:
-                connection.execute("ALTER TABLE runs ADD COLUMN workspace_state TEXT")
-                connection.execute("ALTER TABLE runs ADD COLUMN workspace_ref TEXT")
-                connection.execute("ALTER TABLE runs ADD COLUMN workspace_plan_json TEXT")
-                connection.execute("PRAGMA user_version = 2")
-            columns = {row["name"] for row in connection.execute("PRAGMA table_info(runs)")}
-            if not {"workspace_state", "workspace_ref", "workspace_plan_json"}.issubset(columns):
-                raise RunStoreError("Workspace 数据库结构不完整")
-
-    def workspace_inputs(self, run_id: str, worker_id: str) -> tuple[dict, dict]:
+    def turn_inputs(self, run_id: str, worker_id: str) -> tuple[dict, dict]:
         with self._transaction() as connection:
             row = self._require_worker_lease(connection, run_id, worker_id, {"starting"})
             return json.loads(row["request_json"]), json.loads(row["config_snapshot_json"])
-
-    def reserve_workspace(self, run_id: str, worker_id: str, plan: dict) -> None:
-        with self._transaction() as connection:
-            row = self._require_worker_lease(connection, run_id, worker_id, {"starting"})
-            if row["workspace_state"] is not None:
-                raise RunStateConflict("Workspace 已登记，禁止重复准备")
-            connection.execute(
-                "UPDATE runs SET workspace_state = 'preparing', workspace_ref = ?, workspace_plan_json = ?, updated_at = ? WHERE run_id = ?",
-                (f"runtime/workspaces/{run_id}", json.dumps(plan, sort_keys=True), _timestamp(), run_id),
-            )
-            self._append_event(connection, run_id=run_id, event_type="workspace.preparing",
-                               stage="starting", message="已持久化固定版本和 Workspace 引用。")
-
-    def mark_workspace_ready(self, run_id: str, worker_id: str) -> None:
-        with self._transaction() as connection:
-            row = self._require_worker_lease(connection, run_id, worker_id, {"starting"})
-            if row["workspace_state"] != "preparing":
-                raise RunStateConflict("Workspace 尚未登记")
-            connection.execute(
-                "UPDATE runs SET workspace_state = 'ready', updated_at = ? WHERE run_id = ?",
-                (_timestamp(), run_id),
-            )
-            self._append_event(connection, run_id=run_id, event_type="workspace.ready",
-                               stage="starting", message="固定版本 Workspace 已准备。")
-
-    def workspace_record(self, run_id: str) -> dict:
-        with self._connection() as connection:
-            row = self._get_row(connection, run_id)
-            return {
-                "state": row["workspace_state"],
-                "ref": row["workspace_ref"],
-                "plan": json.loads(row["workspace_plan_json"]) if row["workspace_plan_json"] else None,
-                "execution_status": row["execution_status"],
-                "operation": row["operation"],
-                "config": json.loads(row["config_snapshot_json"]),
-            }
-
-    def begin_workspace_cleanup(self, run_id: str) -> None:
-        with self._transaction() as connection:
-            row = self._get_row(connection, run_id)
-            if (row["operation"] != "query"
-                or row["execution_status"] not in {"completed", "cancelled", "failed"}
-                or row["workspace_state"] != "ready"):
-                raise RunStateConflict("仅允许清理已结束且已确认安全的只读 Workspace")
-            connection.execute("UPDATE runs SET workspace_state = 'cleaning', updated_at = ? WHERE run_id = ?",
-                               (_timestamp(), run_id))
-
-    def mark_workspace_cleaned(self, run_id: str) -> None:
-        with self._transaction() as connection:
-            row = self._get_row(connection, run_id)
-            if row["workspace_state"] != "cleaning":
-                raise RunStateConflict("Workspace 未进入清理状态")
-            connection.execute("UPDATE runs SET workspace_state = 'cleaned', updated_at = ? WHERE run_id = ?",
-                               (_timestamp(), run_id))
-            self._append_event(connection, run_id=run_id, event_type="workspace.cleaned",
-                               stage=row["stage"], message="只读 Workspace 已清理。")
-
-
-    def _migrate_query(self) -> None:
-        with self._transaction() as connection:
-            version = connection.execute("PRAGMA user_version").fetchone()[0]
-            if version == 2:
-                connection.execute("ALTER TABLE runs ADD COLUMN query_result_json TEXT")
-                connection.execute("""CREATE TABLE query_workers (
-                    worker_id TEXT PRIMARY KEY, expires_at TEXT NOT NULL
-                )""")
-                connection.execute("PRAGMA user_version = 3")
-            columns = {row["name"] for row in connection.execute("PRAGMA table_info(runs)")}
-            tables = {row["name"] for row in connection.execute(
-                "SELECT name FROM sqlite_master WHERE type = 'table'")}
-            if "query_result_json" not in columns or "query_workers" not in tables:
-                raise RunStoreError("Query 数据库结构不完整")
 
     def announce_query_worker(self, worker_id: str) -> None:
         if not _WORKER_ID_RE.fullmatch(worker_id):
@@ -862,29 +732,15 @@ class RunStore:
                 "SELECT 1 FROM query_workers WHERE expires_at > ? LIMIT 1", (_timestamp(),)
             ).fetchone() is not None
 
-    def bind_query_snapshot(self, run_id: str, worker_id: str, snapshot: dict) -> None:
-        """Bind ACP input without reserving a Git Worktree."""
-        plan = {"protocol": "acp", "snapshot_id": snapshot["snapshot_id"],
-                "wiki_base_commit": snapshot["wiki_commit_sha"]}
-        with self._transaction() as connection:
-            row = self._require_worker_lease(connection, run_id, worker_id, {"starting"})
-            if row["operation"] != "query" or row["workspace_plan_json"] is not None:
-                raise RunStateConflict("Query 已绑定输入或类型无效")
-            connection.execute("UPDATE runs SET workspace_plan_json=?, updated_at=? WHERE run_id=?",
-                               (json.dumps(plan, sort_keys=True), _timestamp(), run_id))
-
     def complete_query(self, run_id: str, worker_id: str, result: dict, *, acp_session_id: str | None = None, cwd: str | None = None) -> dict:
         from .query_contract import QueryResult
         validated = QueryResult.model_validate(result)
         now = _timestamp()
         with self._transaction() as connection:
-            row = self._require_worker_lease(connection, run_id, worker_id, {"running"})
-            if row["operation"] != "query" or not row["workspace_plan_json"]:
-                raise RunStateConflict("Query 尚未准备完成")
-            plan = json.loads(row["workspace_plan_json"])
-            if (plan.get("protocol") != "acp" or validated.snapshot_id != plan.get("snapshot_id")
-                    or validated.wiki_commit_sha != plan.get("wiki_base_commit")
-                    or validated.skill_commit_sha is not None):
+            self._require_worker_lease(connection, run_id, worker_id, {"running"})
+            chat = connection.execute("""SELECT c.snapshot_id FROM chat_turns t
+                JOIN chat_sessions c ON c.chat_id=t.chat_id WHERE t.run_id=?""", (run_id,)).fetchone()
+            if chat is None or validated.snapshot_id != chat["snapshot_id"]:
                 raise RunStateConflict("Query 结果未绑定当前快照")
             connection.execute(
                 """UPDATE runs SET execution_status='completed', stage='finished',
@@ -898,20 +754,6 @@ class RunStore:
                                stage="finished", message="Query 已结束，结果与快照绑定。")
             return self._public_run(self._get_row(connection, run_id))
 
-
-    def _initialize_chat(self) -> None:
-        with self._transaction() as connection:
-            connection.execute("""CREATE TABLE IF NOT EXISTS chat_sessions (
-                chat_id TEXT PRIMARY KEY, knowledge_base_id TEXT NOT NULL,
-                snapshot_id TEXT NOT NULL, created_at TEXT NOT NULL
-            )""")
-            connection.execute("""CREATE TABLE IF NOT EXISTS chat_turns (
-                run_id TEXT PRIMARY KEY REFERENCES runs(run_id),
-                chat_id TEXT NOT NULL REFERENCES chat_sessions(chat_id),
-                turn INTEGER NOT NULL, acp_session_id TEXT, cwd TEXT,
-                preview TEXT NOT NULL DEFAULT '', UNIQUE(chat_id, turn)
-            )""")
-            connection.execute("CREATE INDEX IF NOT EXISTS idx_chat_kb ON chat_sessions(knowledge_base_id, created_at)")
 
     @staticmethod
     def _chat_row(connection, chat_id):
@@ -964,12 +806,12 @@ class RunStore:
             chat["turns"] = turns
             return chat
 
-    def chat_context(self, run_id: str, worker_id: str) -> dict | None:
+    def chat_context(self, run_id: str, worker_id: str) -> dict:
         with self._transaction() as connection:
             self._require_worker_lease(connection, run_id, worker_id, {"starting"})
             turn = connection.execute("SELECT * FROM chat_turns WHERE run_id=?", (run_id,)).fetchone()
             if turn is None:
-                return None
+                raise RunStateConflict("执行不属于 Chat 会话")
             previous = connection.execute("""SELECT t.acp_session_id, t.cwd, r.execution_status
                 FROM chat_turns t JOIN runs r ON r.run_id=t.run_id
                 WHERE t.chat_id=? AND t.turn=?""", (turn["chat_id"], turn["turn"] - 1)).fetchone()

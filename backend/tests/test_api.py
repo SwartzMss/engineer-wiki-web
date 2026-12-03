@@ -56,25 +56,7 @@ def _write_search_config(tmp_path):
                     {
                         "knowledge_base_id": "demo",
                         "display_name": "Demo Wiki",
-                        "wiki": {
-                            "repository": "knowledge/wiki",
-                            "target_branch": "main",
-                            "registry": "knowledge/records",
-                        },
-                        "skill": {
-                            "repository": "skills/engineer-llm-wiki",
-                            "commit_sha": "a" * 40,
-                        },
-                        "sources": [
-                            {
-                                "source_binding_id": "demo-source",
-                                "adapter": "git",
-                                "repository": "sources/demo",
-                                "revision_selector": "refs/heads/main",
-                                "source_id": "source-demo",
-                                "access": "read_only",
-                            }
-                        ],
+                        "path": "knowledge/wiki",
                     }
                 ],
             },
@@ -92,12 +74,10 @@ def test_search_endpoint_returns_results_from_reader_snapshot(tmp_path, monkeypa
     monkeypatch.delenv("ENGINEER_WIKI_CONFIG", raising=False)
     monkeypatch.setattr(
         main_module,
-        "load_published_snapshot_data",
+        "load_snapshot_data",
         lambda knowledge_base, workspace_root: {
             "knowledge_base_id": "demo",
-            "wiki_repository_id": "wiki",
             "snapshot_id": "snapshot-current",
-            "wiki_commit_sha": "b" * 40,
             "page_details": {
                 "runtime.startup": {
                     "page_id": "runtime.startup",
@@ -107,8 +87,6 @@ def test_search_endpoint_returns_results_from_reader_snapshot(tmp_path, monkeypa
                     "content_status": "accepted",
                     "change_id": "change-001",
                     "markdown": "The startup sequence begins here.",
-                    "claims": [],
-                    "evidence": [],
                     "source_revisions": [
                         {"source_id": "source-demo", "revision_id": "c" * 40}
                     ],
@@ -139,12 +117,10 @@ def test_search_endpoint_rejects_a_changed_snapshot(tmp_path, monkeypatch):
     monkeypatch.delenv("ENGINEER_WIKI_CONFIG", raising=False)
     monkeypatch.setattr(
         main_module,
-        "load_published_snapshot_data",
+        "load_snapshot_data",
         lambda knowledge_base, workspace_root: {
             "knowledge_base_id": "demo",
-            "wiki_repository_id": "wiki",
             "snapshot_id": "snapshot-current",
-            "wiki_commit_sha": "b" * 40,
             "page_details": {},
         },
     )
@@ -166,12 +142,10 @@ def test_search_endpoint_rejects_blank_queries(tmp_path, monkeypatch):
     monkeypatch.delenv("ENGINEER_WIKI_CONFIG", raising=False)
     monkeypatch.setattr(
         main_module,
-        "load_published_snapshot_data",
+        "load_snapshot_data",
         lambda knowledge_base, workspace_root: {
             "knowledge_base_id": "demo",
-            "wiki_repository_id": "wiki",
             "snapshot_id": "snapshot-current",
-            "wiki_commit_sha": "b" * 40,
             "page_details": {},
         },
     )
@@ -189,9 +163,7 @@ def test_search_endpoint_rejects_blank_queries(tmp_path, monkeypatch):
 def _graph_snapshot():
     return {
         "knowledge_base_id": "demo",
-        "wiki_repository_id": "wiki",
         "snapshot_id": "snapshot-current",
-        "wiki_commit_sha": "b" * 40,
         "page_details": {
             "runtime.startup": {
                 "page_id": "runtime.startup",
@@ -223,7 +195,7 @@ def _prepare_graph_endpoint(tmp_path, monkeypatch):
     monkeypatch.delenv("ENGINEER_WIKI_CONFIG", raising=False)
     monkeypatch.setattr(
         main_module,
-        "load_published_snapshot_data",
+        "load_snapshot_data",
         lambda knowledge_base, workspace_root: _graph_snapshot(),
     )
 
@@ -244,7 +216,6 @@ def test_graph_endpoint_returns_reader_snapshot_relationships(tmp_path, monkeypa
     assert response.status_code == 200
     body = response.json()
     assert body["snapshot_id"] == "snapshot-current"
-    assert body["wiki_commit_sha"] == "b" * 40
     assert [node["page_id"] for node in body["nodes"]] == [
         "runtime.power",
         "runtime.startup",
@@ -311,24 +282,30 @@ def test_graph_endpoint_returns_404_for_unknown_knowledge_base(tmp_path, monkeyp
 
 def _prepare_run_api(tmp_path, monkeypatch):
     _write_search_config(tmp_path)
+    wiki = tmp_path / "knowledge/wiki"
+    wiki.mkdir(parents=True)
+    (wiki / "index.md").write_text("# Wiki", encoding="utf-8")
     monkeypatch.setenv("ENGINEER_WIKI_WORKSPACE_ROOT", str(tmp_path))
     monkeypatch.delenv("ENGINEER_WIKI_CONFIG", raising=False)
     return TestClient(app)
 
 
-def _query_run_payload(idempotency_key="run-request-001"):
+def _query_run_payload(client, idempotency_key="run-request-001"):
+    base = "/api/v1/knowledge-bases/demo"
+    snap = client.get(base + "/snapshot").json()["snapshot_id"]
+    chat = client.post(base + "/chats", json={"snapshot_id": snap}).json()
     return {
         "contract_version": "1",
         "idempotency_key": idempotency_key,
         "knowledge_base_id": "demo",
         "operation": "query",
-        "input": {"question": "梳理启动主流程"},
+        "input": {"question": "梳理启动主流程", "snapshot_id": snap, "chat_id": chat["chat_id"]},
     }
 
 
 def test_create_query_persists_a_read_only_run(tmp_path, monkeypatch):
     client = _prepare_run_api(tmp_path, monkeypatch)
-    response = client.post("/api/v1/runs", json=_query_run_payload())
+    response = client.post("/api/v1/runs", json=_query_run_payload(client))
 
     assert response.status_code == 202
     body = response.json()
@@ -350,10 +327,10 @@ def test_create_query_persists_a_read_only_run(tmp_path, monkeypatch):
 
 def test_create_query_is_idempotent_and_detects_conflicting_payloads(tmp_path, monkeypatch):
     client = _prepare_run_api(tmp_path, monkeypatch)
-    payload = _query_run_payload()
+    payload = _query_run_payload(client)
     first = client.post("/api/v1/runs", json=payload)
     repeated = client.post("/api/v1/runs", json=payload)
-    changed = _query_run_payload()
+    changed = {**payload, "input": dict(payload["input"])}
     changed["input"]["question"] = "另一个问题"
     conflict = client.post("/api/v1/runs", json=changed)
 
@@ -368,7 +345,7 @@ def test_create_query_is_idempotent_and_detects_conflicting_payloads(tmp_path, m
 @pytest.mark.parametrize("operation", ["init", "ingest", "update", "lint"])
 def test_web_rejects_knowledge_production_runs(tmp_path, monkeypatch, operation):
     client = _prepare_run_api(tmp_path, monkeypatch)
-    payload = _query_run_payload()
+    payload = _query_run_payload(client)
     payload["operation"] = operation
     response = client.post("/api/v1/runs", json=payload)
     assert response.status_code == 422
@@ -376,7 +353,7 @@ def test_web_rejects_knowledge_production_runs(tmp_path, monkeypatch, operation)
 
 def test_run_events_are_cursor_based_and_cancel_is_idempotent(tmp_path, monkeypatch):
     client = _prepare_run_api(tmp_path, monkeypatch)
-    created = client.post("/api/v1/runs", json=_query_run_payload()).json()
+    created = client.post("/api/v1/runs", json=_query_run_payload(client)).json()
 
     first_page = client.get(
         f"/api/v1/runs/{created['run_id']}/events",
@@ -405,11 +382,11 @@ def test_run_endpoints_return_not_found_for_unknown_run(tmp_path, monkeypatch):
 
 def test_query_creation_rejects_unbounded_or_unknown_input(tmp_path, monkeypatch):
     client = _prepare_run_api(tmp_path, monkeypatch)
-    payload = _query_run_payload()
+    payload = _query_run_payload(client)
     payload["input"]["question"] = "x" * 4001
     assert client.post("/api/v1/runs", json=payload).status_code == 422
 
-    payload = _query_run_payload()
+    payload = _query_run_payload(client)
     payload["input"]["goal"] = "修改知识"
     assert client.post("/api/v1/runs", json=payload).status_code == 422
 
@@ -418,7 +395,7 @@ def test_idempotent_retry_uses_original_run_after_kb_config_changes(tmp_path, mo
     import yaml
 
     client = _prepare_run_api(tmp_path, monkeypatch)
-    payload = _query_run_payload()
+    payload = _query_run_payload(client)
     first = client.post("/api/v1/runs", json=payload)
     config_path = tmp_path / "runtime/config/knowledge-bases.yaml"
     config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
@@ -437,7 +414,7 @@ def test_query_worker_heartbeat_controls_query_availability(tmp_path, monkeypatc
 
     client = _prepare_run_api(tmp_path, monkeypatch)
     store = RunStore.for_workspace(tmp_path)
-    query = client.post("/api/v1/runs", json=_query_run_payload()).json()
+    query = client.post("/api/v1/runs", json=_query_run_payload(client)).json()
     assert query["runner_available"] is False
     assert query["execution_status"] == "queued"
     assert query["query_result"] is None
