@@ -169,6 +169,14 @@ export interface ChatSession extends ChatSummary {
   runner_available?: boolean;
 }
 
+export async function fetchChatAvailability(knowledgeBaseId: string, signal: AbortSignal): Promise<boolean> {
+  const response = await fetch('/api/v1/knowledge-bases/' + encodeURIComponent(knowledgeBaseId) + '/chat-status', {
+    signal, cache: 'no-store',
+  });
+  if (!response.ok) throw await readApiError(response);
+  return ((await response.json()) as { runner_available: boolean }).runner_available;
+}
+
 export async function fetchChats(knowledgeBaseId: string, signal?: AbortSignal): Promise<ChatSummary[]> {
   const response = await fetch('/api/v1/knowledge-bases/' + encodeURIComponent(knowledgeBaseId) + '/chats', { signal, cache: 'no-store' });
   if (!response.ok) throw await readApiError(response);

@@ -144,7 +144,7 @@ def test_unconfirmed_stop_does_not_ack_cancel(tmp_path):
         shutil.rmtree(view)
 
 
-def test_launch_command_and_required_isolation(monkeypatch, capsys):
+def test_read_only_launch_command_and_check_for_missing_cli(monkeypatch, capsys):
     import sys
     from engineer_wiki_web.query_worker import main
 
@@ -157,11 +157,13 @@ def test_launch_command_and_required_isolation(monkeypatch, capsys):
     assert exc.value.code == 0
     help_text = capsys.readouterr().out
     assert "--adapter" not in help_text
-    assert "--external-isolation-confirmed" in help_text
+    assert "--external-isolation-confirmed" not in help_text
+    monkeypatch.setattr("engineer_wiki_web.query_worker.shutil.which", lambda _: None)
     monkeypatch.setattr(sys, "argv", ["query_worker"])
     with pytest.raises(SystemExit) as exc:
         main()
     assert exc.value.code == 2
+    assert "找不到 traecli" in capsys.readouterr().err
 
 
 def test_session_persistence_failure_does_not_stop_worker(tmp_path):

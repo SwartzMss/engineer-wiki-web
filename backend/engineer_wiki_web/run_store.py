@@ -733,10 +733,11 @@ class RunStore:
         with self._transaction() as connection:
             connection.execute("DELETE FROM query_workers WHERE worker_id = ?", (worker_id,))
 
-    def query_worker_available(self) -> bool:
+    def query_worker_available(self, worker_id: str | None = None) -> bool:
         with self._connection() as connection:
             return connection.execute(
-                "SELECT 1 FROM query_workers WHERE expires_at > ? LIMIT 1", (_timestamp(),)
+                "SELECT 1 FROM query_workers WHERE expires_at > ? AND (? IS NULL OR worker_id = ?) LIMIT 1",
+                (_timestamp(), worker_id, worker_id),
             ).fetchone() is not None
 
     def complete_query(self, run_id: str, worker_id: str, result: dict, *, acp_session_id: str | None = None, cwd: str | None = None) -> dict:

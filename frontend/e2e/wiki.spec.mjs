@@ -11,7 +11,7 @@ const core = summary('core', '核心模块', 'modules/core.md');
 const pages = [overview, core];
 
 async function fixture(page) {
-  const state = { snapshot: original, chats: [], runs: [], reads: [] };
+  const state = { snapshot: original, chats: [], runs: [], reads: [], online: true };
   const session = (chat, after = 0) => {
     const turns = state.runs.filter(run => run.request.input.chat_id === chat.chat_id);
     const last = turns.at(-1);
@@ -48,6 +48,7 @@ async function fixture(page) {
       edges: [{ source_page_id: 'overview', target_page_id: 'core', link_text: '核心模块', target_path: 'modules/core.md', anchor: null }],
       warnings: [], truncated: false,
     });
+    if (path === base + '/chat-status') return send({ runner_available: state.online });
     if (path === base + '/chats') {
       if (method === 'GET') return send({ chats: state.chats });
       const chat = { chat_id: 'chat-' + (state.chats.length + 1), knowledge_base_id: kb,
@@ -83,21 +84,22 @@ async function fixture(page) {
   return state;
 }
 
-async function openReader(page) {
+async function openWorkspace(page) {
   await page.goto('/');
-  await page.getByRole('button', { name: /打开 Wiki Reader/ }).click();
-  await expect(page.locator('.reader-article h1')).toHaveText('演示总览');
+  await expect(page.getByRole('button', { name: '打开页面：演示总览' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '对话', exact: true })).toBeVisible();
 }
 
-test('Reader navigates Markdown links, search and graph', async ({ page }) => {
+test('Workspace opens on the graph, with articles available from nodes and search', async ({ page }) => {
   await fixture(page);
-  await openReader(page);
+  await openWorkspace(page);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.getByRole('button', { name: '打开页面：演示总览' }).click();
   await page.getByRole('link', { name: '阅读核心模块' }).click();
   await expect(page.locator('.reader-article h1')).toHaveText('核心模块');
-  await page.getByRole('button', { name: '关联页面' }).click();
-  await expect(page.getByLabel('页面关系图').getByText('1 条链接')).toBeVisible();
-  await page.getByRole('button', { name: '打开页面：演示总览' }).click();
-  await expect(page.locator('.reader-article h1')).toHaveText('演示总览');
+  await page.reload();
+  await expect(page.getByRole('dialog').locator('h1')).toHaveText('核心模块');
+  await page.getByRole('button', { name: '关闭正文' }).click();
   await page.getByLabel('搜索知识').fill('启动流程');
   await page.locator('.reader-search-result').click();
   await expect(page.locator('.reader-article h1')).toHaveText('核心模块');
@@ -105,7 +107,7 @@ test('Reader navigates Markdown links, search and graph', async ({ page }) => {
 
 test('Chat renders Markdown, retains history, cancels follow-up and rejects stale snapshot', async ({ page }) => {
   const state = await fixture(page);
-  await openReader(page);
+  await openWorkspace(page);
   const input = page.getByLabel('问题', { exact: true });
   await input.fill('介绍模块');
   await page.getByRole('button', { name: '发送', exact: true }).click();
@@ -116,8 +118,9 @@ test('Chat renders Markdown, retains history, cancels follow-up and rejects stal
     query_result: { outcome: 'PASS', answer: '## 模块职责\n\n**初始化**', snapshot_id: original, citations: [{ page_id: 'core' }] },
   });
   await expect(page.locator('.chat-markdown h2')).toHaveText('模块职责');
-  await page.locator('.reader-query-citations').getByRole('button', { name: 'core' }).click();
+  await page.locator('.reader-query-citations').getByRole('button', { name: '核心模块' }).click();
   await expect(page.locator('.reader-article h1')).toHaveText('核心模块');
+  await page.getByRole('button', { name: '关闭正文' }).click();
   await input.fill('继续追问');
   await page.getByRole('button', { name: '发送', exact: true }).click();
   await expect.poll(() => state.runs.length).toBe(2);
@@ -129,10 +132,26 @@ test('Chat renders Markdown, retains history, cancels follow-up and rejects stal
   state.snapshot = 'b'.repeat(64);
   await page.getByRole('button', { name: '重新验证快照' }).click();
   await expect(page.getByText('Wiki 快照已变化，历史回答仅供参考，请新建会话。')).toBeVisible();
-  await expect(page.locator('.reader-query-citations').getByRole('button', { name: 'core' })).toBeDisabled();
+  await expect(page.locator('.reader-query-citations').getByRole('button', { name: '核心模块' })).toBeDisabled();
   await page.getByRole('button', { name: '新建会话' }).click();
   await expect(input).toBeEnabled();
   await page.getByLabel('历史会话').selectOption(state.chats[0].chat_id);
   await expect(page.locator('.chat-markdown h2')).toHaveText('模块职责');
   await expect(input).toBeDisabled();
+});
+
+test('Narrow workspace exposes chat directly and prevents submitting while offline', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const state = await fixture(page);
+  state.online = false;
+  await page.goto('/');
+  await expect(page.getByRole('button', { name: '打开页面：演示总览' })).toBeVisible();
+  await page.getByRole('button', { name: '对话', exact: true }).click();
+  await expect(page.getByText('对话服务离线。启动 TRAE Query Worker 后即可发送。')).toBeVisible();
+  await page.getByLabel('问题', { exact: true }).fill('测试问题');
+  const send = page.getByRole('button', { name: '发送', exact: true });
+  await expect(send).toBeDisabled();
+  expect(state.runs).toHaveLength(0);
+  state.online = true;
+  await expect(send).toBeEnabled({ timeout: 7000 });
 });

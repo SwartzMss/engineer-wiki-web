@@ -44,65 +44,47 @@ Copy-Item engineer-wiki-web/config/knowledge-bases.example.yaml runtime/config/k
 
 将 path 改为自己的 Wiki 目录即可接入实际知识库。接入 [Engineer LLM Wiki](https://github.com/SwartzMss/engineer-llm-wiki) 产物时，指向其 wiki/ 子目录，不需要复制源码、Skill 或生产端管理记录。详见[目录接入规则](docs/directory-reader.md#接入示例)。
 
-### 2. 启动后端
+### 2. 安装依赖（首次运行）
 
-从 engineer-wiki-web/ 目录执行。
+在 `engineer-wiki-web/` 目录执行。
 
 Linux：
 
 ```bash
-python -m venv .venv
-source .venv/bin/activate
-python -m pip install -e .
-export ENGINEER_WIKI_WORKSPACE_ROOT="$(cd .. && pwd)"
-python -m uvicorn engineer_wiki_web.main:app --host 127.0.0.1 --port 8000
+python3.11 -m venv .venv
+.venv/bin/python -m pip install -e .
+npm --prefix frontend ci
 ```
 
 Windows PowerShell：
 
 ```powershell
-python -m venv .venv
-$env:ENGINEER_WIKI_WORKSPACE_ROOT = (Resolve-Path ..).Path
+py -3.11 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -e .
-.\.venv\Scripts\python.exe -m uvicorn engineer_wiki_web.main:app --host 127.0.0.1 --port 8000
+npm --prefix frontend ci
 ```
 
-配置默认位于工作区的 runtime/config/knowledge-bases.yaml。可通过 ENGINEER_WIKI_CONFIG 覆盖；.env.example 仅作环境变量参考，不自动加载。
+### 3. 启动知识图谱与对话
 
-### 3. 启动前端
+安装并登录 TRAE CLI，再运行以下命令。Windows 启动器会在当前 PATH 及 TRAE CLI 的常见安装位置查找可执行文件。请仅在可信本机工作区使用问答，权限边界见 [TRAE ACP 问答](docs/query-worker.md)。
 
-另开终端，在 engineer-wiki-web/frontend/ 下执行：
+Linux：
 
 ```bash
-npm ci
-npm run dev
+.venv/bin/python -m engineer_wiki_web.launch
 ```
 
-打开 [Web 工作台](http://127.0.0.1:5173)；[API 文档](http://127.0.0.1:8000/docs)。
-
-### 4. 启用 Chat（可选）
-
-安装并登录 TRAE CLI，确认其位于 PATH，**先独立验证外部进程隔离及网络、权限设置**。再在相同 Python 环境、授权工作区和配置下运行诊断及 Worker。
-
-Linux（另开终端，位于 engineer-wiki-web/）：
-
-```bash
-source .venv/bin/activate
-export ENGINEER_WIKI_WORKSPACE_ROOT="$(cd .. && pwd)"
-python -m engineer_wiki_web.acp_probe --external-isolation-confirmed
-python -m engineer_wiki_web.query_worker --external-isolation-confirmed
-```
-
-Windows PowerShell（另开终端，位于 engineer-wiki-web/）：
+Windows PowerShell：
 
 ```powershell
-$env:ENGINEER_WIKI_WORKSPACE_ROOT = (Resolve-Path ..).Path
-Get-Command traecli
-.\.venv\Scripts\python.exe -m engineer_wiki_web.acp_probe --external-isolation-confirmed
-.\.venv\Scripts\python.exe -m engineer_wiki_web.query_worker --external-isolation-confirmed
+.\.venv\Scripts\python.exe -m engineer_wiki_web.launch
 ```
 
-诊断必须通过后再启动正式 Worker；若不通过，不去掉安全参数重试。诊断使用合成 Wiki，验证两轮跨进程会话，不证明隔离有效。详见[ACP 问答](docs/query-worker.md)。
+启动器先用合成 Wiki 运行两轮 ACP 诊断，再启动 Web API、前端和问答 Worker。它在检测到该 Worker 的心跳后报告就绪。打开 [Web 工作台](http://127.0.0.1:5173)，在启动终端按 Ctrl+C 可停止。诊断未通过时命令退出并显示原因。
+
+- 仅浏览图谱时，传入 `--web-only`。此模式跳过 TRAE 诊断和 Worker。
+- 端口被占用时，可传入 `--api-port 18765` 或 `--frontend-port 15173`。
+- 工作区默认为 Web 仓库的父目录，可用 `--workspace` 或 `ENGINEER_WIKI_WORKSPACE_ROOT` 指定。配置默认读取工作区下的 `runtime/config/knowledge-bases.yaml`，可用 `ENGINEER_WIKI_CONFIG` 覆盖。
 
 ## 运行边界与数据
 

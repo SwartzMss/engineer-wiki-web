@@ -8,6 +8,7 @@ import logging
 import os
 import re
 import shutil
+import signal
 import stat
 import time
 import uuid
@@ -285,22 +286,22 @@ class QueryWorker:
 
 
 def main():
+    if os.name == "nt":
+        signal.signal(signal.SIGBREAK, signal.default_int_handler)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     parser = argparse.ArgumentParser(description="TRAE ACP Wiki Query worker")
     parser.add_argument("--timeout", type=float, default=300)
     parser.add_argument("--once", action="store_true")
-    parser.add_argument("--external-isolation-confirmed", action="store_true",
-                        help="管理员确认进程已外部隔离；不是平台自动验证")
+    parser.add_argument("--worker-id", help="由启动器指定的 Worker ID")
+    parser.add_argument("--external-isolation-confirmed", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
-    if not args.external_isolation_confirmed:
-        parser.error("必须先确认 TRAE Agent 的外部隔离和信任边界")
     try:
         host = TraeAcpHost(args.timeout)
     except ValueError as error:
         parser.error(str(error))
     settings = Settings.from_env()
     store = RunStore.for_workspace(settings.workspace_root)
-    worker = QueryWorker(settings.workspace_root, store, host, "acp-" + uuid.uuid4().hex, settings=settings)
+    worker = QueryWorker(settings.workspace_root, store, host, args.worker_id or "acp-" + uuid.uuid4().hex, settings=settings)
     try:
         while True:
             result = worker.run_once()

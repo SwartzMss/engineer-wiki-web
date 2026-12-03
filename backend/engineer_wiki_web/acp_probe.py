@@ -48,7 +48,7 @@ def probe(host, report=print) -> None:
                 or answer.answer.split() != [memory_token, page_token]):
             raise QueryFailure("跨进程恢复或历史上下文探测未通过")
         report("PASS：实际启动、ACP v1、loadSession、文件读取、两轮上下文与退出均通过。")
-        report("注意：该探测不证明沙箱隔离、网络限制或权限策略有效，仍需管理员独立验证。")
+        report("该探测验证 ACP 和只读问答流程，运行权限由本机 TRAE 配置决定。")
     except (HostStopUnconfirmed, KeyboardInterrupt):
         # An interrupted caller cannot independently prove the process is gone.
         stopped = False
@@ -62,10 +62,8 @@ def probe(host, report=print) -> None:
 def main():
     parser = argparse.ArgumentParser(description="TRAE ACP 实机两轮诊断（仅合成资料）")
     parser.add_argument("--timeout", type=float, default=120, help="每轮超时秒数")
-    parser.add_argument("--external-isolation-confirmed", action="store_true")
+    parser.add_argument("--external-isolation-confirmed", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
-    if not args.external_isolation_confirmed:
-        parser.error("必须先确认 Agent 外部隔离；探测不是隔离证明")
     try:
         probe(TraeAcpHost(args.timeout))
     except (AcpFailure, QueryFailure, SessionPersistenceError, HostStopUnconfirmed) as error:

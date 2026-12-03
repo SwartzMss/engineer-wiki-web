@@ -1,23 +1,18 @@
 import QueryPanel from './QueryPanel';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { MouseEvent, ReactNode } from 'react';
 import { SafeMarkdown } from './SafeMarkdown';
 import type { Components } from 'react-markdown';
 import {
   AlertCircle,
-  ArrowLeft,
-  BookOpen,
-  ChevronRight,
-  CircleAlert,
   FileText,
   Network,
   RefreshCw,
   Search,
-  ShieldCheck,
+  X,
 } from 'lucide-react';
 import { ApiError, fetchWikiGraph, fetchWikiPage, fetchWikiSearch, fetchWikiSnapshot } from './api';
 import type {
-  GraphDirection,
   GraphResponse,
   WikiSnapshot,
   SearchResponse,
@@ -28,8 +23,6 @@ import type {
 
 interface ReaderProps {
   knowledgeBaseId: string;
-  displayName: string;
-  onBack: () => void;
 }
 
 function highlightQuery(text: string, query: string): ReactNode {
@@ -45,11 +38,6 @@ function highlightQuery(text: string, query: string): ReactNode {
       : <span key={index}>{part}</span>,
   );
 }
-
-function shortSha(value: string): string {
-  return value.slice(0, 10) + '…' + value.slice(-6);
-}
-
 
 function escapesWikiRoot(href: string, currentPath: string): boolean {
   const normalizedHref = href.replace(/\\/g, '/');
@@ -132,69 +120,34 @@ function MarkdownContent({
 
 function PageGraphPanel({
   graph,
-  centerPageId,
-  direction,
-  depth,
+  selectedPageId,
   loading,
   error,
-  onDirectionChange,
-  onDepthChange,
   onNavigate,
 }: {
   graph: GraphResponse | null;
-  centerPageId: string;
-  direction: GraphDirection;
-  depth: 1 | 2;
+  selectedPageId: string | null;
   loading: boolean;
   error: string | null;
-  onDirectionChange: (value: GraphDirection) => void;
-  onDepthChange: (value: 1 | 2) => void;
   onNavigate: (pageId: string) => void;
 }) {
   const layout = useMemo(() => {
-    if (!graph) return null;
-    const nodeIds = new Set(graph.nodes.map((node) => node.page_id));
-    const distances = new Map<string, number>([[centerPageId, 0]]);
-    let frontier = new Set([centerPageId]);
-    for (let level = 1; level <= depth; level += 1) {
-      const next = new Set<string>();
-      for (const edge of graph.edges) {
-        if (direction !== 'incoming' && frontier.has(edge.source_page_id)) {
-          next.add(edge.target_page_id);
-        }
-        if (direction !== 'outgoing' && frontier.has(edge.target_page_id)) {
-          next.add(edge.source_page_id);
-        }
-      }
-      for (const pageId of distances.keys()) next.delete(pageId);
-      for (const pageId of next) {
-        if (nodeIds.has(pageId)) distances.set(pageId, level);
-      }
-      frontier = next;
-    }
-
-    const first = graph.nodes
-      .filter((node) => node.page_id !== centerPageId && (distances.get(node.page_id) ?? 1) === 1)
-      .sort((a, b) => a.page_id.localeCompare(b.page_id));
-    const second = graph.nodes
-      .filter((node) => node.page_id !== centerPageId && distances.get(node.page_id) === 2)
-      .sort((a, b) => a.page_id.localeCompare(b.page_id));
-    const rowCount = Math.max(first.length, second.length, 1);
-    const height = Math.max(520, rowCount * 86 + 100);
+    if (!graph?.nodes.length) return null;
+    const count = graph.nodes.length;
+    const columns = count > 6 ? 3 : 2;
+    const width = columns === 3 ? 840 : 600;
+    const rows = Math.ceil(count / columns);
+    const height = Math.max(340, 120 + rows * 128);
     const positions = new Map<string, { x: number; y: number }>();
-    positions.set(centerPageId, { x: 150, y: height / 2 });
-    const placeNodes = (items: GraphResponse['nodes'], x: number) => {
-      items.forEach((node, index) => {
-        positions.set(node.page_id, {
-          x,
-          y: ((index + 1) * height) / (items.length + 1),
-        });
-      });
-    };
-    placeNodes(first, 520);
-    placeNodes(second, 890);
-    return { positions, height };
-  }, [graph, centerPageId, direction, depth]);
+    graph.nodes.forEach((node, index) => {
+      const row = Math.floor(index / columns);
+      const rowSize = Math.min(columns, count - row * columns);
+      const x = width / 2 + (index % columns - (rowSize - 1) / 2) * 255;
+      const y = ((row + 1) * height) / (rows + 1);
+      positions.set(node.page_id, { x, y });
+    });
+    return { positions, width, height };
+  }, [graph]);
 
   const edgePaths = useMemo(() => {
     if (!graph || !layout) return [];
@@ -212,7 +165,8 @@ function PageGraphPanel({
       const key = edge.source_page_id + '\u0000' + edge.target_page_id;
       const siblings = groups.get(key) ?? [index];
       const siblingIndex = siblings.indexOf(index);
-      const offset = (siblingIndex - (siblings.length - 1) / 2) * 18;
+      const reverseKey = edge.target_page_id + '\u0000' + edge.source_page_id;
+      const offset = (siblingIndex - (siblings.length - 1) / 2) * 14 + (groups.has(reverseKey) ? 15 : 0);
       if (edge.source_page_id === edge.target_page_id) {
         return {
           key: String(index),
@@ -231,128 +185,85 @@ function PageGraphPanel({
       const startY = source.y + dy * scale;
       const endX = target.x - dx * scale;
       const endY = target.y - dy * scale;
+      const length = Math.hypot(dx, dy);
       return {
         key: String(index),
         d: 'M ' + startX + ' ' + startY +
-          ' Q ' + ((source.x + target.x) / 2) + ' ' + ((source.y + target.y) / 2 + offset) +
+          ' Q ' + ((source.x + target.x) / 2 - (dy / length) * offset) + ' ' + ((source.y + target.y) / 2 + (dx / length) * offset) +
           ' ' + endX + ' ' + endY,
       };
     }).filter((item): item is { key: string; d: string } => item !== null);
   }, [graph, layout]);
 
-  const nodeById = useMemo(() => {
-    const result = new Map<string, GraphResponse['nodes'][number]>();
-    for (const node of graph?.nodes ?? []) result.set(node.page_id, node);
-    return result;
-  }, [graph]);
-
   return (
-    <section className="reader-graph-panel" aria-label="页面关系图">
-      <div className="reader-graph-toolbar">
-        <div>
-          <strong>页面关系图</strong>
-          <span>
-            中心：{graph?.nodes.find((node) => node.page_id === centerPageId)?.title ?? centerPageId}
-            {' · '}仅展示 Markdown 中明确存在的页面链接
-          </span>
-        </div>
-        <div className="reader-graph-controls">
-          <label>
-            方向
-            <select value={direction} onChange={(event) => onDirectionChange(event.target.value as GraphDirection)}>
-              <option value="both">双向</option>
-              <option value="outgoing">出链</option>
-              <option value="incoming">入链</option>
-            </select>
-          </label>
-          <label>
-            深度
-            <select value={depth} onChange={(event) => onDepthChange(Number(event.target.value) as 1 | 2)}>
-              <option value={1}>1 层</option>
-              <option value={2}>2 层</option>
-            </select>
-          </label>
-        </div>
-      </div>
-
+    <section className="reader-graph-panel" aria-label="知识图谱">
       {loading && <div className="reader-graph-message"><RefreshCw size={14} className="spin" /> 正在构建当前快照的页面关系…</div>}
       {error && <div className="reader-graph-error"><AlertCircle size={14} /> {error}</div>}
 
       {graph && graph.nodes.length > 0 && layout && (
         <>
-          <div className="reader-graph-meta">
-            <span>{graph.nodes.length} 个页面</span>
-            <span>{graph.edges.length} 条链接</span>
-            <span title={graph.snapshot_id}>Snapshot · {shortSha(graph.snapshot_id)}</span>
-          </div>
-          {graph.nodes.length === 1 && graph.edges.length === 0 ? (
-            <div className="reader-graph-empty">当前页面没有指向其他 Wiki 页面的关联</div>
-          ) : (
-            <div className="reader-graph-canvas">
-              <svg
-                viewBox={'0 0 1040 ' + layout.height}
-                width="1040"
-                height={layout.height}
-                role="group"
-                aria-label="页面之间的有向 Markdown 链接关系"
-              >
-                <defs>
-                  <marker id="reader-graph-arrow" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
-                    <path d="M0,0 L0,6 L7,3 z" />
-                  </marker>
-                </defs>
-                <g className="reader-graph-edges">
-                  {edgePaths.map((edge) => (
-                    <path key={edge.key} d={edge.d} markerEnd="url(#reader-graph-arrow)" />
-                  ))}
-                </g>
-                <g className="reader-graph-nodes">
-                  {graph.nodes.map((node) => {
-                    const position = layout.positions.get(node.page_id);
-                    if (!position) return null;
-                    const isCenter = node.page_id === centerPageId;
-                    const title = node.title.length > 26 ? node.title.slice(0, 26) + '…' : node.title;
-                    return (
-                      <g
-                        key={node.page_id}
-                        className={
-                          'reader-graph-node ' +
-                          (isCenter ? 'is-center ' : '') +
-                          (node.content_status === 'stale' ? 'is-stale' : '')
+          <div className="reader-graph-canvas">
+            <svg
+              viewBox={`0 0 ${layout.width} ${layout.height}`}
+              width={layout.width}
+              height={layout.height}
+              role="group"
+              aria-label="页面之间的有向 Markdown 链接关系"
+            >
+              <defs>
+                <marker id="reader-graph-arrow" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+                  <path d="M0,0 L0,6 L7,3 z" />
+                </marker>
+              </defs>
+              <g className="reader-graph-edges">
+                {edgePaths.map((edge) => (
+                  <path key={edge.key} d={edge.d} markerEnd="url(#reader-graph-arrow)" />
+                ))}
+              </g>
+              <g className="reader-graph-nodes">
+                {graph.nodes.map((node) => {
+                  const position = layout.positions.get(node.page_id);
+                  if (!position) return null;
+                  const isSelected = node.page_id === selectedPageId;
+                  const title = node.title.length > 18 ? node.title.slice(0, 18) + '…' : node.title;
+                  return (
+                    <g
+                      key={node.page_id}
+                      className={
+                        'reader-graph-node ' +
+                        (isSelected ? 'is-selected ' : '') +
+                        (node.content_status === 'stale' ? 'is-stale' : '')
+                      }
+                      transform={'translate(' + (position.x - 108) + ', ' + (position.y - 30) + ')'}
+                      role="button"
+                      tabIndex={0}
+                      aria-label={'打开页面：' + node.title}
+                      onClick={() => onNavigate(node.page_id)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter' || event.key === ' ') {
+                          event.preventDefault();
+                          onNavigate(node.page_id);
                         }
-                        transform={'translate(' + (position.x - 108) + ', ' + (position.y - 30) + ')'}
-                        role="button"
-                        tabIndex={0}
-                        aria-label={'打开页面：' + node.title}
-                        onClick={() => onNavigate(node.page_id)}
-                        onKeyDown={(event) => {
-                          if (event.key === 'Enter' || event.key === ' ') {
-                            event.preventDefault();
-                            onNavigate(node.page_id);
-                          }
-                        }}
-                      >
-                        <title>{node.title} · {node.page_id}</title>
-                        <rect width="216" height="60" rx="8" />
-                        <text x="12" y="24" className="reader-graph-node-title">{title}</text>
-                        <text x="12" y="43" className="reader-graph-node-type">
-                          {node.page_type}{node.content_status === 'stale' ? ' · 待复核' : ''}
-                        </text>
-                      </g>
-                    );
-                  })}
-                </g>
-              </svg>
-            </div>
-          )}
+                      }}
+                    >
+                      <title>{node.title} · {node.page_id}</title>
+                      <rect width="216" height="60" rx="8" />
+                      <text x="108" y="31" textAnchor="middle" dominantBaseline="middle" className="reader-graph-node-title">{title}</text>
+                    </g>
+                  );
+                })}
+              </g>
+            </svg>
+          </div>
           {graph.truncated && (
             <div className="reader-graph-truncated">
-              <AlertCircle size={13} /> 图谱已截断，部分节点或链接未返回；可缩小范围或调整中心页面
+              <AlertCircle size={13} /> 图谱范围有限，可搜索其他页面
             </div>
           )}
           {graph.warnings.length > 0 && (
             <details className="reader-graph-warnings">
-              <summary><AlertCircle size={13} /> {graph.warnings.length} 项断链 / 解析提醒</summary>
+              <summary>图谱详情</summary>
+              <p>{graph.warnings.length} 项链接或解析提醒</p>
               <ul>
                 {graph.warnings.map((warning, index) => (
                   <li key={(warning.page_id ?? 'graph') + '-' + (warning.target ?? '') + '-' + index}>
@@ -364,23 +275,6 @@ function PageGraphPanel({
               </ul>
             </details>
           )}
-          {graph.edges.length > 0 && (
-            <div className="reader-graph-edge-list">
-              {graph.edges.slice(0, 30).map((edge, index) => (
-                <div key={edge.source_page_id + '-' + edge.target_page_id + '-' + edge.target_path + '-' + (edge.anchor ?? '') + '-' + index}>
-                  <button type="button" onClick={() => onNavigate(edge.source_page_id)}>
-                    {nodeById.get(edge.source_page_id)?.title ?? edge.source_page_id}
-                  </button>
-                  <span>{edge.link_text || edge.target_path}</span>
-                  <button type="button" onClick={() => onNavigate(edge.target_page_id)}>
-                    {nodeById.get(edge.target_page_id)?.title ?? edge.target_page_id}
-                  </button>
-                  {edge.anchor && <code>#{edge.anchor}</code>}
-                </div>
-              ))}
-              {graph.edges.length > 30 && <small>仅列出前 30 条链接；完整关系见上方图谱</small>}
-            </div>
-          )}
         </>
       )}
       {graph && graph.nodes.length === 0 && <div className="reader-graph-empty">当前快照没有可显示的页面</div>}
@@ -388,55 +282,14 @@ function PageGraphPanel({
   );
 }
 
-function PageTree({
-  pages,
-  selectedPageId,
-  onSelect,
-}: {
-  pages: WikiPageSummary[];
-  selectedPageId: string | null;
-  onSelect: (pageId: string) => void;
-}) {
-  const groups = useMemo(() => {
-    const result = new Map<string, WikiPageSummary[]>();
-    for (const page of pages) {
-      const parts = page.path.split('/');
-      const group = parts.slice(0, -1).join('/') || '根目录';
-      const existing = result.get(group) ?? [];
-      existing.push(page);
-      result.set(group, existing);
-    }
-    return [...result.entries()].sort(([a], [b]) => a.localeCompare(b));
-  }, [pages]);
-
-  return (
-    <div className="reader-page-tree">
-      {groups.map(([group, items]) => (
-        <section className="reader-tree-group" key={group}>
-          <div className="reader-tree-folder">{group}</div>
-          {items.sort((a, b) => a.title.localeCompare(b.title)).map((page) => (
-            <button
-              type="button"
-              key={page.page_id}
-              className={'reader-tree-page ' + (selectedPageId === page.page_id ? 'reader-tree-page-active' : '')}
-              onClick={() => onSelect(page.page_id)}
-              title={page.path}
-            >
-              <FileText size={14} />
-              <span>{page.title}</span>
-              {page.content_status === 'stale' && <span className="reader-stale-dot" title="内容过期" />}
-            </button>
-          ))}
-        </section>
-      ))}
-    </div>
-  );
-}
-
-export default function ReaderView({ knowledgeBaseId, displayName, onBack }: ReaderProps) {
+export default function ReaderView({ knowledgeBaseId }: ReaderProps) {
+  const articleDialog = useRef<HTMLDialogElement>(null);
+  const [view, setView] = useState<'graph' | 'chat'>('graph');
   const [snapshot, setSnapshot] = useState<WikiSnapshot | null>(null);
   const [page, setPage] = useState<WikiPage | null>(null);
-  const [selectedPageId, setSelectedPageId] = useState<string | null>(null);
+  const [selectedPageId, setSelectedPageId] = useState<string | null>(
+    () => new URLSearchParams(window.location.hash.slice(1)).get('page'),
+  );
   const [snapshotLoading, setSnapshotLoading] = useState(true);
   const [pageLoading, setPageLoading] = useState(false);
   const [snapshotError, setSnapshotError] = useState<string | null>(null);
@@ -448,9 +301,6 @@ export default function ReaderView({ knowledgeBaseId, displayName, onBack }: Rea
   const [searchResults, setSearchResults] = useState<SearchResponse | null>(null);
   const [searchLoading, setSearchLoading] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
-  const [graphOpen, setGraphOpen] = useState(false);
-  const [graphDirection, setGraphDirection] = useState<GraphDirection>('both');
-  const [graphDepth, setGraphDepth] = useState<1 | 2>(1);
   const [graphData, setGraphData] = useState<GraphResponse | null>(null);
   const [graphLoading, setGraphLoading] = useState(false);
   const [graphError, setGraphError] = useState<string | null>(null);
@@ -464,7 +314,7 @@ export default function ReaderView({ knowledgeBaseId, displayName, onBack }: Rea
       setSelectedPageId((current) =>
         current && result.pages.some((item) => item.page_id === current)
           ? current
-          : result.pages[0]?.page_id ?? null,
+          : null,
       );
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') return;
@@ -554,7 +404,7 @@ export default function ReaderView({ knowledgeBaseId, displayName, onBack }: Rea
 
 
   useEffect(() => {
-    if (!graphOpen || !snapshot || !selectedPageId) {
+    if (!snapshot) {
       setGraphData(null);
       setGraphError(null);
       setGraphLoading(false);
@@ -567,9 +417,6 @@ export default function ReaderView({ knowledgeBaseId, displayName, onBack }: Rea
     void fetchWikiGraph(
       knowledgeBaseId,
       {
-        pageId: selectedPageId,
-        direction: graphDirection,
-        depth: graphDepth,
         limit: 100,
         snapshotId: snapshot.snapshot_id,
       },
@@ -577,7 +424,7 @@ export default function ReaderView({ knowledgeBaseId, displayName, onBack }: Rea
     )
       .then((result) => {
         if (result.snapshot_id !== snapshot.snapshot_id) {
-          setGraphError('图谱所属快照已变化，正在刷新；请重新打开关联页面');
+          setGraphError('图谱所属快照已变化，正在重新加载图谱');
           void loadSnapshot();
           return;
         }
@@ -586,7 +433,7 @@ export default function ReaderView({ knowledgeBaseId, displayName, onBack }: Rea
       .catch((error: unknown) => {
         if (error instanceof DOMException && error.name === 'AbortError') return;
         if (error instanceof ApiError && error.code === 'snapshot_changed') {
-          setGraphError('Wiki 快照已变化，正在刷新；请重新打开关联页面');
+          setGraphError('Wiki 快照已变化，正在重新加载图谱');
           void loadSnapshot();
           return;
         }
@@ -598,15 +445,11 @@ export default function ReaderView({ knowledgeBaseId, displayName, onBack }: Rea
     return () => controller.abort();
   }, [
     knowledgeBaseId,
-    graphOpen,
     snapshot?.snapshot_id,
-    selectedPageId,
-    graphDirection,
-    graphDepth,
   ]);
 
   useEffect(() => {
-    if (!selectedPageId) {
+    if (!snapshot || !selectedPageId) {
       setPage(null);
       return;
     }
@@ -635,8 +478,6 @@ export default function ReaderView({ knowledgeBaseId, displayName, onBack }: Rea
 
   const handleNavigate = (pageId: string) => {
     setSelectedPageId(pageId);
-    setGraphData(null);
-    setGraphError(null);
     window.history.replaceState(null, '', '#page=' + encodeURIComponent(pageId));
   };
 
@@ -654,249 +495,125 @@ export default function ReaderView({ knowledgeBaseId, displayName, onBack }: Rea
     [snapshot?.pages],
   );
 
+  useEffect(() => {
+    const dialog = articleDialog.current;
+    if (!dialog) return;
+    if (snapshot && selectedPageId && !dialog.open) dialog.showModal();
+    if (!selectedPageId && dialog.open) dialog.close();
+  }, [snapshot, selectedPageId]);
+
+  function closeArticle() {
+    setSelectedPageId(null);
+    const url = new URL(window.location.href);
+    url.hash = '';
+    window.history.replaceState(null, '', url);
+  }
+
   return (
-    <div className="reader-shell">
-      <header className="reader-topbar">
-        <button className="reader-back-button" type="button" onClick={onBack}>
-          <ArrowLeft size={16} /> 返回知识库
-        </button>
-        <div className="reader-breadcrumb">
-          <BookOpen size={15} />
-          <span>{displayName}</span>
-          <ChevronRight size={14} />
-          <strong>Wiki Reader</strong>
-        </div>
-        <button
-          className="icon-button"
-          type="button"
-          onClick={() => void loadSnapshot()}
-          disabled={snapshotLoading}
-          title="重新验证快照"
-          aria-label="重新验证快照"
-        >
-          <RefreshCw size={15} className={snapshotLoading ? 'spin' : ''} />
-        </button>
-      </header>
-
-      <div className="reader-layout">
-        <aside className="reader-sidebar">
-          {snapshot && <QueryPanel key={knowledgeBaseId} knowledgeBaseId={knowledgeBaseId} snapshotId={snapshot.snapshot_id} onNavigate={handleNavigate} />}
-          <div className="reader-sidebar-title">
-            <div><span>KNOWLEDGE BASE</span><strong>{displayName}</strong></div>
-            <BookOpen size={18} />
-          </div>
-
-          {snapshot && (
+    <main className="workspace-content" data-view={view}>
+      <nav className="workspace-switch" aria-label="工作区视图">
+        <button type="button" aria-pressed={view === 'graph'} onClick={() => setView('graph')}>知识图谱</button>
+        <button type="button" aria-pressed={view === 'chat'} onClick={() => setView('chat')}>对话</button>
+      </nav>
+      <section className="workspace-graph" aria-labelledby="graph-heading">
+        <header className="workspace-panel-heading">
+          <h1 id="graph-heading"><Network size={21} aria-hidden="true" /> 知识图谱</h1>
+          <button className="icon-button" type="button" onClick={() => void loadSnapshot()}
+            disabled={snapshotLoading} title="重新验证快照" aria-label="重新验证快照">
+            <RefreshCw size={16} className={snapshotLoading ? 'spin' : ''} />
+          </button>
+        </header>
+        {snapshotError ? (
+          <p className="workspace-notice" role="alert">{snapshotError}</p>
+        ) : snapshot ? (
+          <>
             <section className="reader-search-panel" aria-label="全文搜索">
               <label className="reader-search-label" htmlFor="reader-search-input">搜索知识</label>
               <div className="reader-search-input-wrap">
-                <Search size={15} />
-                <input
-                  id="reader-search-input"
-                  type="search"
-                  value={searchQuery}
-                  onChange={(event) => setSearchQuery(event.target.value)}
-                  placeholder="搜索中文、英文、路径或标识符"
-                  maxLength={200}
-                />
+                <Search size={15} aria-hidden="true" />
+                <input id="reader-search-input" type="search" value={searchQuery}
+                  onChange={event => setSearchQuery(event.target.value)}
+                  placeholder="搜索标题或正文" maxLength={200} />
               </div>
-              <div className="reader-search-filters">
-                <select
-                  aria-label="页面类型筛选"
-                  value={searchPageType}
-                  onChange={(event) => setSearchPageType(event.target.value)}
-                >
-                  <option value="">全部类型</option>
-                  {pageTypes.map((type) => <option value={type} key={type}>{type}</option>)}
-                </select>
-                <select
-                  aria-label="内容状态筛选"
-                  value={searchContentStatus}
-                  onChange={(event) => setSearchContentStatus(event.target.value)}
-                >
-                  <option value="">全部状态</option>
-                  <option value="accepted">来源标注已接受</option>
-                  <option value="unreviewed">未标注审核状态</option>
-                  <option value="stale">待复核</option>
-                </select>
-                <input
-                  aria-label="来源 ID 筛选"
-                  value={searchSourceId}
-                  onChange={(event) => setSearchSourceId(event.target.value)}
-                  placeholder="来源 ID（可选）"
-                  maxLength={128}
-                />
-              </div>
-              {searchLoading && <div className="reader-search-message"><RefreshCw size={12} className="spin" /> 正在搜索…</div>}
-              {searchError && <div className="reader-search-error">{searchError}</div>}
+              <details className="workspace-filters">
+                <summary>筛选</summary>
+                <div className="reader-search-filters">
+                  <select aria-label="页面类型筛选" value={searchPageType}
+                    onChange={event => setSearchPageType(event.target.value)}>
+                    <option value="">全部类型</option>
+                    {pageTypes.map(type => <option value={type} key={type}>{type}</option>)}
+                  </select>
+                  <select aria-label="内容状态筛选" value={searchContentStatus}
+                    onChange={event => setSearchContentStatus(event.target.value)}>
+                    <option value="">全部状态</option>
+                    <option value="accepted">来源标注已接受</option>
+                    <option value="unreviewed">未标注审核状态</option>
+                    <option value="stale">待复核</option>
+                  </select>
+                  <input aria-label="来源 ID 筛选" value={searchSourceId}
+                    onChange={event => setSearchSourceId(event.target.value)}
+                    placeholder="来源 ID（可选）" maxLength={128} />
+                </div>
+              </details>
+              {searchLoading && <div className="reader-search-message" role="status">正在搜索…</div>}
+              {searchError && <div className="reader-search-error" role="alert">{searchError}</div>}
               {searchResults && searchResults.query === searchQuery.trim() && (
                 <div className="reader-search-results">
-                  <div className="reader-search-results-heading">
-                    <span>搜索结果</span><strong>{searchResults.total}</strong>
-                  </div>
-                  {searchResults.results.length === 0 ? (
+                  <div className="reader-search-results-heading">搜索结果 <strong>{searchResults.total}</strong></div>
+                  {searchResults.results.length === 0 && (
                     <div className="reader-search-empty">没有找到匹配的页面</div>
-                  ) : (
-                    searchResults.results.map((result) => (
-                      <button
-                        type="button"
-                        className="reader-search-result"
-                        key={result.page_id}
-                        onClick={() => handleSearchNavigate(result)}
-                      >
-                        <span className="reader-search-result-top">
-                          <strong>{highlightQuery(result.title, searchQuery)}</strong>
-                          <small className={result.content_status === 'stale' ? 'is-stale' : ''}>
-                            {result.content_status === 'stale' ? '待复核' : result.content_status === 'unreviewed' ? '未标注审核状态' : '来源标注已接受'}
-                          </small>
-                        </span>
-                        <span className="reader-search-result-meta">
-                          {result.page_type} · {result.matched_fields.map((field) => ({
-                            title: '标题',
-                            body: '正文',
-                          })[field]).join(' / ')} · 来源：{result.source_ids.join(', ') || '无'}
-                        </span>
-                        <span className="reader-search-result-snippet">
-                          {highlightQuery(result.snippet, searchQuery)}
-                        </span>
-                        <span className="reader-search-result-path">{result.path}</span>
-                      </button>
-                    ))
                   )}
-                </div>
-              )}
-            </section>
-          )}
-          {snapshotLoading && !snapshot ? (
-            <div className="reader-sidebar-loading">正在加载 Wiki 快照…</div>
-          ) : snapshot ? (
-            <>
-              <div className="reader-tree-heading">
-                <span>Wiki 页面</span>
-                <strong>{snapshot.page_count}</strong>
-              </div>
-              <PageTree pages={snapshot.pages} selectedPageId={selectedPageId} onSelect={handleNavigate} />
-              {snapshot.hidden_page_count > 0 && (
-                <div className="reader-hidden-note">
-                  <ShieldCheck size={14} />
-                  {snapshot.hidden_page_count} 个页面未进入当前阅读视图
-                </div>
-              )}
-            </>
-          ) : (
-            <div className="reader-sidebar-error"><AlertCircle size={16} /> 快照不可用</div>
-          )}
-        </aside>
-
-        <main className="reader-main">
-          {snapshotError ? (
-            <section className="reader-error-state">
-              <div className="reader-error-icon"><CircleAlert size={24} /></div>
-              <h2>无法读取 Wiki</h2>
-              <p>{snapshotError}</p>
-              <button className="reader-retry-button" type="button" onClick={() => void loadSnapshot()}>
-                <RefreshCw size={14} /> 重新验证
-              </button>
-            </section>
-          ) : snapshotLoading && !snapshot ? (
-            <div className="reader-loading"><RefreshCw size={18} className="spin" /> 正在加载 Wiki 快照</div>
-          ) : snapshot && snapshot.page_count === 0 ? (
-            <section className="reader-empty-state">
-              <BookOpen size={27} />
-              <h2>当前没有可阅读的页面</h2>
-              <p>当前有 {snapshot.hidden_page_count} 个页面未进入普通阅读视图。</p>
-              {snapshot.warnings.length > 0 && (
-                <details className="reader-warnings reader-empty-warnings" open>
-                  <summary><AlertCircle size={14} /> {snapshot.warning_count} 项读取提醒</summary>
-                  <ul>{snapshot.warnings.map((warning, index) => (
-                    <li key={warning.page_id + '-' + warning.change_id + '-' + index}>{warning.message}</li>
-                  ))}</ul>
-                </details>
-              )}
-            </section>
-          ) : (
-            <>
-              {snapshot && (
-                <div className="snapshot-strip">
-                  <div><ShieldCheck size={14} /><span>目录内容快照（未校验发布）</span></div>
-                  <span className="snapshot-sha" title={snapshot.snapshot_id}>{shortSha(snapshot.snapshot_id)}</span>
-                  <span className="snapshot-count">{snapshot.page_count} 页 · {snapshot.hidden_page_count} 页隐藏</span>
-                </div>
-              )}
-              {snapshot && snapshot.warnings.length > 0 && (
-                <details className="reader-warnings">
-                  <summary><AlertCircle size={14} /> {snapshot.warning_count} 项可见性 / 溯源提醒</summary>
-                  <ul>{snapshot.warnings.map((warning, index) => (
-                    <li key={warning.page_id + '-' + warning.change_id + '-' + index}>{warning.message}</li>
-                  ))}</ul>
-                </details>
-              )}
-              {graphOpen && snapshot && selectedPageId && (
-                <PageGraphPanel
-                  graph={graphData && graphData.snapshot_id === snapshot.snapshot_id ? graphData : null}
-                  centerPageId={selectedPageId}
-                  direction={graphDirection}
-                  depth={graphDepth}
-                  loading={graphLoading}
-                  error={graphError}
-                  onDirectionChange={setGraphDirection}
-                  onDepthChange={setGraphDepth}
-                  onNavigate={handleNavigate}
-                />
-              )}
-              {pageLoading ? (
-                <div className="reader-loading"><RefreshCw size={18} className="spin" /> 正在读取页面</div>
-              ) : pageError ? (
-                <div className="reader-inline-error"><AlertCircle size={16} /> {pageError}</div>
-              ) : page ? (
-                <article className="reader-article">
-                  <div className="reader-article-meta">
-                    <span className="reader-page-type">{page.page_type}</span>
-                    <span className={'reader-content-status ' + (page.content_status === 'stale' ? 'is-stale' : '')}>
-                      {page.content_status === 'stale' ? '内容待复核' : page.content_status === 'unreviewed' ? '未标注审核状态' : '来源标注已接受'}
-                    </span>
-                    {page.change_id && <span className="reader-change-id">Change · {page.change_id}</span>}
-                    <button
-                      type="button"
-                      className={'reader-graph-toggle ' + (graphOpen ? 'is-active' : '')}
-                      onClick={() => setGraphOpen((current) => !current)}
-                      aria-expanded={graphOpen}
-                    >
-                      <Network size={13} /> {graphOpen ? '收起关联图' : '关联页面'}
+                  {searchResults.results.map(result => (
+                    <button type="button" className="reader-search-result" key={result.page_id}
+                      onClick={() => handleSearchNavigate(result)}>
+                      <strong>{highlightQuery(result.title, searchQuery)}</strong>
+                      <span className="reader-search-result-snippet">{highlightQuery(result.snippet, searchQuery)}</span>
                     </button>
-                  </div>
-                  <h1>{page.title}</h1>
-                  <div className="reader-page-path">{page.path}</div>
-                  <MarkdownContent page={page} pages={snapshot?.pages ?? []} onNavigate={handleNavigate} />
-
-                  {page.source_revisions.length > 0 && (
-                    <section className="reader-reference-section">
-                      <div className="reader-reference-heading"><h2>来源版本</h2><span>{page.source_revisions.length}</span></div>
-                      {page.source_revisions.map(item => (
-                        <div key={item.source_id + ':' + item.revision_id} className="reader-source-revision">
-                          <strong>{item.source_id}</strong>
-                          <div className="reader-source-revision-id">{item.revision_id}</div>
-                        </div>
-                      ))}
-                    </section>
-                  )}
-
-                  <section className="reader-page-footer">
-                    <span>Wiki Snapshot</span>
-                    <code>{snapshot?.snapshot_id}</code>
-                  </section>
-                </article>
-              ) : (
-                <div className="reader-empty-state">
-                  <FileText size={25} />
-                  <h2>选择一个页面开始阅读</h2>
-                  <p>左侧目录包含当前快照可阅读的页面。</p>
+                  ))}
                 </div>
               )}
-            </>
-          )}
-        </main>
+            </section>
+            <PageGraphPanel
+              graph={graphData?.snapshot_id === snapshot.snapshot_id ? graphData : null}
+              selectedPageId={selectedPageId}
+              loading={graphLoading}
+              error={graphError}
+              onNavigate={handleNavigate}
+            />
+          </>
+        ) : <p className="workspace-notice" role="status">正在加载知识图谱…</p>}
+      </section>
+      <div className="workspace-chat">
+        {snapshot ? (
+          <QueryPanel knowledgeBaseId={knowledgeBaseId} snapshotId={snapshot.snapshot_id}
+            pages={snapshot.pages} onNavigate={handleNavigate} />
+        ) : <p className="workspace-notice">知识库加载后可使用对话。</p>}
       </div>
-    </div>
+      <dialog ref={articleDialog} className="workspace-article-dialog" aria-labelledby="article-dialog-title" onClose={closeArticle}>
+        <header className="workspace-panel-heading">
+          <strong id="article-dialog-title"><FileText size={17} aria-hidden="true" /> Wiki 正文</strong>
+          <form method="dialog"><button className="icon-button" type="submit" aria-label="关闭正文"><X size={20} /></button></form>
+        </header>
+        {pageLoading ? <p className="workspace-notice" role="status">正在读取页面…</p> : pageError ? (
+          <p className="workspace-notice" role="alert">{pageError}</p>
+        ) : page && snapshot && (
+          <article className="reader-article">
+            {page.markdown.trimStart().split(/\r?\n/, 1)[0]?.trimEnd() !== '# ' + page.title && <h1>{page.title}</h1>}
+            <MarkdownContent page={page} pages={snapshot.pages} onNavigate={handleNavigate} />
+            {page.source_revisions.length > 0 && (
+              <details className="reader-reference-section">
+                <summary>来源版本</summary>
+                {page.source_revisions.map(item => (
+                  <div key={item.source_id + ':' + item.revision_id} className="reader-source-revision">
+                    <strong>{item.source_id}</strong>
+                    <div className="reader-source-revision-id">{item.revision_id}</div>
+                  </div>
+                ))}
+              </details>
+            )}
+          </article>
+        )}
+      </dialog>
+    </main>
   );
 }

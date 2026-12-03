@@ -4,10 +4,10 @@ Web 直接使用 ACP v1 与本地 TRAE Agent 通信，不需要模型 API、外�
 
 ## 启动
 
-安装并登录 TRAE CLI，确认 traecli 位于 Worker 的 PATH。启动 Web 后，另开终端（使用相同 Python 环境与 ENGINEER_WIKI_WORKSPACE_ROOT）：
+安装并登录 TRAE CLI 后，运行 `python -m engineer_wiki_web.launch`。启动器先做 ACP 诊断，再启动 Web 与 Worker。若需要单独调试 Worker，先运行下文的诊断，再从与 Web 相同的 Python 环境和工作区运行：
 
 ```bash
-python -m engineer_wiki_web.query_worker --external-isolation-confirmed
+python -m engineer_wiki_web.query_worker
 ```
 
 --timeout 默认 300 秒，支持 1–3600 秒；--once 只执行一次领取。无需手动启动 ACP Server。Worker 自动运行：
@@ -18,14 +18,14 @@ traecli --sandbox read-only --permission-mode default acp serve
 
 参数参考 [TRAE ACP 文档](https://docs.trae.cn/cli_agent-client-protocol) 和 [CLI 参数](https://docs.trae.cn/cli_command-line-parameters)。ACP 文档没有单独确认 --sandbox 在 ACP 模式下的支持，真实安装版本必须实机验证；不支持时直接失败，不去掉安全参数重试。
 
-**安全边界**：管理员须先确认进程运行在实际隔离环境（专用账号/容器、仅允许读取该轮查询视图及运行 TRAE 所需资源），并验证 TRAE 的权限和网络配置、登录数据及用户配置中的 MCP/插件/Hooks。--external-isolation-confirmed 是管理员声明，不是隔离证明。cwd、只读文件属性、Prompt、默认 permission-mode 均不是完整沙箱。Worker 继承管理员进程环境；不要在其中放无关凭据。Web 不提供任意执行命令或扩大权限的接口。
+**运行边界**：Web 和 Worker 按可信本机单用户模式运行。Worker 使用 TRAE 的只读参数和默认权限模式，ACP 客户端拒绝额外授权。TRAE 实际可访问的目录和网络由本机 CLI、操作系统以及用户配置决定。查询工作目录与只读参数无法保证 Agent 只读取当前查询视图。请核对本机 TRAE 的 MCP、插件和 Hooks，只接入授权给当前 TRAE 账号处理的 Wiki。需要强隔离时，应在完成外部隔离验证的环境中运行。
 
 ## 实机诊断
 
-在确认外部隔离后运行：
+从与 Worker 相同的环境运行：
 
 ```bash
-python -m engineer_wiki_web.acp_probe --external-isolation-confirmed
+python -m engineer_wiki_web.acp_probe
 ```
 
 诊断使用随机校验码的临时合成 Wiki，不访问业务知识库或 RunStore；按实际启动参数执行两轮（首次读取文件，第二次跨进程 session/load 并回忆上轮记忆码）。检查 ACP v1、loadSession、答案与引用、正常退出。失败返回非零退出码；不输出原始 Agent 回复或凭据。会话仍由 TRAE 自身管理。通过不证明实际权限、网络、沙箱隔离有效。诊断需要登录并可能产生两轮模型调用。

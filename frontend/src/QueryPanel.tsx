@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { cancelQueryRun, createChat, createQueryRun, fetchChat, fetchChats } from './api';
+import { ArrowUp, BookOpen, MessageCircle, Plus } from 'lucide-react';
+import { cancelQueryRun, createChat, createQueryRun, fetchChat, fetchChatAvailability, fetchChats } from './api';
 import type { ChatSession, ChatSummary, QueryRun } from './api';
+import type { WikiPageSummary } from './types';
 import { applyRun, createChatRequestGate, mergeChatDelta, terminalPrefix } from './chat-state';
 import { SafeMarkdown } from './SafeMarkdown';
 
@@ -9,9 +11,10 @@ const labels: Record<QueryRun['execution_status'], string> = {
   completed: '已结束', failed: '执行失败', cancelled: '已取消', interrupted: '已中断',
 };
 
-export default function QueryPanel({ knowledgeBaseId, snapshotId, onNavigate }: {
+export default function QueryPanel({ knowledgeBaseId, snapshotId, pages, onNavigate }: {
   knowledgeBaseId: string;
   snapshotId: string;
+  pages: WikiPageSummary[];
   onNavigate: (pageId: string) => void;
 }) {
   const [question, setQuestion] = useState('');
@@ -24,6 +27,7 @@ export default function QueryPanel({ knowledgeBaseId, snapshotId, onNavigate }: 
   const [pending, setPending] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [availability, setAvailability] = useState<'checking' | 'online' | 'offline' | 'unknown'>('checking');
   const gate = useRef(createChatRequestGate()).current;
   const [pollError, setPollError] = useState<string | null>(null);
   const retry = useRef<{ question: string; chatId: string; key: string } | null>(null);
@@ -33,6 +37,33 @@ export default function QueryPanel({ knowledgeBaseId, snapshotId, onNavigate }: 
   const outdated = !!current && current.snapshot_id !== snapshotId;
   const blocked = !!current && !current.active && !current.can_continue;
   const disabled = pending || loading || active || outdated || blocked || (!!selected && !current) || !!pollError;
+  const canSend = !disabled && availability === 'online' && !!question.trim();
+  const transcript = useRef<HTMLDivElement>(null);
+  const stickToBottom = useRef(true);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    async function refreshAvailability() {
+      try {
+        const online = await fetchChatAvailability(knowledgeBaseId, controller.signal);
+        if (!controller.signal.aborted) setAvailability(online ? 'online' : 'offline');
+      } catch {
+        if (!controller.signal.aborted) setAvailability('unknown');
+      } finally {
+        if (!controller.signal.aborted) timer = setTimeout(refreshAvailability, 5000);
+      }
+    }
+    void refreshAvailability();
+    return () => {
+      controller.abort();
+      if (timer !== undefined) clearTimeout(timer);
+    };
+  }, [knowledgeBaseId]);
+
+  useEffect(() => {
+    if (transcript.current && stickToBottom.current) transcript.current.scrollTop = transcript.current.scrollHeight;
+  }, [current?.turns]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -42,7 +73,7 @@ export default function QueryPanel({ knowledgeBaseId, snapshotId, onNavigate }: 
       if (controller.signal.aborted) return;
       setSessions(items);
       serverChat.current = null;
-      selectedRef.current = items[0]?.chat_id ?? '';
+      selectedRef.current = '';
       setSelected(selectedRef.current);
       setLoading(false);
     }).catch(err => {
@@ -100,11 +131,12 @@ export default function QueryPanel({ knowledgeBaseId, snapshotId, onNavigate }: 
     setError(null);
     setLoading(!!id);
     retry.current = null;
+    stickToBottom.current = true;
   }
 
   async function submit() {
     const value = question.trim();
-    if (!value || disabled) return;
+    if (!canSend) return;
     const ticket = gate.beginMutation();
     if (ticket === null) return;
     setPending(true);
@@ -165,17 +197,27 @@ export default function QueryPanel({ knowledgeBaseId, snapshotId, onNavigate }: 
   }
 
   return (
-    <details className="reader-query-panel" open>
-      <summary>AI 对话 · TRAE ACP</summary>
-      <div className="chat-session-controls">
+    <section className="reader-query-panel" aria-labelledby="chat-heading">
+      <header className="workspace-panel-heading">
+        <h2 id="chat-heading"><MessageCircle size={20} aria-hidden="true" /> 对话</h2>
+        <button type="button" className="chat-new" disabled={pending || loading || (!selected && !question)}
+          onClick={() => selected ? select('') : setQuestion('')}><Plus size={16} aria-hidden="true" /> 新建会话</button>
+      </header>
+      <div className="chat-session-controls" hidden={!sessions.length}>
         <select aria-label="历史会话" value={selected} disabled={pending || loading} onChange={e => select(e.target.value)}>
-          <option value="">新会话</option>
+          <option value="">历史会话</option>
           {sessions.map(item => <option key={item.chat_id} value={item.chat_id}>{item.title?.slice(0, 45) || '空会话'} · {item.created_at.slice(0, 10)}</option>)}
         </select>
-        <button type="button" disabled={pending || loading} onClick={() => select('')}>新建会话</button>
       </div>
-      {current && <div className="chat-transcript" aria-live="polite">
-        {current.turns.map(turn => {
+      <div className="chat-transcript" ref={transcript} aria-live="polite" onScroll={event => {
+        const { scrollTop, clientHeight, scrollHeight } = event.currentTarget;
+        stickToBottom.current = scrollHeight - clientHeight - scrollTop < 32;
+      }}>
+        {!current?.turns.length && <div className="chat-empty">
+          <MessageCircle size={29} aria-hidden="true" />
+          <strong>{loading ? '正在加载对话…' : '向知识库提问'}</strong>
+        </div>}
+        {current?.turns.map(turn => {
           const result = turn.query_result;
           return <section className="chat-turn" key={turn.run_id}>
             <div className="chat-user-message">{turn.request.input.question}</div>
@@ -185,32 +227,36 @@ export default function QueryPanel({ knowledgeBaseId, snapshotId, onNavigate }: 
                 {result.citations.length > 0 && <ul className="reader-query-citations">
                   {result.citations.map(citation => <li key={citation.page_id}>
                     <button type="button" disabled={result.snapshot_id !== snapshotId}
-                      onClick={() => onNavigate(citation.page_id)}>{citation.page_id}</button>
+                      onClick={() => onNavigate(citation.page_id)}><BookOpen size={14} aria-hidden="true" />
+                      {pages.find(page => page.page_id === citation.page_id)?.title ?? citation.page_id}</button>
                   </li>)}
                 </ul>}
               </> : <>
                 <small>{labels[turn.execution_status]}</small>
                 {turn.failure_message && <p role="alert">{turn.failure_message}</p>}
                 {turn.preview && <><div className="markdown-body chat-markdown"><SafeMarkdown markdown={turn.preview} /></div><small>生成中 · 尚未校验</small></>}
-                {turn.execution_status === 'queued' && !current.runner_available && <p>尚未检测到 Query Worker。</p>}
               </>}
             </div>
           </section>;
         })}
-      </div>}
+      </div>
       {outdated && <p>Wiki 快照已变化，历史回答仅供参考，请新建会话。</p>}
       {blocked && <p>上一轮未可靠完成或会话已达上限，请新建会话。</p>}
-      <form onSubmit={event => { event.preventDefault(); void submit(); }}>
-        <label htmlFor="wiki-query-question">问题</label>
+      <form className="chat-compose" onSubmit={event => { event.preventDefault(); void submit(); }}>
+        {availability !== 'online' && <p className="chat-availability" role="status">
+          {availability === 'offline' ? '对话服务离线。启动 TRAE Query Worker 后即可发送。'
+            : availability === 'checking' ? '正在检查对话服务…' : '暂时无法确认对话服务状态，正在重试。'}
+        </p>}
+        <label className="visually-hidden" htmlFor="wiki-query-question">问题</label>
         <textarea id="wiki-query-question" value={question} maxLength={4000}
           onChange={event => setQuestion(event.target.value)} disabled={disabled}
           placeholder={current?.turns.length ? '继续追问…' : '例如：这个模块主要负责什么？'} rows={3} />
-        <button type="submit" disabled={!question.trim() || disabled}>发送</button>
+        <button className="chat-send" type="submit" disabled={!canSend}><ArrowUp size={16} aria-hidden="true" /> 发送</button>
         {current?.active && <button type="button" onClick={() => void cancel()}
           disabled={pending || last?.execution_status === 'cancel_requested'}>停止生成</button>}
       </form>
       {pollError && <p role="alert">{pollError}，正在重新连接…</p>}
       {error && <p role="alert">{error}</p>}
-    </details>
+    </section>
   );
 }

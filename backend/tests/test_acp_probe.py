@@ -61,8 +61,9 @@ def test_probe_retains_view_if_stop_unconfirmed():
             acp_probe.cleanup_view(host.calls[0][0])
 
 
-def test_probe_requires_external_isolation(monkeypatch):
+def test_probe_cli_runs_without_extra_flags(monkeypatch):
+    host = ProbeHost()
+    monkeypatch.setattr(acp_probe, "TraeAcpHost", lambda _: host)
     monkeypatch.setattr(sys, "argv", ["acp_probe"])
-    with pytest.raises(SystemExit) as error:
-        acp_probe.main()
-    assert error.value.code == 2
+    acp_probe.main()
+    assert len(host.calls) == 2
