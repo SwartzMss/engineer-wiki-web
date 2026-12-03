@@ -7,7 +7,9 @@ export function createChatRequestGate() {
   let busy = false;
   return {
     invalidate() {
+      if (busy) return false;
       generation += 1;
+      return true;
     },
     beginRead() {
       if (busy) return null;

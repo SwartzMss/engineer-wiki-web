@@ -55,6 +55,7 @@ export default function QueryPanel({ knowledgeBaseId, snapshotId, onNavigate }: 
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     async function poll() {
+      if (controller.signal.aborted) return;
       const ticket = gate.beginRead();
       if (ticket === null) return;
       try {
@@ -79,8 +80,7 @@ export default function QueryPanel({ knowledgeBaseId, snapshotId, onNavigate }: 
   }, [selected, pending, knowledgeBaseId, gate]);
 
   function select(id: string) {
-    if (pending || id === selected) return;
-    gate.invalidate();
+    if (pending || id === selected || !gate.invalidate()) return;
     setPollError(null);
     setSelected(id);
     setChat(null);

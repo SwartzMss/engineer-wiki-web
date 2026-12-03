@@ -24,7 +24,7 @@ jobs:
         run: pytest
 
   frontend:
-    name: Frontend typecheck and build
+    name: Frontend tests, typecheck and build
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -36,5 +36,7 @@ jobs:
           node-version: "22"
       - name: Install dependencies
         run: npm install --no-audit --no-fund
+      - name: Frontend regression tests
+        run: npm test
       - name: Typecheck and build
         run: npm run build
