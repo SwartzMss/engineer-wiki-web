@@ -38,14 +38,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      # Temporary release-branch step: retrieve the generated npm lock from CI.
-      - name: Generate dependency lock
-        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
-      - name: Export generated dependency lock
-        run: node -e "const s=JSON.stringify(require('./package-lock.json')); for(let i=0;i<s.length;i+=4000) console.log('LOCK_CHUNK:'+s.slice(i,i+4000)); console.log('LOCK_END:'+s.length)"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
       - name: Frontend regression tests
         run: npm test
       - name: Typecheck and build
         run: npm run build
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Browser regression tests
+        run: npm run test:e2e
