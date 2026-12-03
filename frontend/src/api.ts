@@ -170,7 +170,7 @@ export interface ChatSession extends ChatSummary {
 }
 
 export async function fetchChats(knowledgeBaseId: string, signal?: AbortSignal): Promise<ChatSummary[]> {
-  const response = await fetch('/api/v1/knowledge-bases/' + encodeURIComponent(knowledgeBaseId) + '/chats', { signal });
+  const response = await fetch('/api/v1/knowledge-bases/' + encodeURIComponent(knowledgeBaseId) + '/chats', { signal, cache: 'no-store' });
   if (!response.ok) throw await readApiError(response);
   return ((await response.json()) as { chats: ChatSummary[] }).chats;
 }
@@ -185,7 +185,7 @@ export async function createChat(knowledgeBaseId: string, snapshotId: string): P
 }
 
 export async function fetchChat(chatId: string, signal?: AbortSignal): Promise<ChatSession> {
-  const response = await fetch('/api/v1/chats/' + encodeURIComponent(chatId), { signal });
+  const response = await fetch('/api/v1/chats/' + encodeURIComponent(chatId), { signal, cache: 'no-store' });
   if (!response.ok) throw await readApiError(response);
   return await response.json() as ChatSession;
 }

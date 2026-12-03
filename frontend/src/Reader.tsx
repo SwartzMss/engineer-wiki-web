@@ -1,10 +1,8 @@
 import QueryPanel from './QueryPanel';
 import { useEffect, useMemo, useState } from 'react';
 import type { MouseEvent, ReactNode } from 'react';
-import ReactMarkdown from 'react-markdown';
+import { SafeMarkdown } from './SafeMarkdown';
 import type { Components } from 'react-markdown';
-import rehypeSanitize from 'rehype-sanitize';
-import remarkGfm from 'remark-gfm';
 import {
   AlertCircle,
   ArrowLeft,
@@ -126,9 +124,7 @@ function MarkdownContent({
 
   return (
     <div className="markdown-body">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeSanitize]} components={components}>
-        {page.markdown}
-      </ReactMarkdown>
+      <SafeMarkdown markdown={page.markdown} components={components} />
     </div>
   );
 }
