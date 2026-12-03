@@ -76,3 +76,16 @@ def test_shared_wiki_path_policy_accepts_unicode_and_spaces():
     from engineer_wiki_web.paths import wiki_page_parts
 
     assert wiki_page_parts("模块/Design notes.MD") == ("模块", "Design notes.MD")
+
+
+def test_mount_detection_falls_back_on_python311_windows(tmp_path, monkeypatch):
+    from engineer_wiki_web.paths import is_mount_point
+    import os
+
+    def unsupported(path):
+        raise NotImplementedError
+
+    monkeypatch.setattr(Path, "is_mount", unsupported)
+    monkeypatch.setattr(os.path, "ismount", lambda path: path == tmp_path)
+    assert is_mount_point(tmp_path)
+    assert not is_mount_point(tmp_path / "other")

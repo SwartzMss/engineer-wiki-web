@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Iterator, Literal
 
 from .run_models import RunCreateRequest
+from .paths import is_mount_point
 
 _RUN_OUTCOMES = {"PASS", "PARTIAL", "BLOCKED", "FAIL"}
 _WORKER_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
@@ -68,7 +69,7 @@ def _workspace_store_path(workspace_root: Path) -> Path:
                 raise RunStoreError("Run Store 路径超出授权工作区")
             ancestor = resolved
             while ancestor != root:
-                if ancestor.is_mount():
+                if is_mount_point(ancestor):
                     raise RunStoreError("Run Store 路径经过工作区内部挂载点")
                 ancestor = ancestor.parent
             current = resolved

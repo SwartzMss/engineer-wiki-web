@@ -20,7 +20,7 @@ from .acp_client import AcpFailure, HostStopUnconfirmed, QueryCancelled, run_tur
 from .acp_process import SessionPersistenceError
 from .config import load_config
 from .models import KnowledgeBase
-from .paths import wiki_page_parts
+from .paths import is_mount_point, wiki_page_parts
 from .query_contract import HostAnswer, bind_answer
 from .reader import ReaderError, load_snapshot_data
 from .run_store import RunStateConflict, RunStore
@@ -69,7 +69,7 @@ def chat_view(store, chat):
     # Stable absolute cwd for session/load; never reuse an existing/orphaned directory.
     parent = store.database_path.parent.resolve(strict=True) / "chat-views"
     parent.mkdir(mode=0o700, exist_ok=True)
-    if parent.is_symlink() or parent.is_mount() or parent.resolve(strict=True) != parent:
+    if parent.is_symlink() or is_mount_point(parent) or parent.resolve(strict=True) != parent:
         raise ValueError("Chat 查询视图根路径不安全")
     if not re.fullmatch(r"chat_[0-9a-f]{32}", chat["chat_id"]):
         raise ValueError("Chat ID 无效")

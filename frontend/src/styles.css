@@ -341,25 +341,8 @@ h1 { margin: 0; font-size: 30px; letter-spacing: -1px; color: #1a2940; font-weig
 .reader-reference-heading { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
 .reader-reference-heading h2 { margin: 0; color: #34445b; font-size: 14px; }
 .reader-reference-heading span { padding: 2px 6px; border-radius: 10px; background: #f0f3f8; color: #7d8ba0; font-size: 9px; }
-.reader-claim, .reader-evidence { margin: 9px 0; padding: 13px 14px; border: 1px solid #e9edf3; border-radius: 7px; background: #fcfdff; }
-.reader-claim-top, .reader-evidence-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.reader-claim-top strong, .reader-evidence-top strong { color: #64758d; font: 10px monospace; }
-.claim-status, .evidence-status { padding: 3px 7px; border-radius: 10px; font-size: 9px; }
-.claim-verified, .evidence-valid { background: #eaf7f1; color: #34896e; }
-.claim-inferred { background: #eef2ff; color: #5a70bd; }
-.claim-unknown, .claim-stale, .evidence-stale, .evidence-unverified { background: #fff5e3; color: #a97724; }
-.claim-contradicted, .evidence-conflicting, .evidence-inaccessible { background: #fff0ef; color: #bf5656; }
-.evidence-redacted { background: #f0f1f4; color: #747e8c; }
-.reader-claim p { margin: 9px 0 5px; color: #53647a; font-size: 11px; line-height: 1.7; }
-.claim-note { margin-top: 5px; color: #929eae; font-size: 10px; line-height: 1.6; }
-.claim-evidence-links { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; }
-.claim-evidence-links span { padding: 4px 6px; border-radius: 4px; background: #f0f3f8; color: #7c899d; font: 9px monospace; }
-.reader-evidence-top strong { display: inline-flex; align-items: center; gap: 5px; }
-.reader-evidence-source { margin-top: 9px; color: #52647b; font-size: 11px; font-weight: 650; }
-.reader-evidence-source span { color: #9aa5b3; font: 9px monospace; font-weight: 400; }
-.reader-evidence-locator { margin-top: 6px; color: #687990; font: 10px ui-monospace, monospace; overflow-wrap: anywhere; }
-.reader-evidence-revision { display: flex; align-items: center; gap: 5px; margin-top: 6px; color: #9aa5b3; font: 9px monospace; overflow-wrap: anywhere; }
-.reader-evidence blockquote { margin: 9px 0 0; padding-left: 10px; border-left: 2px solid #dfe6f1; color: #929eae; font-size: 10px; }
+.reader-source-revision { margin: 9px 0; padding: 13px 14px; border: 1px solid #e9edf3; border-radius: 7px; background: #fcfdff; }
+.reader-source-revision-id { display: flex; align-items: center; gap: 5px; margin-top: 6px; color: #9aa5b3; font: 9px monospace; overflow-wrap: anywhere; }
 .reader-page-footer { display: flex; flex-direction: column; gap: 5px; margin-top: 30px; padding-top: 13px; border-top: 1px solid #edf0f4; color: #a0aaba; font: 9px monospace; }
 .reader-page-footer code { overflow-wrap: anywhere; color: #8794a7; }
 .reader-loading { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 260px; color: #8c99aa; font-size: 11px; }

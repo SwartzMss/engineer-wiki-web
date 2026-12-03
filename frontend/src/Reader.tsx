@@ -720,10 +720,10 @@ export default function ReaderView({ knowledgeBaseId, displayName, onBack }: Rea
                   <option value="stale">待复核</option>
                 </select>
                 <input
-                  aria-label="Source ID 筛选"
+                  aria-label="来源 ID 筛选"
                   value={searchSourceId}
                   onChange={(event) => setSearchSourceId(event.target.value)}
-                  placeholder="Source ID（可选）"
+                  placeholder="来源 ID（可选）"
                   maxLength={128}
                 />
               </div>
@@ -754,7 +754,7 @@ export default function ReaderView({ knowledgeBaseId, displayName, onBack }: Rea
                           {result.page_type} · {result.matched_fields.map((field) => ({
                             title: '标题',
                             body: '正文',
-                          })[field]).join(' / ')} · Source: {result.source_ids.join(', ') || '无'}
+                          })[field]).join(' / ')} · 来源：{result.source_ids.join(', ') || '无'}
                         </span>
                         <span className="reader-search-result-snippet">
                           {highlightQuery(result.snippet, searchQuery)}
@@ -873,9 +873,9 @@ export default function ReaderView({ knowledgeBaseId, displayName, onBack }: Rea
                     <section className="reader-reference-section">
                       <div className="reader-reference-heading"><h2>来源版本</h2><span>{page.source_revisions.length}</span></div>
                       {page.source_revisions.map(item => (
-                        <div key={item.source_id + ':' + item.revision_id} className="reader-evidence">
+                        <div key={item.source_id + ':' + item.revision_id} className="reader-source-revision">
                           <strong>{item.source_id}</strong>
-                          <div className="reader-evidence-revision">{item.revision_id}</div>
+                          <div className="reader-source-revision-id">{item.revision_id}</div>
                         </div>
                       ))}
                     </section>

@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .models import KnowledgeBase
-from .paths import PathPolicyError, resolve_workspace_path, is_internal_wiki_name, validate_wiki_component
+from .paths import is_mount_point, PathPolicyError, resolve_workspace_path, is_internal_wiki_name, validate_wiki_component
 import yaml
 
 from .config import _UniqueKeyLoader
@@ -66,7 +66,7 @@ def _safe_path(root: Path, path: Path) -> None:
         if not current.is_relative_to(root):
             raise ValueError("路径超出 Wiki 目录")
         info = current.lstat()
-        if _is_link(info) or current.is_mount():
+        if _is_link(info) or is_mount_point(current):
             raise ValueError("不读取符号链接、重解析点或挂载点")
         current = current.parent
     if path.resolve(strict=True) != path:
@@ -267,7 +267,7 @@ def load_snapshot_data(knowledge_base: KnowledgeBase, workspace_root: Path, *, c
                 continue
             try:
                 info = entry.stat(follow_symlinks=False)
-                if _is_link(info) or path.is_mount():
+                if _is_link(info) or is_mount_point(path):
                     warnings.append({"message": f"已跳过链接或挂载点：{relative}"})
                     if is_markdown:
                         hidden += 1
