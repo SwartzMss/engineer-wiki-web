@@ -40,3 +40,29 @@ def resolve_workspace_path(workspace_root: Path, locator: str) -> Path:
         current = current.parent
 
     return resolved
+
+
+# A page visible to the Reader must also be materializable in the ACP view.
+_INTERNAL_NAMES = {"_meta", "__pycache__", "agents.md", "claude.md", "gemini.md"}
+_INVALID_PORTABLE_CHARS = frozenset('<>:"\\|?*')
+
+
+def is_internal_wiki_name(name: str) -> bool:
+    return name.startswith(".") or name.lower() in _INTERNAL_NAMES
+
+
+def validate_wiki_component(name: str) -> None:
+    if (not name or name in {".", ".."} or is_internal_wiki_name(name)
+            or "/" in name or any(ch in _INVALID_PORTABLE_CHARS for ch in name)
+            or name.endswith((" ", ".")) or PureWindowsPath(name).is_reserved()
+            or any(ord(ch) < 32 or ord(ch) == 127 or 0xD800 <= ord(ch) <= 0xDFFF for ch in name)):
+        raise PathPolicyError("Wiki 路径包含不安全或不可移植的名称")
+
+
+def wiki_page_parts(relative: str) -> tuple[str, ...]:
+    parts = tuple(relative.split("/"))
+    if not relative.lower().endswith(".md"):
+        raise PathPolicyError("Wiki 页面必须为 Markdown 文件")
+    for part in parts:
+        validate_wiki_component(part)
+    return parts

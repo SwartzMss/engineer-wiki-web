@@ -11,7 +11,7 @@ import shutil
 import stat
 import time
 import uuid
-from pathlib import Path, PurePosixPath, PureWindowsPath
+from pathlib import Path
 from typing import Callable, Protocol
 
 from pydantic import ValidationError
@@ -20,6 +20,7 @@ from .acp_client import AcpFailure, HostStopUnconfirmed, QueryCancelled, run_tur
 from .acp_process import SessionPersistenceError
 from .config import load_config
 from .models import KnowledgeBase
+from .paths import wiki_page_parts
 from .query_contract import HostAnswer, bind_answer
 from .reader import ReaderError, load_snapshot_data
 from .run_store import RunStateConflict, RunStore
@@ -80,17 +81,7 @@ def chat_view(store, chat):
 
 
 def _view_path(root: Path, relative: str) -> Path:
-    parts = relative.split("/")
-    if (not relative or "\\" in relative or PurePosixPath(relative).is_absolute()
-            or PureWindowsPath(relative).drive or any(
-                not part or part in {".", ".."} or part.startswith(".")
-                or part.lower() in {"_meta", "agents.md", "claude.md", "gemini.md"}
-                or ':' in part or part.endswith((' ', '.')) or PureWindowsPath(part).is_reserved()
-                or any(ord(ch) < 32 or ord(ch) == 127 for ch in part)
-                for part in parts)
-            or not relative.lower().endswith(".md")):
-        raise ValueError("Wiki 页面路径不能用于只读查询视图")
-    return root.joinpath(*parts)
+    return root.joinpath(*wiki_page_parts(relative))
 
 
 def prepare_view(root: Path, snapshot: dict, checkpoint: Callable[[], None]) -> None:
@@ -214,7 +205,7 @@ class QueryWorker:
             chat = self.store.chat_context(run_id, self.worker_id)
             kb = KnowledgeBase.model_validate(config)
             self.verify_authorization(kb)
-            snapshot = load_snapshot_data(kb, self.root, checkpoint=control.checkpoint)
+            snapshot = load_snapshot_data(kb, self.root, checkpoint=control.checkpoint, use_cache=False)
             control.checkpoint(force=True)
             expected = request["input"]["snapshot_id"]
             if expected != snapshot["snapshot_id"]:

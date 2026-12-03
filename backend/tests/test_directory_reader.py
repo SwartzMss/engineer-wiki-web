@@ -138,3 +138,158 @@ def test_directory_query_accepts_acp_run(tmp_path, monkeypatch):
     assert response.json()["query_result"] is None
     assert (tmp_path / "runtime/state/runs.sqlite3").exists()
     assert not (tmp_path / "runtime/workspaces").exists()
+
+
+def test_cache_reuses_unchanged_files_and_invalidates_changed_files(tmp_path, monkeypatch):
+    import engineer_wiki_web.reader as reader
+
+    root = tmp_path / _kb().path
+    first = _write(root, "index.md", "# Overview")
+    second = _write(root, "modules/core.md", "# Core")
+    calls = []
+    real_read = reader._read_page
+
+    def counted(root, path, info):
+        calls.append(path)
+        return real_read(root, path, info)
+
+    monkeypatch.setattr(reader, "_read_page", counted)
+    monkeypatch.setattr(reader, "_PAGE_CACHE", reader._PageCache())
+    a = reader.load_snapshot_data(_kb(), tmp_path)
+    assert set(calls) == {first, second}
+    calls.clear()
+    b = reader.load_snapshot_data(_kb(), tmp_path)
+    assert a == b
+    assert not calls
+    reader.read_page(_kb(), tmp_path, a["pages"][0]["page_id"])
+    assert not calls
+    second.write_text("# Changed core", encoding="utf-8")
+    c = reader.load_snapshot_data(_kb(), tmp_path)
+    assert calls == [second]
+    assert c["snapshot_id"] != a["snapshot_id"]
+    calls.clear()
+    third = _write(root, "other.md", "# Other")
+    first.unlink()
+    d = reader.load_snapshot_data(_kb(), tmp_path)
+    assert calls == [third]
+    assert d["snapshot_id"] != c["snapshot_id"]
+    assert {p["path"] for p in d["pages"]} == {"modules/core.md", "other.md"}
+
+
+def test_cache_results_are_isolated_and_force_read_bypasses_cache(tmp_path, monkeypatch):
+    import engineer_wiki_web.reader as reader
+
+    root = tmp_path / _kb().path
+    path = _write(root, "index.md", "# Original")
+    snap = reader.load_snapshot_data(_kb(), tmp_path)
+    page_id = snap["pages"][0]["page_id"]
+    snap["page_details"][page_id]["markdown"] = "modified by caller"
+    assert reader.load_snapshot_data(_kb(), tmp_path)["page_details"][page_id]["markdown"] == "# Original"
+    calls = []
+    real_read = reader._read_page
+
+    def counted(root, path, info):
+        calls.append(path)
+        return real_read(root, path, info)
+
+    monkeypatch.setattr(reader, "_read_page", counted)
+    fresh = reader.load_snapshot_data(_kb(), tmp_path, use_cache=False)
+    assert calls == [path]
+    assert fresh["snapshot_id"] == snap["snapshot_id"]
+
+
+def test_cache_never_reuses_invalid_or_unreadable_file(tmp_path, monkeypatch):
+    import engineer_wiki_web.reader as reader
+
+    root = tmp_path / _kb().path
+    valid = _write(root, "index.md", "# Valid")
+    bad = _write(root, "bad.md", "---\ninvalid: [\n---\nbody")
+    reader.load_snapshot_data(_kb(), tmp_path)
+    calls = []
+    real_read = reader._read_page
+
+    def counted(root, path, info):
+        calls.append(path)
+        return real_read(root, path, info)
+
+    monkeypatch.setattr(reader, "_read_page", counted)
+    real_access = reader.os.access
+    monkeypatch.setattr(reader.os, "access", lambda path, mode: False if path == valid else real_access(path, mode))
+    snap = reader.load_snapshot_data(_kb(), tmp_path)
+    assert calls == [bad]
+    assert snap["page_count"] == 0
+    assert snap["hidden_page_count"] == 2
+
+
+def test_cache_does_not_follow_replaced_symlink(tmp_path):
+    root = tmp_path / _kb().path
+    page = _write(root, "index.md", "# Visible")
+    load_snapshot_data(_kb(), tmp_path)
+    outside = _write(tmp_path, "private.md", "# Secret")
+    page.unlink()
+    try:
+        page.symlink_to(outside)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlink unavailable")
+    snap = load_snapshot_data(_kb(), tmp_path)
+    assert snap["page_count"] == 0
+    assert snap["warning_count"] == 1
+
+
+def test_cache_is_bounded(tmp_path, monkeypatch):
+    import engineer_wiki_web.reader as reader
+
+    cache = reader._PageCache(max_bytes=20, max_entries=2)
+    monkeypatch.setattr(reader, "_PAGE_CACHE", cache)
+    root = tmp_path / _kb().path
+    for i in range(5):
+        _write(root, f"{i}.md", "# Page")
+    snap = reader.load_snapshot_data(_kb(), tmp_path)
+    assert snap["page_count"] == 5
+    assert len(cache.entries) <= 2
+    assert cache.bytes <= 20
+
+
+def test_reader_and_view_share_portable_paths(tmp_path):
+    import os
+    from engineer_wiki_web.query_worker import prepare_view
+
+    root = tmp_path / _kb().path
+    _write(root, "index.md", "# Visible")
+    _write(root, "中文/设计.md", "# Design")
+    _write(root, "AGENTS.md/hidden.md", "# Hidden instructions")
+    if os.name != "nt":
+        _write(root, "bad:name.md", "# Invalid")
+        _write(root, "aux.md", "# Reserved")
+        _write(root, "bad?/hidden.md", "# Invalid directory")
+    snap = load_snapshot_data(_kb(), tmp_path)
+    assert {p["path"] for p in snap["pages"]} == {"index.md", "中文/设计.md"}
+    view = tmp_path / "view"
+    view.mkdir()
+    try:
+        prepare_view(view, snap, lambda: None)
+        assert (view / "中文/设计.md").read_text(encoding="utf-8") == "# Design"
+        assert {p.relative_to(view).as_posix() for p in view.rglob("*.md")} == {"index.md", "中文/设计.md"}
+    finally:
+        from engineer_wiki_web.query_worker import cleanup_view
+        cleanup_view(view)
+
+
+def test_explicit_snapshot_refresh_rehashes_and_populates_cache(tmp_path, monkeypatch):
+    import engineer_wiki_web.reader as reader
+
+    path = _write(tmp_path / _kb().path, "index.md", "# Page")
+    reader.load_snapshot_data(_kb(), tmp_path)
+    calls = []
+    real_read = reader._read_page
+
+    def counted(root, file_path, info):
+        calls.append(file_path)
+        return real_read(root, file_path, info)
+
+    monkeypatch.setattr(reader, "_read_page", counted)
+    snap = reader.read_snapshot(_kb(), tmp_path)
+    assert calls == [path]
+    calls.clear()
+    reader.read_page(_kb(), tmp_path, snap["pages"][0]["page_id"])
+    assert calls == []

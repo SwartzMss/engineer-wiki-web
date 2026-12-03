@@ -16,10 +16,14 @@ path 相对于 ENGINEER_WIKI_WORKSPACE_ROOT。若工程 Wiki 产物的 Markdown 
 
 - 递归读取 UTF-8 Markdown（.md），以目录为根解析相对链接。无需 frontmatter；有 frontmatter 时可识别 id、title、type、content_status、change_id 和 source_revisions。无有效 ID 时使用路径摘要。
 - 无状态页面标记 unreviewed；accepted / stale 是来源标注，不代表 Web 审核。显式 candidate / superseded 隐藏；无效 frontmatter 或不安全文件会产生警告。重复页面 ID 阻止快照。
-- 排除隐藏条目、_meta、AGENTS.md / CLAUDE.md / GEMINI.md、符号链接、重解析点和内部挂载点。不读取非 Markdown 文件，不跟随页面中的链接读取任意本地路径。
+- 排除隐藏条目、_meta、AGENTS.md / CLAUDE.md / GEMINI.md、符号链接、重解析点和内部挂载点。不读取非 Markdown 文件，不跟随页面中的链接读取任意本地路径。Reader 与 ACP 使用同一相对路径规则，排除 Windows 保留名称、不可移植字符、尾部空格/点和控制字符；支持中文和普通空格。内部名称对应的目录同样排除。
 - 单页最大 2 MiB，读取总量最大 64 MiB，目录条目最多 50000，Markdown 文件最多 10000。达到总量限制会拒绝快照，避免误报完整结果。
 - 快照 ID 是目录相对路径、文件内容摘要及可见性信息的 SHA-256；不是 Git commit，也不提供历史恢复。文件变化后刷新快照；Search / Graph 继续拒绝不匹配的快照 ID。管理员应避免在读取时并发改写目录；这不是事务性文件系统快照或对抗恶意本地写入者的沙箱。
 - 不读取独立 Claims / Evidence 元数据文件；已存在的 Markdown 正文照常读取，frontmatter 中的来源版本可展示和筛选。
+
+## 增量缓存
+
+Reader 使用进程内文件级 LRU 缓存（按原始文件大小计最多 64 MiB、10000 条记录）。页面读取、Search、Graph 仍重新枚举目录并校验文件身份、大小、时间戳、权限及路径边界，仅复用未变化文件的正文、解析结果与 SHA-256。新增、删除、普通修改和重命名会反映到下一次快照；非法或读取失败的文件不会被缓存。缓存命中不等同于重新校验所有字节，例如保留时间戳的 Windows 文件修改可能需要显式刷新。点击刷新快照会强制重新读取并更新缓存，ACP Worker 每轮绕过缓存重新计算内容摘要。缓存不落盘、不提供历史版本，不保证面对恶意并发写入者的事务一致性。64 MiB / 10000 文件的单快照限制仍保留。
 
 ## 问答
 
