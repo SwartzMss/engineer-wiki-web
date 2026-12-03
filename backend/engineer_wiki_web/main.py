@@ -284,6 +284,15 @@ _RUNNER_NOT_CONNECTED_MESSAGE = (
 )
 
 
+@app.get("/api/v1/knowledge-bases/{knowledge_base_id}/chat-status")
+def chat_status(knowledge_base_id: str) -> dict[str, bool]:
+    settings, _ = _load_reader_knowledge_base(knowledge_base_id)
+    try:
+        return {"runner_available": _load_run_store(settings).query_worker_available()}
+    except (RunStoreError, OSError, sqlite3.Error) as error:
+        raise _run_store_http_error(error) from error
+
+
 @app.get("/api/v1/knowledge-bases/{knowledge_base_id}/chats")
 def list_chats(knowledge_base_id: str) -> dict:
     settings, _ = _load_reader_knowledge_base(knowledge_base_id)
