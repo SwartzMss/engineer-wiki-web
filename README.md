@@ -6,7 +6,7 @@
 |---|---|
 | Reader | 浏览 Markdown 页面、目录与来源版本 |
 | Search | 全文检索，支持类型、状态和来源筛选 |
-| Graph | 查看页面之间明确存在的 Markdown 链接 |
+| 页面关系图 | 查看 Wiki 页面之间的 Markdown 链接并点击打开正文 |
 | Chat | 通过 TRAE ACP 按需读取 Wiki，支持多轮对话、引用、历史和取消 |
 
 Web 只消费知识，不负责生成、修改或发布知识。不依赖 Git、Skill 仓库、独立模型 API 或 Registry。

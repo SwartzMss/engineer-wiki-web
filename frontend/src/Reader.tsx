@@ -6,6 +6,7 @@ import type { Components } from 'react-markdown';
 import {
   AlertCircle,
   FileText,
+  MessageCircle,
   Network,
   RefreshCw,
   Search,
@@ -23,6 +24,28 @@ import type {
 
 interface ReaderProps {
   knowledgeBaseId: string;
+}
+
+type WorkspaceView = 'graph' | 'chat';
+
+const views = [
+  { id: 'graph', label: '页面关系图', icon: Network },
+  { id: 'chat', label: '对话', icon: MessageCircle },
+] as const;
+
+function viewFromUrl(): WorkspaceView {
+  return new URLSearchParams(window.location.search).get('view') === 'chat' ? 'chat' : 'graph';
+}
+
+function pageFromUrl(): string | null {
+  return new URLSearchParams(window.location.hash.slice(1)).get('page');
+}
+
+function viewUrl(view: WorkspaceView): URL {
+  const url = new URL(window.location.href);
+  url.searchParams.set('view', view);
+  url.hash = '';
+  return url;
 }
 
 function highlightQuery(text: string, query: string): ReactNode {
@@ -196,13 +219,17 @@ function PageGraphPanel({
   }, [graph, layout]);
 
   return (
-    <section className="reader-graph-panel" aria-label="知识图谱">
+    <div className="reader-graph-panel">
       {loading && <div className="reader-graph-message"><RefreshCw size={14} className="spin" /> 正在构建当前快照的页面关系…</div>}
       {error && <div className="reader-graph-error"><AlertCircle size={14} /> {error}</div>}
 
       {graph && graph.nodes.length > 0 && layout && (
         <>
-          <div className="reader-graph-canvas">
+          <div className="reader-graph-canvas" data-compact={graph.nodes.length <= 8}>
+            <div className="reader-graph-key">
+              <span><FileText size={14} aria-hidden="true" /> {graph.nodes.length} 个页面</span>
+              <span><Network size={14} aria-hidden="true" /> {graph.edges.length} 条链接</span>
+            </div>
             <svg
               viewBox={`0 0 ${layout.width} ${layout.height}`}
               width={layout.width}
@@ -214,6 +241,7 @@ function PageGraphPanel({
                 <marker id="reader-graph-arrow" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
                   <path d="M0,0 L0,6 L7,3 z" />
                 </marker>
+                <clipPath id="reader-graph-label"><rect x="52" y="8" width="154" height="44" /></clipPath>
               </defs>
               <g className="reader-graph-edges">
                 {edgePaths.map((edge) => (
@@ -248,7 +276,10 @@ function PageGraphPanel({
                     >
                       <title>{node.title} · {node.page_id}</title>
                       <rect width="216" height="60" rx="8" />
-                      <text x="108" y="31" textAnchor="middle" dominantBaseline="middle" className="reader-graph-node-title">{title}</text>
+                    <circle className="reader-graph-node-icon" cx="29" cy="30" r="15" />
+                    <FileText x={21} y={22} size={16} className="reader-graph-file" aria-hidden="true" />
+                    <text x="53" y="31" dominantBaseline="middle" clipPath="url(#reader-graph-label)"
+                      className="reader-graph-node-title">{title}</text>
                     </g>
                   );
                 })}
@@ -278,18 +309,16 @@ function PageGraphPanel({
         </>
       )}
       {graph && graph.nodes.length === 0 && <div className="reader-graph-empty">当前快照没有可显示的页面</div>}
-    </section>
+    </div>
   );
 }
 
 export default function ReaderView({ knowledgeBaseId }: ReaderProps) {
   const articleDialog = useRef<HTMLDialogElement>(null);
-  const [view, setView] = useState<'graph' | 'chat'>('graph');
+  const [view, setView] = useState(viewFromUrl);
   const [snapshot, setSnapshot] = useState<WikiSnapshot | null>(null);
   const [page, setPage] = useState<WikiPage | null>(null);
-  const [selectedPageId, setSelectedPageId] = useState<string | null>(
-    () => new URLSearchParams(window.location.hash.slice(1)).get('page'),
-  );
+  const [selectedPageId, setSelectedPageId] = useState(pageFromUrl);
   const [snapshotLoading, setSnapshotLoading] = useState(true);
   const [pageLoading, setPageLoading] = useState(false);
   const [snapshotError, setSnapshotError] = useState<string | null>(null);
@@ -332,6 +361,23 @@ export default function ReaderView({ knowledgeBaseId }: ReaderProps) {
     return () => controller.abort();
   }, [knowledgeBaseId]);
 
+  useEffect(() => {
+    const restoreView = () => {
+      setView(viewFromUrl());
+      setSelectedPageId(pageFromUrl());
+    };
+    window.addEventListener('popstate', restoreView);
+    return () => window.removeEventListener('popstate', restoreView);
+  }, []);
+
+  function navigateView(event: MouseEvent<HTMLAnchorElement>, next: WorkspaceView) {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    if (next === view) return;
+    window.history.pushState(null, '', viewUrl(next));
+    setSelectedPageId(null);
+    setView(next);
+  }
 
   useEffect(() => {
     const query = searchQuery.trim();
@@ -503,6 +549,7 @@ export default function ReaderView({ knowledgeBaseId }: ReaderProps) {
   }, [snapshot, selectedPageId]);
 
   function closeArticle() {
+    if (!selectedPageId) return;
     setSelectedPageId(null);
     const url = new URL(window.location.href);
     url.hash = '';
@@ -510,110 +557,119 @@ export default function ReaderView({ knowledgeBaseId }: ReaderProps) {
   }
 
   return (
-    <main className="workspace-content" data-view={view}>
-      <nav className="workspace-switch" aria-label="工作区视图">
-        <button type="button" aria-pressed={view === 'graph'} onClick={() => setView('graph')}>知识图谱</button>
-        <button type="button" aria-pressed={view === 'chat'} onClick={() => setView('chat')}>对话</button>
-      </nav>
-      <section className="workspace-graph" aria-labelledby="graph-heading">
-        <header className="workspace-panel-heading">
-          <h1 id="graph-heading"><Network size={21} aria-hidden="true" /> 知识图谱</h1>
-          <button className="icon-button" type="button" onClick={() => void loadSnapshot()}
-            disabled={snapshotLoading} title="重新验证快照" aria-label="重新验证快照">
-            <RefreshCw size={16} className={snapshotLoading ? 'spin' : ''} />
-          </button>
-        </header>
-        {snapshotError ? (
-          <p className="workspace-notice" role="alert">{snapshotError}</p>
-        ) : snapshot ? (
-          <>
-            <section className="reader-search-panel" aria-label="全文搜索">
-              <label className="reader-search-label" htmlFor="reader-search-input">搜索知识</label>
-              <div className="reader-search-input-wrap">
-                <Search size={15} aria-hidden="true" />
-                <input id="reader-search-input" type="search" value={searchQuery}
-                  onChange={event => setSearchQuery(event.target.value)}
-                  placeholder="搜索标题或正文" maxLength={200} />
-              </div>
-              <details className="workspace-filters">
-                <summary>筛选</summary>
-                <div className="reader-search-filters">
-                  <select aria-label="页面类型筛选" value={searchPageType}
-                    onChange={event => setSearchPageType(event.target.value)}>
-                    <option value="">全部类型</option>
-                    {pageTypes.map(type => <option value={type} key={type}>{type}</option>)}
-                  </select>
-                  <select aria-label="内容状态筛选" value={searchContentStatus}
-                    onChange={event => setSearchContentStatus(event.target.value)}>
-                    <option value="">全部状态</option>
-                    <option value="accepted">来源标注已接受</option>
-                    <option value="unreviewed">未标注审核状态</option>
-                    <option value="stale">待复核</option>
-                  </select>
-                  <input aria-label="来源 ID 筛选" value={searchSourceId}
-                    onChange={event => setSearchSourceId(event.target.value)}
-                    placeholder="来源 ID（可选）" maxLength={128} />
-                </div>
-              </details>
-              {searchLoading && <div className="reader-search-message" role="status">正在搜索…</div>}
-              {searchError && <div className="reader-search-error" role="alert">{searchError}</div>}
-              {searchResults && searchResults.query === searchQuery.trim() && (
-                <div className="reader-search-results">
-                  <div className="reader-search-results-heading">搜索结果 <strong>{searchResults.total}</strong></div>
-                  {searchResults.results.length === 0 && (
-                    <div className="reader-search-empty">没有找到匹配的页面</div>
-                  )}
-                  {searchResults.results.map(result => (
-                    <button type="button" className="reader-search-result" key={result.page_id}
-                      onClick={() => handleSearchNavigate(result)}>
-                      <strong>{highlightQuery(result.title, searchQuery)}</strong>
-                      <span className="reader-search-result-snippet">{highlightQuery(result.snippet, searchQuery)}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </section>
-            <PageGraphPanel
-              graph={graphData?.snapshot_id === snapshot.snapshot_id ? graphData : null}
-              selectedPageId={selectedPageId}
-              loading={graphLoading}
-              error={graphError}
-              onNavigate={handleNavigate}
-            />
-          </>
-        ) : <p className="workspace-notice" role="status">正在加载知识图谱…</p>}
-      </section>
-      <div className="workspace-chat">
-        {snapshot ? (
-          <QueryPanel knowledgeBaseId={knowledgeBaseId} snapshotId={snapshot.snapshot_id}
-            pages={snapshot.pages} onNavigate={handleNavigate} />
-        ) : <p className="workspace-notice">知识库加载后可使用对话。</p>}
+    <>
+      <div className="workspace-toolbar">
+        <nav className="workspace-switch" aria-label="工作区">
+          {views.map(({ id, label, icon: Icon }) => (
+            <a key={id} href={viewUrl(id).search} aria-current={view === id ? 'page' : undefined}
+              onClick={event => navigateView(event, id)}>
+              <Icon size={17} aria-hidden="true" /> {label}
+            </a>
+          ))}
+        </nav>
+        <button className="workspace-refresh" type="button" onClick={() => void loadSnapshot()}
+          disabled={snapshotLoading} title="重新验证快照" aria-label="重新验证快照">
+          <RefreshCw size={16} aria-hidden="true" className={snapshotLoading ? 'spin' : ''} /> <span>更新快照</span>
+        </button>
       </div>
-      <dialog ref={articleDialog} className="workspace-article-dialog" aria-labelledby="article-dialog-title" onClose={closeArticle}>
-        <header className="workspace-panel-heading">
-          <strong id="article-dialog-title"><FileText size={17} aria-hidden="true" /> Wiki 正文</strong>
-          <form method="dialog"><button className="icon-button" type="submit" aria-label="关闭正文"><X size={20} /></button></form>
-        </header>
-        {pageLoading ? <p className="workspace-notice" role="status">正在读取页面…</p> : pageError ? (
-          <p className="workspace-notice" role="alert">{pageError}</p>
-        ) : page && snapshot && (
-          <article className="reader-article">
-            {page.markdown.trimStart().split(/\r?\n/, 1)[0]?.trimEnd() !== '# ' + page.title && <h1>{page.title}</h1>}
-            <MarkdownContent page={page} pages={snapshot.pages} onNavigate={handleNavigate} />
-            {page.source_revisions.length > 0 && (
-              <details className="reader-reference-section">
-                <summary>来源版本</summary>
-                {page.source_revisions.map(item => (
-                  <div key={item.source_id + ':' + item.revision_id} className="reader-source-revision">
-                    <strong>{item.source_id}</strong>
-                    <div className="reader-source-revision-id">{item.revision_id}</div>
+      <main className={view === 'chat' ? 'workspace-content workspace-content--chat' : 'workspace-content'}>
+        <section className="workspace-graph" aria-labelledby="graph-heading" hidden={view !== 'graph'}>
+          <header className="workspace-panel-heading graph-heading">
+            <h1 id="graph-heading">页面关系图</h1>
+            <p>沿着文章链接探索 Wiki。点击节点打开正文。</p>
+          </header>
+          {snapshotError ? (
+            <p className="workspace-notice" role="alert">{snapshotError}</p>
+          ) : snapshot ? (
+            <>
+              <section className="reader-search-panel" aria-label="全文搜索">
+                <label className="reader-search-label" htmlFor="reader-search-input">搜索知识</label>
+                <div className="reader-search-input-wrap">
+                  <Search size={15} aria-hidden="true" />
+                  <input id="reader-search-input" type="search" value={searchQuery}
+                    onChange={event => setSearchQuery(event.target.value)}
+                    placeholder="搜索标题或正文" maxLength={200} />
+                </div>
+                <details className="workspace-filters">
+                  <summary>筛选</summary>
+                  <div className="reader-search-filters">
+                    <select aria-label="页面类型筛选" value={searchPageType}
+                      onChange={event => setSearchPageType(event.target.value)}>
+                      <option value="">全部类型</option>
+                      {pageTypes.map(type => <option value={type} key={type}>{type}</option>)}
+                    </select>
+                    <select aria-label="内容状态筛选" value={searchContentStatus}
+                      onChange={event => setSearchContentStatus(event.target.value)}>
+                      <option value="">全部状态</option>
+                      <option value="accepted">来源标注已接受</option>
+                      <option value="unreviewed">未标注审核状态</option>
+                      <option value="stale">待复核</option>
+                    </select>
+                    <input aria-label="来源 ID 筛选" value={searchSourceId}
+                      onChange={event => setSearchSourceId(event.target.value)}
+                      placeholder="来源 ID（可选）" maxLength={128} />
                   </div>
-                ))}
-              </details>
-            )}
-          </article>
-        )}
-      </dialog>
-    </main>
+                </details>
+                {searchLoading && <div className="reader-search-message" role="status">正在搜索…</div>}
+                {searchError && <div className="reader-search-error" role="alert">{searchError}</div>}
+                {searchResults && searchResults.query === searchQuery.trim() && (
+                  <div className="reader-search-results">
+                    <div className="reader-search-results-heading">搜索结果 <strong>{searchResults.total}</strong></div>
+                    {searchResults.results.length === 0 && (
+                      <div className="reader-search-empty">没有找到匹配的页面</div>
+                    )}
+                    {searchResults.results.map(result => (
+                      <button type="button" className="reader-search-result" key={result.page_id}
+                        onClick={() => handleSearchNavigate(result)}>
+                        <strong>{highlightQuery(result.title, searchQuery)}</strong>
+                        <span className="reader-search-result-snippet">{highlightQuery(result.snippet, searchQuery)}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </section>
+              <PageGraphPanel
+                graph={graphData?.snapshot_id === snapshot.snapshot_id ? graphData : null}
+                selectedPageId={selectedPageId}
+                loading={graphLoading}
+                error={graphError}
+                onNavigate={handleNavigate}
+              />
+            </>
+          ) : <p className="workspace-notice" role="status">正在加载知识图谱…</p>}
+        </section>
+        <div className="workspace-chat" hidden={view !== 'chat'}>
+          {snapshot ? (
+            <QueryPanel knowledgeBaseId={knowledgeBaseId} snapshotId={snapshot.snapshot_id}
+              pages={snapshot.pages} onNavigate={handleNavigate} />
+          ) : <p className="workspace-notice">知识库加载后可使用对话。</p>}
+        </div>
+        <dialog ref={articleDialog} className="workspace-article-dialog" aria-labelledby="article-dialog-title" onClose={closeArticle}>
+          <header className="workspace-panel-heading">
+            <strong id="article-dialog-title"><FileText size={17} aria-hidden="true" /> Wiki 正文</strong>
+            <form method="dialog"><button className="icon-button" type="submit" aria-label="关闭正文"><X size={20} /></button></form>
+          </header>
+          {pageLoading ? <p className="workspace-notice" role="status">正在读取页面…</p> : pageError ? (
+            <p className="workspace-notice" role="alert">{pageError}</p>
+          ) : page && snapshot && (
+            <article className="reader-article">
+              {page.markdown.trimStart().split(/\r?\n/, 1)[0]?.trimEnd() !== '# ' + page.title && <h1>{page.title}</h1>}
+              <MarkdownContent page={page} pages={snapshot.pages} onNavigate={handleNavigate} />
+              {page.source_revisions.length > 0 && (
+                <details className="reader-reference-section">
+                  <summary>来源版本</summary>
+                  {page.source_revisions.map(item => (
+                    <div key={item.source_id + ':' + item.revision_id} className="reader-source-revision">
+                      <strong>{item.source_id}</strong>
+                      <div className="reader-source-revision-id">{item.revision_id}</div>
+                    </div>
+                  ))}
+                </details>
+              )}
+            </article>
+          )}
+        </dialog>
+      </main>
+    </>
   );
 }

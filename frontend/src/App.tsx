@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Network, RefreshCw } from 'lucide-react';
+import { BookOpen, Network, RefreshCw } from 'lucide-react';
 import { fetchKnowledgeBases } from './api';
 import type { KnowledgeBaseCatalog } from './types';
 import ReaderView from './Reader';
@@ -43,12 +43,17 @@ export default function App() {
   return (
     <div className="wiki-workspace">
       <header className="workspace-header">
-        <div className="workspace-brand"><Network size={20} aria-hidden="true" /> <strong>Engineer Wiki</strong></div>
+        <div className="workspace-brand">
+          <span className="workspace-brand-mark"><Network size={20} aria-hidden="true" /></span>
+          <strong>Engineer Wiki</strong>
+        </div>
         {books.length > 1 ? (
           <select aria-label="知识库" value={selected?.knowledge_base_id} onChange={event => selectBook(event.target.value)}>
             {books.map(book => <option key={book.knowledge_base_id} value={book.knowledge_base_id}>{book.display_name}</option>)}
           </select>
-        ) : selected && <span className="workspace-book">{selected.display_name}</span>}
+        ) : selected && (
+          <span className="workspace-book"><BookOpen size={16} aria-hidden="true" /> {selected.display_name}</span>
+        )}
         {(!selected || books.length > 1) && (
           <button className="icon-button" onClick={() => void load()} disabled={loading} aria-label="刷新知识库列表" title="刷新知识库列表">
             <RefreshCw size={16} />
