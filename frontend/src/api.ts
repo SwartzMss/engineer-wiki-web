@@ -165,7 +165,7 @@ export interface ChatSummary {
 export interface ChatSession extends ChatSummary {
   active: boolean;
   can_continue: boolean;
-  turns: Array<QueryRun & { turn: number; preview: string }>;
+  turns: Array<QueryRun & { turn: number; preview: string; failure_message?: string | null }>;
   runner_available?: boolean;
 }
 

@@ -7,7 +7,7 @@ import os
 import re
 import stat
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from .models import KnowledgeBase
 from .paths import PathPolicyError, resolve_workspace_path
@@ -138,7 +138,7 @@ def _parse_page(raw: bytes, relative: str) -> dict[str, Any] | None:
     }
 
 
-def load_snapshot_data(knowledge_base: KnowledgeBase, workspace_root: Path) -> dict[str, Any]:
+def load_snapshot_data(knowledge_base: KnowledgeBase, workspace_root: Path, *, checkpoint: Callable[[], None] | None = None) -> dict[str, Any]:
     try:
         root = resolve_workspace_path(workspace_root, knowledge_base.path)
         if not root.is_dir():
@@ -152,6 +152,8 @@ def load_snapshot_data(knowledge_base: KnowledgeBase, workspace_root: Path) -> d
     hidden = total = visited = markdown_count = 0
     stack = [root]
     while stack:
+        if checkpoint is not None:
+            checkpoint()
         directory = stack.pop()
         try:
             _safe_path(root, directory)
@@ -168,6 +170,8 @@ def load_snapshot_data(knowledge_base: KnowledgeBase, workspace_root: Path) -> d
         except (OSError, ValueError) as error:
             raise ReaderError("无法完整枚举 Wiki 目录", "workspace_unavailable") from error
         for entry in children:
+            if checkpoint is not None:
+                checkpoint()
             path = Path(entry.path)
             relative = path.relative_to(root).as_posix()
             if entry.name.startswith(".") or entry.name.lower() in _SKIP_DIRS:

@@ -310,6 +310,7 @@ def create_chat(knowledge_base_id: str, request: ChatCreateRequest) -> dict:
 def get_chat(chat_id: str) -> dict:
     store = _load_run_store(Settings.from_env())
     try:
+        store.interrupt_expired_leases()
         return {**store.get_chat(chat_id), "runner_available": store.query_worker_available()}
     except (RunStoreError, OSError, sqlite3.Error) as error:
         raise _run_store_http_error(error) from error
@@ -320,6 +321,7 @@ def create_run(request: RunCreateRequest) -> dict:
     settings, knowledge_base = _load_reader_knowledge_base(request.knowledge_base_id)
     store = _load_run_store(settings)
     try:
+        store.interrupt_expired_leases()
         existing = store.find_idempotent_run(request)
         if existing is not None:
             return {
@@ -350,9 +352,11 @@ def get_run(run_id: str) -> dict:
     settings = Settings.from_env()
     store = _load_run_store(settings)
     try:
+        store.interrupt_expired_leases()
+        run = store.get_run(run_id)
         return {
-            **store.get_run(run_id),
-            "runner_available": store.get_run(run_id)["operation"] == "query" and store.query_worker_available(),
+            **run,
+            "runner_available": run["operation"] == "query" and store.query_worker_available(),
             "message": _RUNNER_NOT_CONNECTED_MESSAGE,
         }
     except (RunStoreError, OSError, sqlite3.Error) as error:
@@ -368,6 +372,7 @@ def get_run_events(
     settings = Settings.from_env()
     store = _load_run_store(settings)
     try:
+        store.interrupt_expired_leases()
         return {
             **store.list_events(run_id, cursor=cursor, limit=limit),
             "runner_available": store.get_run(run_id)["operation"] == "query" and store.query_worker_available(),
@@ -381,6 +386,7 @@ def cancel_run(run_id: str) -> dict:
     settings = Settings.from_env()
     store = _load_run_store(settings)
     try:
+        store.interrupt_expired_leases()
         return {
             **store.request_cancel(run_id),
             "runner_available": store.get_run(run_id)["operation"] == "query" and store.query_worker_available(),

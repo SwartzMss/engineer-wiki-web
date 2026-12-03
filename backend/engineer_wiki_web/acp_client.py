@@ -10,7 +10,7 @@ import time
 from acp import Client, connect_to_agent
 from acp.schema import ClientCapabilities, DeniedOutcome, RequestPermissionResponse, TextContentBlock
 
-from .acp_process import AgentProcess
+from .acp_process import AgentProcess, HostStopUnconfirmed, SessionPersistenceError
 
 MAX_TURN_TEXT = 512 * 1024
 
@@ -19,8 +19,38 @@ class QueryCancelled(Exception):
     pass
 
 
-class HostStopUnconfirmed(RuntimeError):
-    """Do not acknowledge cancellation if process-tree termination failed."""
+class AcpFailure(RuntimeError):
+    """A safe, operator-facing ACP failure; never includes raw Agent text."""
+
+
+class StderrDiagnostics:
+    # Only expose fixed labels; stderr may contain credentials, prompts or paths.
+    _PATTERNS = (
+        (("unexpected argument", "unknown option", "unrecognized option", "invalid argument"), "启动参数可能不兼容"),
+        (("not logged in", "login required", "authentication failed", "unauthorized"), "登录或认证失败"),
+        (("permission denied", "access is denied", "sandbox"), "权限或沙箱异常"),
+        (("connection refused", "network error", "connection reset"), "网络或连接异常"),
+    )
+
+    def __init__(self):
+        self.tail = ""
+        self.labels = set()
+        self.byte_count = 0
+
+    def feed(self, data: bytes):
+        self.byte_count += len(data)
+        text = self.tail + data.decode("utf-8", errors="replace").lower()
+        for patterns, label in self._PATTERNS:
+            if any(pattern in text for pattern in patterns):
+                self.labels.add(label)
+        self.tail = text[-128:]
+
+    def summary(self):
+        if self.labels:
+            return "；stderr 诊断：" + "、".join(sorted(self.labels))
+        if self.byte_count:
+            return "；Agent 有 stderr 输出（原文不公开）"
+        return ""
 
 
 def answer_preview(text: str) -> str:
@@ -113,9 +143,9 @@ class WikiClient(Client):
         # Do not expose thoughts, tool input/output or stderr to the Web.
 
 
-async def _discard_stderr(stream):
-    while await stream.read(8192):
-        pass
+async def _collect_stderr(stream, diagnostics):
+    while data := await stream.read(8192):
+        diagnostics.feed(data)
 
 
 async def _request(awaitable, *, checkpoint, deadline, owner, client, stderr_task, conn=None):
@@ -127,11 +157,11 @@ async def _request(awaitable, *, checkpoint, deadline, owner, client, stderr_tas
             if time.monotonic() >= deadline:
                 raise TimeoutError("ACP 请求超时")
             if client.error:
-                raise RuntimeError(client.error)
+                raise AcpFailure(client.error)
             if stderr_task.done():
                 stderr_task.result()
             if owner.proc.returncode is not None:
-                raise RuntimeError("TRAE ACP 进程提前退出")
+                raise AcpFailure("TRAE ACP 进程提前退出")
             done, _ = await asyncio.wait({task}, timeout=0.2)
             if done:
                 if client.error:
@@ -156,11 +186,18 @@ async def run_turn(command, *, workspace, env, prompt, checkpoint, timeout,
     client = WikiClient(on_preview)
     deadline = time.monotonic() + timeout
     checkpoint()
-    owner = await AgentProcess.start(command, cwd=workspace, env=env)
+    try:
+        owner = await AgentProcess.start(command, cwd=workspace, env=env)
+    except HostStopUnconfirmed:
+        raise
+    except OSError as error:
+        raise AcpFailure("ACP 启动失败，请检查 TRAE 可执行文件和启动权限") from error
     proc = owner.proc
-    stderr_task = asyncio.create_task(_discard_stderr(proc.stderr))
+    diagnostics = StderrDiagnostics()
+    stderr_task = asyncio.create_task(_collect_stderr(proc.stderr, diagnostics))
     conn = None
     successful = False
+    phase = "initialize"
     try:
         conn = connect_to_agent(client, proc.stdin, proc.stdout)
 
@@ -171,19 +208,22 @@ async def run_turn(command, *, workspace, env, prompt, checkpoint, timeout,
 
         init = await request(conn.initialize(protocol_version=1, client_capabilities=ClientCapabilities()), setup=True)
         if init.protocol_version != 1:
-            raise RuntimeError("TRAE 未协商 ACP v1")
+            raise AcpFailure("TRAE 未协商 ACP v1")
         capabilities = init.model_dump(mode="json", by_alias=True).get("agentCapabilities") or {}
         if not capabilities.get("loadSession"):
-            raise RuntimeError("TRAE ACP 不支持 session/load，不能建立可恢复会话")
+            raise AcpFailure("TRAE ACP 不支持 session/load，不能建立可恢复会话")
         if expected_session:
+            phase = "session/load"
             client.session_id = expected_session
             await request(conn.load_session(session_id=expected_session, cwd=workspace, mcp_servers=[]), setup=True)
         else:
+            phase = "session/new"
             session = await request(conn.new_session(cwd=workspace, mcp_servers=[]), setup=True)
             if (not isinstance(session.session_id, str) or not 0 < len(session.session_id) <= 1024
                     or any(ord(ch) < 32 for ch in session.session_id)):
-                raise RuntimeError("ACP Session ID 无效")
+                raise AcpFailure("ACP Session ID 无效")
             client.session_id = session.session_id
+        phase = "session/prompt"
         client.prompting = True
         result = await request(conn.prompt(session_id=client.session_id,
                                            prompt=[TextContentBlock(text=prompt)]))
@@ -191,17 +231,29 @@ async def run_turn(command, *, workspace, env, prompt, checkpoint, timeout,
         client.prompting = False
         checkpoint()
         if client.error or client.permission_denied or result.stop_reason != "end_turn":
-            raise RuntimeError(client.error or ("ACP 请求额外权限，已拒绝" if client.permission_denied
+            raise AcpFailure(client.error or ("ACP 请求额外权限，已拒绝" if client.permission_denied
                                                 else "ACP 未正常结束本轮"))
         output = "".join(client.parts[client.final_start:]).strip()
         if not output:
-            raise RuntimeError("ACP 未返回最终答案")
+            raise AcpFailure("ACP 未返回最终答案")
         successful = True
         return output, client.session_id
+    except QueryCancelled:
+        raise
+    except TimeoutError as error:
+        raise TimeoutError(f"ACP {phase} 超时") from error
+    except AcpFailure as error:
+        raise AcpFailure(f"ACP {phase}：{error}{diagnostics.summary()}") from error
+    except Exception as error:
+        # SDK/RPC exceptions may contain arbitrary Agent-controlled data.
+        raise AcpFailure(f"ACP {phase} 调用失败{diagnostics.summary()}") from error
     finally:
         # Chat resumes only after a clean process exit, never silently starts a new session.
         try:
             await owner.stop(graceful=successful)
+        except SessionPersistenceError:
+            # The process is known stopped; fail this turn, not the Worker.
+            raise
         except Exception as error:
             raise HostStopUnconfirmed("无法确认 ACP 进程树已停止") from error
         finally:

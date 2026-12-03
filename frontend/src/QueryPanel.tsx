@@ -146,6 +146,7 @@ export default function QueryPanel({ knowledgeBaseId, snapshotId, onNavigate }: 
                 </ul>}
               </> : <>
                 <small>{labels[turn.execution_status]}</small>
+                {turn.failure_message && <p role="alert">{turn.failure_message}</p>}
                 {turn.preview && <><div className="reader-query-answer">{turn.preview}</div><small>生成中 · 尚未校验</small></>}
                 {turn.execution_status === 'queued' && !current.runner_available && <p>尚未检测到 Query Worker。</p>}
               </>}
