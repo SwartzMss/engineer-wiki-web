@@ -87,7 +87,7 @@ async function fixture(page) {
 async function openWorkspace(page) {
   await page.goto('/');
   await expect(page.getByRole('button', { name: '打开页面：演示总览' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: '对话', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '对话', exact: true })).toBeHidden();
 }
 
 test('Workspace opens on the graph, with articles available from nodes and search', async ({ page }) => {
@@ -108,8 +108,18 @@ test('Workspace opens on the graph, with articles available from nodes and searc
 test('Chat renders Markdown, retains history, cancels follow-up and rejects stale snapshot', async ({ page }) => {
   const state = await fixture(page);
   await openWorkspace(page);
+  const chatLink = page.getByRole('link', { name: '对话', exact: true });
+  await chatLink.click();
+  await expect(chatLink).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('heading', { name: '对话', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '打开页面：演示总览' })).toBeHidden();
   const input = page.getByLabel('问题', { exact: true });
   await input.fill('介绍模块');
+  await page.goBack();
+  await expect(page.getByRole('link', { name: '页面关系图', exact: true })).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('button', { name: '打开页面：演示总览' })).toBeVisible();
+  await page.goForward();
+  await expect(input).toHaveValue('介绍模块');
   await page.getByRole('button', { name: '发送', exact: true }).click();
   await expect.poll(() => state.runs.length).toBe(1);
   await expect(page.getByRole('button', { name: '停止生成' })).toBeVisible();
@@ -135,7 +145,10 @@ test('Chat renders Markdown, retains history, cancels follow-up and rejects stal
   await expect(page.locator('.reader-query-citations').getByRole('button', { name: '核心模块' })).toBeDisabled();
   await page.getByRole('button', { name: '新建会话' }).click();
   await expect(input).toBeEnabled();
-  await page.getByLabel('历史会话').selectOption(state.chats[0].chat_id);
+  const history = page.getByRole('complementary', { name: '历史会话' });
+  const sessionButton = history.getByRole('button', { name: /介绍模块/ });
+  await sessionButton.click();
+  await expect(sessionButton).toHaveAttribute('aria-current', 'true');
   await expect(page.locator('.chat-markdown h2')).toHaveText('模块职责');
   await expect(input).toBeDisabled();
 });
@@ -146,7 +159,14 @@ test('Narrow workspace exposes chat directly and prevents submitting while offli
   state.online = false;
   await page.goto('/');
   await expect(page.getByRole('button', { name: '打开页面：演示总览' })).toBeVisible();
-  await page.getByRole('button', { name: '对话', exact: true }).click();
+  await page.getByRole('link', { name: '对话', exact: true }).click();
+  await page.reload();
+  await expect(page.getByRole('link', { name: '对话', exact: true })).toHaveAttribute('aria-current', 'page');
+  const historyToggle = page.getByRole('button', { name: '历史会话', exact: true });
+  await expect(historyToggle).toHaveAttribute('aria-expanded', 'false');
+  await historyToggle.click();
+  await expect(page.getByText('暂无历史会话')).toBeVisible();
+  await historyToggle.click();
   await expect(page.getByText('对话服务离线。启动 TRAE Query Worker 后即可发送。')).toBeVisible();
   await page.getByLabel('问题', { exact: true }).fill('测试问题');
   const send = page.getByRole('button', { name: '发送', exact: true });

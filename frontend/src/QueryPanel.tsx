@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUp, BookOpen, MessageCircle, Plus } from 'lucide-react';
+import { ArrowUp, ArrowUpRight, BookOpen, ChevronDown, MessageCircle, Plus } from 'lucide-react';
 import { cancelQueryRun, createChat, createQueryRun, fetchChat, fetchChatAvailability, fetchChats } from './api';
 import type { ChatSession, ChatSummary, QueryRun } from './api';
 import type { WikiPageSummary } from './types';
@@ -18,6 +18,7 @@ export default function QueryPanel({ knowledgeBaseId, snapshotId, pages, onNavig
   onNavigate: (pageId: string) => void;
 }) {
   const [question, setQuestion] = useState('');
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [sessions, setSessions] = useState<ChatSummary[]>([]);
   const [chat, setChat] = useState<ChatSession | null>(null);
   const [selected, setSelected] = useState('');
@@ -39,7 +40,9 @@ export default function QueryPanel({ knowledgeBaseId, snapshotId, pages, onNavig
   const disabled = pending || loading || active || outdated || blocked || (!!selected && !current) || !!pollError;
   const canSend = !disabled && availability === 'online' && !!question.trim();
   const transcript = useRef<HTMLDivElement>(null);
+  const composer = useRef<HTMLTextAreaElement>(null);
   const stickToBottom = useRef(true);
+  const suggestedPages = pages.filter(page => page.path !== 'index.md').slice(0, 2);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -197,66 +200,102 @@ export default function QueryPanel({ knowledgeBaseId, snapshotId, pages, onNavig
   }
 
   return (
-    <section className="reader-query-panel" aria-labelledby="chat-heading">
-      <header className="workspace-panel-heading">
-        <h2 id="chat-heading"><MessageCircle size={20} aria-hidden="true" /> 对话</h2>
-        <button type="button" className="chat-new" disabled={pending || loading || (!selected && !question)}
-          onClick={() => selected ? select('') : setQuestion('')}><Plus size={16} aria-hidden="true" /> 新建会话</button>
-      </header>
-      <div className="chat-session-controls" hidden={!sessions.length}>
-        <select aria-label="历史会话" value={selected} disabled={pending || loading} onChange={e => select(e.target.value)}>
-          <option value="">历史会话</option>
-          {sessions.map(item => <option key={item.chat_id} value={item.chat_id}>{item.title?.slice(0, 45) || '空会话'} · {item.created_at.slice(0, 10)}</option>)}
-        </select>
-      </div>
-      <div className="chat-transcript" ref={transcript} aria-live="polite" onScroll={event => {
-        const { scrollTop, clientHeight, scrollHeight } = event.currentTarget;
-        stickToBottom.current = scrollHeight - clientHeight - scrollTop < 32;
-      }}>
-        {!current?.turns.length && <div className="chat-empty">
-          <MessageCircle size={29} aria-hidden="true" />
-          <strong>{loading ? '正在加载对话…' : '向知识库提问'}</strong>
-        </div>}
-        {current?.turns.map(turn => {
-          const result = turn.query_result;
-          return <section className="chat-turn" key={turn.run_id}>
-            <div className="chat-user-message">{turn.request.input.question}</div>
-            <div className="chat-agent-message">
-              {result ? <>
-                <div className="markdown-body chat-markdown"><SafeMarkdown markdown={result.answer} /></div>
-                {result.citations.length > 0 && <ul className="reader-query-citations">
-                  {result.citations.map(citation => <li key={citation.page_id}>
-                    <button type="button" disabled={result.snapshot_id !== snapshotId}
-                      onClick={() => onNavigate(citation.page_id)}><BookOpen size={14} aria-hidden="true" />
-                      {pages.find(page => page.page_id === citation.page_id)?.title ?? citation.page_id}</button>
-                  </li>)}
-                </ul>}
-              </> : <>
-                <small>{labels[turn.execution_status]}</small>
-                {turn.failure_message && <p role="alert">{turn.failure_message}</p>}
-                {turn.preview && <><div className="markdown-body chat-markdown"><SafeMarkdown markdown={turn.preview} /></div><small>生成中 · 尚未校验</small></>}
-              </>}
-            </div>
-          </section>;
-        })}
-      </div>
-      {outdated && <p>Wiki 快照已变化，历史回答仅供参考，请新建会话。</p>}
-      {blocked && <p>上一轮未可靠完成或会话已达上限，请新建会话。</p>}
-      <form className="chat-compose" onSubmit={event => { event.preventDefault(); void submit(); }}>
-        {availability !== 'online' && <p className="chat-availability" role="status">
-          {availability === 'offline' ? '对话服务离线。启动 TRAE Query Worker 后即可发送。'
-            : availability === 'checking' ? '正在检查对话服务…' : '暂时无法确认对话服务状态，正在重试。'}
-        </p>}
-        <label className="visually-hidden" htmlFor="wiki-query-question">问题</label>
-        <textarea id="wiki-query-question" value={question} maxLength={4000}
-          onChange={event => setQuestion(event.target.value)} disabled={disabled}
-          placeholder={current?.turns.length ? '继续追问…' : '例如：这个模块主要负责什么？'} rows={3} />
-        <button className="chat-send" type="submit" disabled={!canSend}><ArrowUp size={16} aria-hidden="true" /> 发送</button>
-        {current?.active && <button type="button" onClick={() => void cancel()}
-          disabled={pending || last?.execution_status === 'cancel_requested'}>停止生成</button>}
-      </form>
-      {pollError && <p role="alert">{pollError}，正在重新连接…</p>}
-      {error && <p role="alert">{error}</p>}
-    </section>
+    <div className="chat-shell">
+      <aside className="chat-history" aria-label="历史会话">
+        <div className="chat-history-header">
+          <h2>历史会话</h2>
+          <button className="chat-history-toggle" type="button" aria-expanded={historyOpen}
+            aria-controls="chat-history-list" onClick={() => setHistoryOpen(open => !open)}>
+            历史会话 <ChevronDown size={16} aria-hidden="true" />
+          </button>
+          <button type="button" className="chat-new" disabled={pending || loading || (!selected && !question)}
+            onClick={() => { if (selected) select(''); else setQuestion(''); composer.current?.focus(); }}>
+            <Plus size={16} aria-hidden="true" /> 新建会话
+          </button>
+        </div>
+        <div className="chat-history-body" data-expanded={historyOpen} id="chat-history-list">
+          {sessions.length > 0 ? (
+            <ul className="chat-history-list">
+              {sessions.map(item => (
+                <li key={item.chat_id}>
+                  <button type="button" disabled={pending || loading} aria-current={item.chat_id === selected ? 'true' : undefined}
+                    onClick={() => select(item.chat_id)} title={item.title || '空会话'}>
+                    <MessageCircle size={16} aria-hidden="true" />
+                    <span>{item.title || '空会话'}</span>
+                    <time dateTime={item.created_at}>{item.created_at.slice(0, 10)}</time>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : <p>{loading ? '正在加载…' : '暂无历史会话'}</p>}
+        </div>
+      </aside>
+      <section className="reader-query-panel" aria-labelledby="chat-heading">
+        <header className="workspace-panel-heading chat-heading">
+          <h1 id="chat-heading">对话</h1>
+          {availability === 'online' && <p className="chat-connected">TRAE 已连接</p>}
+        </header>
+        <div className="chat-transcript" ref={transcript} aria-live="polite" onScroll={event => {
+          const { scrollTop, clientHeight, scrollHeight } = event.currentTarget;
+          stickToBottom.current = scrollHeight - clientHeight - scrollTop < 32;
+        }}>
+          {!current?.turns.length && <div className="chat-empty">
+            <span className="chat-empty-icon"><MessageCircle size={26} aria-hidden="true" /></span>
+            <strong>{loading ? '正在加载对话…' : '向知识库提问'}</strong>
+            {!disabled && availability === 'online' && suggestedPages.length > 0 && (
+              <div className="chat-suggestions">
+                {suggestedPages.map(page => (
+                  <button key={page.page_id} type="button" onClick={() => {
+                    setQuestion(`请简要介绍「${page.title}」，并给出原文引用。`);
+                    composer.current?.focus();
+                  }}>
+                    {page.title} <ArrowUpRight size={15} aria-hidden="true" />
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>}
+          {current?.turns.map(turn => {
+            const result = turn.query_result;
+            return <section className="chat-turn" key={turn.run_id}>
+              <div className="chat-user-message">{turn.request.input.question}</div>
+              <div className="chat-agent-message">
+                {result ? <>
+                  <div className="markdown-body chat-markdown"><SafeMarkdown markdown={result.answer} /></div>
+                  {result.citations.length > 0 && <ul className="reader-query-citations">
+                    {result.citations.map(citation => <li key={citation.page_id}>
+                      <button type="button" disabled={result.snapshot_id !== snapshotId}
+                        onClick={() => onNavigate(citation.page_id)}><BookOpen size={14} aria-hidden="true" />
+                        {pages.find(page => page.page_id === citation.page_id)?.title ?? citation.page_id}</button>
+                    </li>)}
+                  </ul>}
+                </> : <>
+                  <small>{labels[turn.execution_status]}</small>
+                  {turn.failure_message && <p role="alert">{turn.failure_message}</p>}
+                  {turn.preview && <><div className="markdown-body chat-markdown"><SafeMarkdown markdown={turn.preview} /></div><small>生成中 · 尚未校验</small></>}
+                </>}
+              </div>
+            </section>;
+          })}
+        </div>
+        {outdated && <p>Wiki 快照已变化，历史回答仅供参考，请新建会话。</p>}
+        {blocked && <p>上一轮未可靠完成或会话已达上限，请新建会话。</p>}
+        <form className="chat-compose" onSubmit={event => { event.preventDefault(); void submit(); }}>
+          {availability !== 'online' && <p className="chat-availability" role="status">
+            {availability === 'offline' ? '对话服务离线。启动 TRAE Query Worker 后即可发送。'
+              : availability === 'checking' ? '正在检查对话服务…' : '暂时无法确认对话服务状态，正在重试。'}
+          </p>}
+          <label className="visually-hidden" htmlFor="wiki-query-question">问题</label>
+          <textarea ref={composer} id="wiki-query-question" value={question} maxLength={4000}
+            onChange={event => setQuestion(event.target.value)} disabled={disabled}
+            placeholder={current?.turns.length ? '继续追问…' : '例如：这个模块主要负责什么？'} rows={3} />
+          <button className="chat-send" type="submit" disabled={!canSend}><ArrowUp size={16} aria-hidden="true" /> 发送</button>
+          {current?.active && <button type="button" onClick={() => void cancel()}
+            disabled={pending || last?.execution_status === 'cancel_requested'}>停止生成</button>}
+        </form>
+        {pollError && <p role="alert">{pollError}，正在重新连接…</p>}
+        {error && <p role="alert">{error}</p>}
+      </section>
+    </div>
   );
 }
