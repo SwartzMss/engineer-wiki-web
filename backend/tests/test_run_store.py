@@ -150,7 +150,10 @@ def test_run_store_rejects_workspace_symlink_escape(tmp_path):
     outside = tmp_path / "outside"
     workspace.mkdir()
     outside.mkdir()
-    (workspace / "runtime").symlink_to(outside, target_is_directory=True)
+    try:
+        (workspace / "runtime").symlink_to(outside, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("host does not permit symlink creation")
 
     with pytest.raises(RunStoreError):
         RunStore.for_workspace(workspace)
@@ -193,39 +196,78 @@ def test_worker_never_claims_legacy_knowledge_production_runs(tmp_path):
 
 
 def test_v3_upgrade_preserves_chat_history_and_interrupts_old_runs(tmp_path):
+    import json
     import sqlite3
+    from pathlib import Path
 
     db = tmp_path / "runs.sqlite3"
-    store = RunStore(db)
-    first = _create(store)
-    cid = first["request"]["input"]["chat_id"]
-    store.claim_next_run("old-worker")
-    store.mark_running(first["run_id"], "old-worker")
-    result = {"outcome": "PASS", "answer": "历史回答", "snapshot_id": "a" * 64,
-              "citations": [{"page_id": "overview"}]}
-    store.complete_query(first["run_id"], "old-worker", result,
-                         acp_session_id="acp-old", cwd="/old/chat")
-    old = _create(store, _request(store, idempotency_key="legacy"))
-    active = _create(store, _request(store, idempotency_key="active"))
-    # Emulate the v3 persisted layout and an unassociated legacy single-turn Run.
+    fixture = Path(__file__).parent / "fixtures" / "run_store_v3.sql"
+    now = "2026-01-01T00:00:00.000Z"
+    cid = "chat_" + "a" * 32
+    snapshot = "a" * 64
+    result = {"outcome": "PASS", "answer": "历史回答", "snapshot_id": snapshot,
+              "wiki_commit_sha": None, "skill_commit_sha": None,
+              "citations": [{"page_id": "overview", "evidence_id": None}]}
     with sqlite3.connect(db) as connection:
-        connection.execute("DELETE FROM chat_turns WHERE run_id=?", (old["run_id"],))
-        connection.execute("UPDATE runs SET execution_status='running' WHERE run_id=?", (active["run_id"],))
-        for col in ("change_id", "change_status", "review_execution_status", "review_decision",
-                    "human_decision_ref", "publication_ref", "workspace_state", "workspace_ref",
-                    "workspace_plan_json"):
-            connection.execute(f"ALTER TABLE runs ADD COLUMN {col} TEXT")
-        connection.execute("PRAGMA user_version=3")
+        connection.executescript(fixture.read_text(encoding="utf-8"))
+        for rid, status, linked in (("old-completed", "completed", True),
+                                    ("old-standalone", "queued", False),
+                                    ("old-active", "running", True)):
+            chat_id = cid if status == "completed" else "chat_" + "b" * 32
+            payload = {"operation": "query", "input": {"question": rid,
+                       "chat_id": chat_id, "snapshot_id": snapshot}}
+            connection.execute("""INSERT INTO runs
+                (run_id,knowledge_base_id,operation,idempotency_key,request_digest,
+                 request_json,config_snapshot_json,execution_status,stage,
+                 created_at,updated_at,query_result_json,workspace_state)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (rid, "demo", "query", rid, rid, json.dumps(payload),
+                 '{"path":"knowledge/wiki"}', status, status, now, now,
+                 json.dumps(result, ensure_ascii=False) if status == "completed" else None, "ready"))
+            connection.execute("INSERT INTO run_events VALUES (?,?,?,?,?,?,?,?)",
+                               ("event-" + rid, rid, 1, "run.queued", "queued", "info", "historical", now))
+            if linked:
+                connection.execute("INSERT INTO chat_sessions VALUES (?,?,?,?)",
+                                   (chat_id, "demo", snapshot, now))
+                connection.execute("INSERT INTO chat_turns(run_id,chat_id,turn,acp_session_id,cwd) VALUES (?,?,?,?,?)",
+                                   (rid, chat_id, 1, "acp-old" if status == "completed" else None, "/old/chat"))
+        connection.execute("INSERT INTO query_workers VALUES (?,?)", ("old-worker", "2099-01-01T00:00:00.000Z"))
+
     reopened = RunStore(db)
     chat = reopened.get_chat(cid)
     assert chat["can_continue"]
     assert chat["turns"][0]["query_result"] == result
-    assert reopened.get_run(old["run_id"])["execution_status"] == "interrupted"
-    assert reopened.get_run(active["run_id"])["execution_status"] == "interrupted"
+    assert reopened.get_run("old-standalone")["execution_status"] == "interrupted"
+    assert reopened.get_run("old-active")["execution_status"] == "interrupted"
     assert reopened.claim_next_run("new-worker") is None
-    assert len(reopened.list_events(first["run_id"])["events"]) >= 4
+    assert not reopened.query_worker_available()
+    assert reopened.list_events("old-completed")["events"][0]["message"] == "historical"
+    assert len(reopened.list_events("old-active")["events"]) == 2
     with sqlite3.connect(db) as connection:
         assert connection.execute("PRAGMA user_version").fetchone()[0] == 4
         assert not connection.execute("PRAGMA foreign_key_check").fetchall()
         cols = {r[1] for r in connection.execute("PRAGMA table_info(runs)")}
         assert not {"workspace_state", "review_execution_status", "publication_ref"} & cols
+
+
+def test_web_store_reuses_initialized_database_and_reopens_replacement(tmp_path, monkeypatch):
+    from engineer_wiki_web.run_store import web_run_store
+
+    calls = []
+    initialize = RunStore._initialize
+
+    def counted(self):
+        calls.append(self.database_path)
+        initialize(self)
+
+    monkeypatch.setattr(RunStore, "_initialize", counted)
+    first = web_run_store(tmp_path)
+    assert web_run_store(tmp_path) is first
+    first.create_chat("demo", "a" * 64)
+    assert web_run_store(tmp_path) is first
+    assert len(calls) == 1
+    first.database_path.rename(first.database_path.with_suffix(".backup"))
+    second = web_run_store(tmp_path)
+    assert second is not first
+    assert len(calls) == 2
+    assert not second.list_chats("demo")

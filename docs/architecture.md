@@ -45,3 +45,5 @@ flowchart LR
 | runtime/state/chat-views/ | 每轮重建的受控查询视图，正常结束后清理 |
 
 接口见 FastAPI /docs；阅读规则见 [Reader](directory-reader.md)，索引和图谱见 [Search / Graph](search-and-navigation.md)。
+
+Web 进程按授权数据库路径及文件身份复用 RunStore，SQLite 连接仍按操作打开和关闭；首次使用或数据库替换时初始化。数据库恢复、替换或 schema 升级应停服务进行。

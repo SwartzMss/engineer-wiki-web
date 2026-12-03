@@ -28,7 +28,7 @@ traecli --sandbox read-only --permission-mode default acp serve
 4. 只接受 end_turn 且最终单个业务 JSON 对象。答案包含 outcome、answer、citations；PASS 必须有页面引用，引用归属由 Web 对固定快照校验（不证明答案语义正确）。返回结果绑定 snapshot_id；引用仅包含实际页面 ID。
 5. 取消或超时先尝试 ACP cancel，再终止进程树；正常结束也关闭进程；多轮 Chat 要求正常退出以保证 Session 持久化。Windows 使用 Job Object，POSIX 使用进程组。不能确认进程停止时不确认取消，不发布答案，停止 Worker 并保留视图供管理员清理；若进程已停止但未正常退出，仅失败当前轮次，不停止 Worker。正常视图清理；Worker 被强制终止后可能遗留查询视图目录，须按部署保留策略清理。
 
-Chat 会话持久化在 Run Store，每轮只允许一个活动请求。首次建立 ACP Session，追问通过 session/load 恢复原 Session（必须声明 loadSession）；历史重放不计入新回答。每轮复建同一受控 cwd 的可见页面视图，清理后才提交结果；不自动复用遗留目录。Wiki 快照变化、会话恢复失败、取消或中断后必须新建会话，不静默降级到新 ACP Session。前端通过轮询展示暂定的 JSON answer 文本片段（最多每 400ms 持久化），暂定及最终答案均使用安全 Markdown 渲染（支持表格、代码块和标题，不执行原始 HTML，不加载图片）；终态只显示校验后的答案。提交/取消期间暂停轮询并使旧响应失效，POST 成功后直接更新状态，随后由轮询同步完整记录。每个会话最多 100 轮，最近 100 个会话可选。Run API 仅创建关联有效 chat_id 和 snapshot_id 的会话轮次。
+Chat 会话持久化在 Run Store，每轮只允许一个活动请求。首次建立 ACP Session，追问通过 session/load 恢复原 Session（必须声明 loadSession）；历史重放不计入新回答。每轮复建同一受控 cwd 的可见页面视图，清理后才提交结果；不自动复用遗留目录。Wiki 快照变化、会话恢复失败、取消或中断后必须新建会话，不静默降级到新 ACP Session。前端通过轮询展示暂定的 JSON answer 文本片段（最多每 400ms 持久化），暂定及最终答案均使用安全 Markdown 渲染（支持表格、代码块和标题，不执行原始 HTML，不加载图片）；终态只显示校验后的答案。提交/取消期间暂停轮询并使旧响应失效，POST 成功后直接更新状态，随后由轮询同步完整记录。初次打开或切换会话加载完整记录，后续 `GET /api/v1/chats/{chat_id}?after_turn=N` 只返回已确认终态轮次之后的后缀；响应包含 `after_turn`、`turn_count` 和当前会话状态。客户端校验游标并合并已结束历史，异常时重新全量读取。每个会话最多 100 轮，最近 100 个会话可选。Run API 仅创建关联有效 chat_id 和 snapshot_id 的会话轮次。
 
 ## 故障诊断与恢复
 

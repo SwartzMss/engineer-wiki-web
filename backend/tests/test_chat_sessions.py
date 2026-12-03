@@ -137,3 +137,48 @@ def test_web_poll_interrupts_expired_worker_without_new_worker(tmp_path, monkeyp
     assert status["turns"][0]["execution_status"] == "interrupted"
     assert "租约过期" in status["turns"][0]["failure_message"]
     assert client.get("/api/v1/runs/" + run["run_id"]).json()["execution_status"] == "interrupted"
+
+
+def test_chat_poll_returns_only_unfinished_suffix_and_resets_invalid_cursor(tmp_path):
+    kb, store = _setup(tmp_path)
+    snapshot = load_snapshot_data(kb, tmp_path)
+    chat = store.create_chat(kb.knowledge_base_id, snapshot["snapshot_id"])
+    cid = chat["chat_id"]
+    first, _ = store.create_run(_request(kb, chat, "first"), kb.model_dump(mode="json"))
+    host = Host(store, cid)
+    assert QueryWorker(tmp_path, store, host, "worker").run_once()["execution_status"] == "completed"
+    full = store.get_chat(cid)
+    assert full["turn_count"] == 1
+    assert full["after_turn"] == 0
+    assert full["turns"][0]["run_id"] == first["run_id"]
+    delta = store.get_chat(cid, after_turn=1)
+    assert delta["turns"] == []
+    assert delta["turn_count"] == 1 and delta["can_continue"]
+    second, _ = store.create_run(_request(kb, chat, "second"), kb.model_dump(mode="json"))
+    delta = store.get_chat(cid, after_turn=1)
+    assert delta["active"] and not delta["can_continue"]
+    assert [r["run_id"] for r in delta["turns"]] == [second["run_id"]]
+    assert store.get_chat(cid, after_turn=2)["after_turn"] == 0
+    assert store.get_chat(cid, after_turn=99)["after_turn"] == 0
+    assert QueryWorker(tmp_path, store, host, "worker-2").run_once()["execution_status"] == "completed"
+    delta = store.get_chat(cid, after_turn=1)
+    assert delta["turns"][0]["execution_status"] == "completed"
+    assert delta["can_continue"]
+    assert store.get_chat(cid, after_turn=2)["turns"] == []
+
+
+def test_chat_delta_api_validates_cursor(tmp_path, monkeypatch):
+    from test_directory_reader import _client, _kb, _write
+
+    _write(tmp_path / _kb().path, "index.md", "# Wiki")
+    client = _client(tmp_path, monkeypatch)
+    base = "/api/v1/knowledge-bases/demo"
+    snapshot_id = client.get(base + "/snapshot").json()["snapshot_id"]
+    chat = client.post(base + "/chats", json={"snapshot_id": snapshot_id}).json()
+    url = "/api/v1/chats/" + chat["chat_id"]
+    assert client.get(url, params={"after_turn": 101}).status_code == 422
+    assert client.get(url, params={"after_turn": -1}).status_code == 422
+    response = client.get(url, params={"after_turn": 1}).json()
+    assert response["after_turn"] == 0
+    assert response["turn_count"] == 0
+    assert response["turns"] == []

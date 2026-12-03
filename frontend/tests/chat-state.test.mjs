@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyRun, createChatRequestGate } from '../src/chat-state.ts';
+import { applyRun, createChatRequestGate, mergeChatDelta, terminalPrefix } from '../src/chat-state.ts';
 
 const chat = {
   chat_id: 'chat-a', knowledge_base_id: 'kb-a', snapshot_id: 'snap-a',
@@ -90,4 +90,24 @@ test('idempotent retry of earlier turn and unrelated chat are ignored', () => {
   assert.equal(second.turns.length, 2);
   assert.equal(applyRun(second, run('completed')), second);
   assert.equal(applyRun(second, run('queued', 'run-c', 'chat-b')), second);
+});
+
+
+test('delta preserves confirmed terminal history and replaces active preview', () => {
+  const first = applyRun(chat, run('completed'));
+  const second = applyRun(first, run('running', 'run-b'));
+  assert.equal(terminalPrefix(second), 1);
+  const delta = {...second, after_turn: 1, turn_count: 2,
+    turns: [{...second.turns[1], preview: 'new preview'}]};
+  const merged = mergeChatDelta(second, delta);
+  assert.equal(merged.turns[0], second.turns[0]);
+  assert.equal(merged.turns[1].preview, 'new preview');
+  assert.throws(() => mergeChatDelta(null, delta));
+  assert.throws(() => mergeChatDelta(second, {...delta, turn_count: 3}));
+  assert.throws(() => mergeChatDelta(second, {...delta, chat_id: 'different'}));
+  const complete = {...merged, after_turn: 1, turn_count: 2,
+    turns: [{...merged.turns[1], execution_status: 'completed', preview: ''}]};
+  const finished = mergeChatDelta(merged, complete);
+  assert.equal(terminalPrefix(finished), 2);
+  assert.equal(mergeChatDelta(finished, {...complete, after_turn: 2, turns: []}).turns.length, 2);
 });

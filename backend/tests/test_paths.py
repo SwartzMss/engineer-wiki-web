@@ -26,7 +26,10 @@ def test_reject_symlink_escape(tmp_path: Path):
     outside = tmp_path.parent / f"{tmp_path.name}-outside"
     outside.mkdir()
     link = tmp_path / "escape"
-    link.symlink_to(outside, target_is_directory=True)
+    try:
+        link.symlink_to(outside, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("host does not permit symlink creation")
 
     with pytest.raises(PathPolicyError, match="超出授权工作区"):
         resolve_workspace_path(tmp_path, "escape")
