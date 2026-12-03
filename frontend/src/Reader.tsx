@@ -12,8 +12,6 @@ import {
   ChevronRight,
   CircleAlert,
   FileText,
-  GitBranch,
-  Link2,
   Network,
   RefreshCw,
   Search,
@@ -52,19 +50,6 @@ function highlightQuery(text: string, query: string): ReactNode {
 
 function shortSha(value: string): string {
   return value.slice(0, 10) + '…' + value.slice(-6);
-}
-
-function locatorText(value: unknown): string {
-  if (typeof value === 'string') return value;
-  if (!value || typeof value !== 'object') return String(value ?? '未提供');
-  const locator = value as Record<string, unknown>;
-  if (typeof locator.path === 'string') {
-    if (typeof locator.start_line === 'number' && typeof locator.end_line === 'number') {
-      return locator.path + ':' + locator.start_line + '-' + locator.end_line;
-    }
-    return locator.path;
-  }
-  return JSON.stringify(value);
 }
 
 
@@ -636,7 +621,7 @@ export default function ReaderView({ knowledgeBaseId, displayName, onBack }: Rea
     void fetchWikiPage(knowledgeBaseId, selectedPageId, controller.signal)
       .then((result) => {
         if (snapshot && result.snapshot_id !== snapshot.snapshot_id) {
-          setPageError('Published Snapshot 已变化，正在刷新快照…');
+          setPageError('Wiki 快照 已变化，正在刷新快照…');
           void loadSnapshot();
           return;
         }
@@ -772,9 +757,7 @@ export default function ReaderView({ knowledgeBaseId, displayName, onBack }: Rea
                         <span className="reader-search-result-meta">
                           {result.page_type} · {result.matched_fields.map((field) => ({
                             title: '标题',
-                            claims: 'Claims',
                             body: '正文',
-                            evidence: 'Evidence',
                           })[field]).join(' / ')} · Source: {result.source_ids.join(', ') || '无'}
                         </span>
                         <span className="reader-search-result-snippet">
@@ -890,45 +873,13 @@ export default function ReaderView({ knowledgeBaseId, displayName, onBack }: Rea
                   <div className="reader-page-path">{page.path}</div>
                   <MarkdownContent page={page} pages={snapshot?.pages ?? []} onNavigate={handleNavigate} />
 
-                  {page.claims.length > 0 && (
+                  {page.source_revisions.length > 0 && (
                     <section className="reader-reference-section">
-                      <div className="reader-reference-heading"><h2>关联 Claims</h2><span>{page.claims.length}</span></div>
-                      {page.claims.map((claim) => (
-                        <div className="reader-claim" key={claim.claim_id}>
-                          <div className="reader-claim-top">
-                            <strong>{claim.claim_id}</strong>
-                            <span className={'claim-status claim-' + claim.status}>{claim.status}</span>
-                          </div>
-                          <p>{claim.statement}</p>
-                          {claim.reasoning && <div className="claim-note">推理：{claim.reasoning}</div>}
-                          {claim.limitations && <div className="claim-note">限制：{claim.limitations}</div>}
-                          {claim.evidence_refs.length > 0 && (
-                            <div className="claim-evidence-links">
-                              {claim.evidence_refs.map((ref) => (
-                                <span key={ref.evidence_id}>{ref.relation} · {ref.evidence_id}</span>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      ))}
-                    </section>
-                  )}
-
-                  {page.evidence.length > 0 && (
-                    <section className="reader-reference-section">
-                      <div className="reader-reference-heading"><h2>Evidence 来源</h2><span>{page.evidence.length}</span></div>
-                      {page.evidence.map((item) => (
-                        <div className="reader-evidence" key={item.evidence_id}>
-                          <div className="reader-evidence-top">
-                            <strong><Link2 size={13} /> {item.evidence_id}</strong>
-                            <span className={'evidence-status evidence-' + item.status}>{item.status}</span>
-                          </div>
-                          <div className="reader-evidence-source">{item.source_name} <span>({item.source_id})</span></div>
-                          <div className="reader-evidence-locator">{item.locator.type} · {locatorText(item.locator.value)}</div>
-                          <div className="reader-evidence-revision">
-                            <GitBranch size={12} /> {item.revision_id}
-                          </div>
-                          {item.excerpt && <blockquote>{item.excerpt}</blockquote>}
+                      <div className="reader-reference-heading"><h2>来源版本</h2><span>{page.source_revisions.length}</span></div>
+                      {page.source_revisions.map(item => (
+                        <div key={item.source_id + ':' + item.revision_id} className="reader-evidence">
+                          <strong>{item.source_id}</strong>
+                          <div className="reader-evidence-revision">{item.revision_id}</div>
                         </div>
                       ))}
                     </section>

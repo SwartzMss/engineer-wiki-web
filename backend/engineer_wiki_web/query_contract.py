@@ -6,7 +6,6 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 class QueryCitation(BaseModel):
     model_config = ConfigDict(extra="forbid")
     page_id: str = Field(min_length=1, max_length=256)
-    evidence_id: str | None = Field(default=None, max_length=256)
 
 
 class HostAnswer(BaseModel):
@@ -21,7 +20,7 @@ class HostAnswer(BaseModel):
             raise ValueError("答案不能为空")
         if self.outcome == "PASS" and not self.citations:
             raise ValueError("PASS 必须包含可核对的页面引用")
-        if len({(c.page_id, c.evidence_id) for c in self.citations}) != len(self.citations):
+        if len({c.page_id for c in self.citations}) != len(self.citations):
             raise ValueError("引用不能重复")
         return self
 
@@ -36,10 +35,6 @@ def bind_answer(raw: dict, snapshot: dict) -> QueryResult:
         page = snapshot["page_details"].get(citation.page_id)
         if page is None:
             raise ValueError("引用的页面不在固定 Wiki 快照")
-        if citation.evidence_id is not None and not any(
-            item["evidence_id"] == citation.evidence_id for item in page["evidence"]
-        ):
-            raise ValueError("Evidence 不属于引用页面")
     return QueryResult(
         **answer.model_dump(), snapshot_id=snapshot["snapshot_id"],
     )

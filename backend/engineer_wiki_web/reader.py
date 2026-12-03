@@ -133,10 +133,7 @@ def _parse_page(raw: bytes, relative: str) -> dict[str, Any] | None:
         "content_status": status,
         "change_id": change_id if isinstance(change_id, str) else "",
         "markdown": text,
-        "claims": [],
-        "evidence": [],
         "source_revisions": revisions,
-        "claim_count": 0,
         "source_count": len({r["source_id"] for r in revisions}),
     }
 
@@ -226,7 +223,7 @@ def load_snapshot_data(knowledge_base: KnowledgeBase, workspace_root: Path) -> d
         [knowledge_base.knowledge_base_id, knowledge_base.path, sorted(material), warnings, hidden],
         ensure_ascii=False, separators=(",", ":"),
     ).encode("utf-8"))
-    summary_keys = ("page_id", "title", "page_type", "path", "content_status", "change_id", "claim_count", "source_count")
+    summary_keys = ("page_id", "title", "page_type", "path", "content_status", "change_id", "source_count")
     return {
         "knowledge_base_id": knowledge_base.knowledge_base_id,
         "display_name": knowledge_base.display_name,

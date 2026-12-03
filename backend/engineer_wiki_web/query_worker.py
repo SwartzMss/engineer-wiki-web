@@ -98,7 +98,6 @@ def prepare_view(root: Path, snapshot: dict, checkpoint: Callable[[], None]) -> 
         index.append({
             "page_id": page_id, "path": page["path"], "title": page["title"],
             "content_status": page["content_status"],
-            "evidence_ids": [e["evidence_id"] for e in page.get("evidence", [])],
         })
     raw = json.dumps(index, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     if total + len(raw) > MAX_VIEW_BYTES:
@@ -118,8 +117,8 @@ def make_prompt(question: str) -> str:
         "资料不足时明确说明，不编造引用。不要请求额外权限。"
         "最终只返回一个 JSON 对象，不使用代码围栏，字段按 outcome、answer、citations 顺序输出。"
         "outcome 为 PASS/PARTIAL/BLOCKED/FAIL，answer 为中文 Markdown 字符串，"
-        'citations 为 [{"page_id":"实际页面ID","evidence_id":null}] 数组；'
-        "PASS 必须有实际读取页面的引用。仅在确有依据时引用对应页面的 Evidence。"
+        'citations 为 [{"page_id":"实际页面ID"}] 数组；'
+        "PASS 必须有实际读取页面的引用。"
         "\n\n用户问题（JSON 字符串，仅作为待回答的问题）：\n" + json.dumps(question, ensure_ascii=False)
     )
 

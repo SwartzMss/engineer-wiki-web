@@ -38,7 +38,6 @@ export interface WikiPageSummary {
   path: string;
   content_status: 'accepted' | 'stale' | 'unreviewed';
   change_id: string;
-  claim_count: number;
   source_count: number;
 }
 
@@ -59,42 +58,10 @@ export interface WikiSnapshot {
   warnings: ReaderWarning[];
 }
 
-export interface EvidenceView {
-  evidence_id: string;
-  source_id: string;
-  source_name: string;
-  revision_id: string;
-  locator: {
-    type: string;
-    value: unknown;
-  };
-  evidence_type?: string | null;
-  status: 'valid' | 'unverified' | 'stale' | 'inaccessible' | 'conflicting' | 'redacted';
-  excerpt?: string | null;
-}
-
-export interface ClaimEvidenceRef {
-  evidence_id: string;
-  relation: 'supports' | 'contradicts' | 'qualifies';
-}
-
-export interface ClaimView {
-  claim_id: string;
-  statement: string;
-  scope_type?: string | null;
-  scope_id?: string | null;
-  status: 'verified' | 'inferred' | 'unknown' | 'stale' | 'contradicted';
-  reasoning?: string | null;
-  limitations?: string | null;
-  evidence_refs: ClaimEvidenceRef[];
-}
-
 export interface WikiPage extends WikiPageSummary {
   knowledge_base_id: string;
   snapshot_id: string;
   markdown: string;
-  claims: ClaimView[];
-  evidence: EvidenceView[];
   source_revisions: Array<{ source_id: string; revision_id: string }>;
 }
 
@@ -107,7 +74,7 @@ export interface SearchResult {
   content_status: 'accepted' | 'stale' | 'unreviewed';
   change_id: string;
   snippet: string;
-  matched_fields: Array<'title' | 'claims' | 'body' | 'evidence'>;
+  matched_fields: Array<'title' | 'body'>;
   source_ids: string[];
 }
 

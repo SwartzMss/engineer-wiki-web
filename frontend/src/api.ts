@@ -120,7 +120,7 @@ export async function fetchWikiGraph(
 
 export interface QueryRun {
   run_id: string;
-  request: { input: { question: string; snapshot_id?: string; chat_id?: string } };
+  request: { input: { question: string; snapshot_id: string; chat_id: string } };
   execution_status: 'queued' | 'starting' | 'running' | 'cancel_requested' | 'completed' | 'failed' | 'cancelled' | 'interrupted';
   stage: string;
   runner_available: boolean;
@@ -130,7 +130,7 @@ export interface QueryRun {
     outcome: string;
     answer: string;
     snapshot_id: string;
-    citations: Array<{ page_id: string; evidence_id: string | null }>;
+    citations: Array<{ page_id: string }>;
   } | null;
 }
 

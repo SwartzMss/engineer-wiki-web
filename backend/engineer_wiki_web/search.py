@@ -9,13 +9,13 @@ from typing import Any
 
 from .models import KnowledgeBase
 
-INDEX_VERSION = 3
+INDEX_VERSION = 4
 MAX_QUERY_LENGTH = 200
 DEFAULT_LIMIT = 20
 MAX_LIMIT = 100
 _SNIPPET_LENGTH = 180
 _INDEX_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
-_FIELDS = ("title", "claims", "body", "evidence")
+_FIELDS = ("title", "body")
 
 
 class SearchError(ValueError):
@@ -121,30 +121,7 @@ def _is_recoverable_database_error(error: sqlite3.Error) -> bool:
 
 
 def _page_fields(page: dict[str, Any]) -> dict[str, str]:
-    claims = page.get("claims", [])
-    evidence = page.get("evidence", [])
-    claim_text = "\n".join(
-        " ".join(
-            str(claim.get(key) or "")
-            for key in ("statement", "reasoning", "limitations")
-        )
-        for claim in claims
-        if isinstance(claim, dict)
-    )
-    evidence_text = "\n".join(
-        " ".join(
-            str(item.get(key) or "")
-            for key in ("source_name", "excerpt")
-        )
-        for item in evidence
-        if isinstance(item, dict)
-    )
-    return {
-        "title": str(page.get("title") or ""),
-        "claims": claim_text,
-        "body": str(page.get("markdown") or ""),
-        "evidence": evidence_text,
-    }
+    return {"title": str(page.get("title") or ""), "body": str(page.get("markdown") or "")}
 
 
 def _build_index_once(
@@ -210,17 +187,13 @@ def _build_index_once(
             CREATE TABLE IF NOT EXISTS search_documents (
                 page_id TEXT PRIMARY KEY,
                 title TEXT NOT NULL,
-                claims TEXT NOT NULL,
                 body TEXT NOT NULL,
-                evidence TEXT NOT NULL,
                 page_type TEXT NOT NULL,
                 path TEXT NOT NULL,
                 content_status TEXT NOT NULL,
                 change_id TEXT NOT NULL,
                 title_norm TEXT NOT NULL,
-                claims_norm TEXT NOT NULL,
-                body_norm TEXT NOT NULL,
-                evidence_norm TEXT NOT NULL
+                body_norm TEXT NOT NULL
             )
             """
         )
@@ -248,17 +221,13 @@ def _build_index_once(
             CREATE TABLE search_documents (
                 page_id TEXT PRIMARY KEY,
                 title TEXT NOT NULL,
-                claims TEXT NOT NULL,
                 body TEXT NOT NULL,
-                evidence TEXT NOT NULL,
                 page_type TEXT NOT NULL,
                 path TEXT NOT NULL,
                 content_status TEXT NOT NULL,
                 change_id TEXT NOT NULL,
                 title_norm TEXT NOT NULL,
-                claims_norm TEXT NOT NULL,
-                body_norm TEXT NOT NULL,
-                evidence_norm TEXT NOT NULL
+                body_norm TEXT NOT NULL
             )
             """
         )
@@ -268,9 +237,7 @@ def _build_index_once(
                 CREATE VIRTUAL TABLE page_fts USING fts5(
                     page_id UNINDEXED,
                     title,
-                    claims,
                     body,
-                    evidence,
                     tokenize='trigram'
                 )
                 """
@@ -281,7 +248,7 @@ def _build_index_once(
 
         documents: list[tuple[Any, ...]] = []
         sources: list[tuple[str, str, str]] = []
-        fts_rows: list[tuple[str, str, str, str, str]] = []
+        fts_rows: list[tuple[str, str, str]] = []
         for page_id, page in sorted(pages.items()):
             if not isinstance(page, dict) or page.get("page_id") != page_id:
                 raise SearchError("Reader Snapshot 页面数据无效")
@@ -295,26 +262,20 @@ def _build_index_once(
                 (
                     page_id,
                     fields["title"],
-                    fields["claims"],
                     fields["body"],
-                    fields["evidence"],
                     page_type,
                     str(page.get("path") or ""),
                     content_status,
                     str(page.get("change_id") or ""),
                     normalized["title"],
-                    normalized["claims"],
                     normalized["body"],
-                    normalized["evidence"],
                 )
             )
             fts_rows.append(
                 (
                     page_id,
                     normalized["title"],
-                    normalized["claims"],
                     normalized["body"],
-                    normalized["evidence"],
                 )
             )
             for revision in page.get("source_revisions", []):
@@ -328,9 +289,9 @@ def _build_index_once(
         connection.executemany(
             """
             INSERT INTO search_documents (
-                page_id, title, claims, body, evidence, page_type, path,
-                content_status, change_id, title_norm, claims_norm, body_norm, evidence_norm
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                page_id, title, body, page_type, path,
+                content_status, change_id, title_norm, body_norm
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             documents,
         )
@@ -340,7 +301,7 @@ def _build_index_once(
         )
         if fts_available:
             connection.executemany(
-                "INSERT INTO page_fts (page_id, title, claims, body, evidence) VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO page_fts (page_id, title, body) VALUES (?, ?, ?)",
                 fts_rows,
             )
 
@@ -517,7 +478,7 @@ def _search_fts(
     rows = connection.execute(
         f"""
         SELECT d.*,
-               bm25(page_fts, 0.0, 10.0, 5.0, 2.0, 1.0) AS rank
+               bm25(page_fts, 0.0, 10.0, 2.0) AS rank
         FROM page_fts
         JOIN search_documents d ON d.page_id = page_fts.page_id
         WHERE {where}
