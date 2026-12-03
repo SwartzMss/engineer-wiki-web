@@ -190,10 +190,10 @@ _PAGE_CACHE = _PageCache()
 
 
 def _load_page(root: Path, path: Path, relative: str, info: os.stat_result,
-               cache_namespace: tuple, *, use_cache: bool) -> tuple[_CachedPage, bool]:
+               cache_namespace: tuple, *, use_cache: bool, refresh: bool) -> tuple[_CachedPage, bool]:
     key = (*cache_namespace, relative)
     signature = _signature(info)
-    if use_cache:
+    if use_cache and not refresh:
         cached = _PAGE_CACHE.get(key, signature)
         if cached is not None:
             # A cached file must still be inside the current directory and readable.
@@ -216,7 +216,7 @@ def _load_page(root: Path, path: Path, relative: str, info: os.stat_result,
     return item, True
 
 
-def load_snapshot_data(knowledge_base: KnowledgeBase, workspace_root: Path, *, checkpoint: Callable[[], None] | None = None, use_cache: bool = True) -> dict[str, Any]:
+def load_snapshot_data(knowledge_base: KnowledgeBase, workspace_root: Path, *, checkpoint: Callable[[], None] | None = None, use_cache: bool = True, refresh: bool = False) -> dict[str, Any]:
     try:
         root = resolve_workspace_path(workspace_root, knowledge_base.path)
         if not root.is_dir():
@@ -282,7 +282,7 @@ def load_snapshot_data(knowledge_base: KnowledgeBase, workspace_root: Path, *, c
                     raise ReaderError("Wiki Markdown 文件数量超过安全上限")
                 if not stat.S_ISREG(info.st_mode):
                     raise ValueError("不是普通文件")
-                item, valid = _load_page(root, path, relative, info, cache_namespace, use_cache=use_cache)
+                item, valid = _load_page(root, path, relative, info, cache_namespace, use_cache=use_cache, refresh=refresh)
                 total += item.size
                 if total > MAX_TOTAL_BYTES:
                     raise ReaderError("Wiki Markdown 总大小超过 64 MiB 安全上限")
@@ -325,7 +325,8 @@ def load_snapshot_data(knowledge_base: KnowledgeBase, workspace_root: Path, *, c
 
 
 def read_snapshot(knowledge_base: KnowledgeBase, workspace_root: Path) -> dict[str, Any]:
-    result = load_snapshot_data(knowledge_base, workspace_root)
+    # Explicit snapshot reload verifies bytes even when timestamps were preserved.
+    result = load_snapshot_data(knowledge_base, workspace_root, refresh=True)
     result.pop("page_details", None)
     return result
 

@@ -7,7 +7,7 @@ Search 和 Graph 均通过 `load_snapshot_data` 获取 Reader 可见页面。它
 ## 快照一致性
 
 - 搜索索引绑定 knowledge_base_id、snapshot_id 和索引版本。
-- 每次请求先校验当前快照；索引不匹配时事务化重建。索引是派生数据，不是知识事实来源。
+- 每次请求先通过 Reader 增量缓存核对目录和文件状态，复用未变化文件的解析与摘要；索引不匹配时事务化重建。显式刷新及 ACP 执行重新读取字节。索引是派生数据，不是知识事实来源。
 - 请求携带 snapshot_id 时，若快照变化则返回 HTTP 409 / `snapshot_changed`。前端刷新快照，不混用旧分页、节点或页面。
 
 ## Search

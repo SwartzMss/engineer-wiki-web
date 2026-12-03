@@ -51,3 +51,25 @@ def test_reject_nested_mount_boundary(tmp_path: Path, monkeypatch):
 def test_reject_windows_drive_relative_path(tmp_path: Path):
     with pytest.raises(PathPolicyError, match="绝对路径"):
         resolve_workspace_path(tmp_path, "C:relative")
+
+
+@pytest.mark.parametrize("relative", [
+    "../outside.md", "/absolute.md", "C:/page.md", "a\\page.md", "a//page.md",
+    "a/./page.md", "a/../page.md", "a/.hidden/page.md", "a/_meta/page.md",
+    "AGENTS.md", "claude.md/page.md", "aux.md", "bad:name.md", "bad?/page.md",
+    "trail./page.md", "trail /page.md", "bad\x00.md", "bad\udcff.md", "not-markdown.txt",
+])
+def test_shared_wiki_path_policy_rejects_invalid_names(relative):
+    from engineer_wiki_web.paths import wiki_page_parts
+    from engineer_wiki_web.query_worker import _view_path
+
+    with pytest.raises(PathPolicyError):
+        wiki_page_parts(relative)
+    with pytest.raises(PathPolicyError):
+        _view_path(Path("view"), relative)
+
+
+def test_shared_wiki_path_policy_accepts_unicode_and_spaces():
+    from engineer_wiki_web.paths import wiki_page_parts
+
+    assert wiki_page_parts("模块/Design notes.MD") == ("模块", "Design notes.MD")
