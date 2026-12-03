@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from .models import KnowledgeBase
+from .paths import is_mount_point
 
 INDEX_VERSION = 4
 MAX_QUERY_LENGTH = 200
@@ -64,7 +65,7 @@ def _ensure_index_directory(workspace_root: Path, knowledge_base_id: str) -> tup
             resolved = current.resolve(strict=True)
         except OSError as error:
             raise SearchError("无法创建搜索索引目录") from error
-        if not resolved.is_relative_to(root) or not resolved.is_dir() or current.is_mount():
+        if not resolved.is_relative_to(root) or not resolved.is_dir() or is_mount_point(current):
             raise SearchError("搜索索引目录超出授权 Workspace 或经过挂载点")
 
     database_path = current / f"{knowledge_base_id}.sqlite3"

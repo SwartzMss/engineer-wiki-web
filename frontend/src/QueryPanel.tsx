@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { cancelQueryRun, createChat, createQueryRun, fetchChat, fetchChats } from './api';
 import type { ChatSession, ChatSummary, QueryRun } from './api';
-import { applyRun, createChatRequestGate } from './chat-state';
+import { applyRun, createChatRequestGate, mergeChatDelta, terminalPrefix } from './chat-state';
 import { SafeMarkdown } from './SafeMarkdown';
 
 const labels: Record<QueryRun['execution_status'], string> = {
@@ -19,6 +19,7 @@ export default function QueryPanel({ knowledgeBaseId, snapshotId, onNavigate }: 
   const [chat, setChat] = useState<ChatSession | null>(null);
   const [selected, setSelected] = useState('');
   const selectedRef = useRef('');
+  const serverChat = useRef<ChatSession | null>(null);
   const [pollRevision, setPollRevision] = useState(0);
   const [pending, setPending] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -40,6 +41,7 @@ export default function QueryPanel({ knowledgeBaseId, snapshotId, onNavigate }: 
     fetchChats(knowledgeBaseId, controller.signal).then(items => {
       if (controller.signal.aborted) return;
       setSessions(items);
+      serverChat.current = null;
       selectedRef.current = items[0]?.chat_id ?? '';
       setSelected(selectedRef.current);
       setLoading(false);
@@ -62,17 +64,22 @@ export default function QueryPanel({ knowledgeBaseId, snapshotId, onNavigate }: 
       const ticket = gate.beginRead();
       if (ticket === null) return;
       try {
-        const next = await fetchChat(selected, controller.signal);
+        const previous = serverChat.current?.chat_id === selected ? serverChat.current : null;
+        const delta = await fetchChat(selected, controller.signal, terminalPrefix(previous));
         if (controller.signal.aborted || selectedRef.current !== selected || !gate.isCurrent(ticket)) return;
-        if (next.chat_id !== selected || next.knowledge_base_id !== knowledgeBaseId) {
+        if (delta.chat_id !== selected || delta.knowledge_base_id !== knowledgeBaseId) {
           throw new Error('会话响应与当前知识库不匹配');
         }
+        const next = mergeChatDelta(previous, delta);
+        serverChat.current = next;
         setChat(next);
         setPollError(null);
         setLoading(false);
         timer = setTimeout(poll, next.active ? 600 : 2500);
       } catch (err) {
         if (controller.signal.aborted || selectedRef.current !== selected || !gate.isCurrent(ticket)) return;
+        // A full reload repairs a cursor mismatch on the next poll.
+        serverChat.current = null;
         setPollError(err instanceof Error ? err.message : '会话读取失败');
         setLoading(false);
         timer = setTimeout(poll, 3000);
@@ -85,6 +92,7 @@ export default function QueryPanel({ knowledgeBaseId, snapshotId, onNavigate }: 
   function select(id: string) {
     if (pending || id === selected || !gate.invalidate()) return;
     setPollError(null);
+    serverChat.current = null;
     selectedRef.current = id;
     setSelected(id);
     setChat(null);
@@ -110,6 +118,7 @@ export default function QueryPanel({ knowledgeBaseId, snapshotId, onNavigate }: 
         setSessions(old => [{ chat_id: id, knowledge_base_id: knowledgeBaseId, snapshot_id: snapshotId,
           created_at: created.created_at, title: value }, ...old]);
         setChat(created);
+        serverChat.current = null;
         selectedRef.current = id;
         setSelected(id);
       }

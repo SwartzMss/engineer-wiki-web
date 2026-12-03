@@ -11,7 +11,7 @@ import {
   Code2,
   Database,
   FileCode2,
-  FolderGit2,
+  Folder,
   Layers3,
   RefreshCw,
   Server,
@@ -71,7 +71,7 @@ function KnowledgeBaseCard({
       <div className="kb-card-title">{knowledgeBase.display_name}</div>
       <div className="kb-card-id">{knowledgeBase.knowledge_base_id}</div>
       <div className="kb-card-meta">
-        <span><FolderGit2 size={14} /> Wiki 目录</span>
+        <span><Folder size={14} /> Wiki 目录</span>
       </div>
       <div className="kb-card-footer">
         <span>

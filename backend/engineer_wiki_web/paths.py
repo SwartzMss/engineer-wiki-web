@@ -1,10 +1,19 @@
 from __future__ import annotations
 
-from pathlib import Path, PureWindowsPath
+import os
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 
 class PathPolicyError(ValueError):
     pass
+
+
+def is_mount_point(path: Path) -> bool:
+    # pathlib WindowsPath.is_mount is not implemented on Python 3.11.
+    try:
+        return path.is_mount()
+    except NotImplementedError:
+        return os.path.ismount(path)
 
 
 def resolve_workspace_path(workspace_root: Path, locator: str) -> Path:
@@ -17,7 +26,7 @@ def resolve_workspace_path(workspace_root: Path, locator: str) -> Path:
         raise PathPolicyError("路径必须是非空的工作区相对路径")
 
     candidate_path = Path(locator)
-    if candidate_path.is_absolute() or PureWindowsPath(locator).is_absolute() or PureWindowsPath(locator).drive:
+    if PurePosixPath(locator).is_absolute() or candidate_path.is_absolute() or PureWindowsPath(locator).is_absolute() or PureWindowsPath(locator).drive:
         raise PathPolicyError("不允许使用绝对路径")
     if any(part == ".." for part in candidate_path.parts):
         raise PathPolicyError("路径穿越被拒绝")
@@ -35,7 +44,7 @@ def resolve_workspace_path(workspace_root: Path, locator: str) -> Path:
 
     current = resolved
     while current != root:
-        if current.is_mount():
+        if is_mount_point(current):
             raise PathPolicyError("路径经过工作区内部挂载点，拒绝跨越授权边界")
         current = current.parent
 

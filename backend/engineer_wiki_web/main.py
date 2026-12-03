@@ -22,6 +22,7 @@ from .run_store import (
     RunNotFound,
     RunStateConflict,
     RunStore,
+    web_run_store,
     RunStoreError,
 )
 
@@ -242,7 +243,7 @@ def get_page(knowledge_base_id: str, page_id: str) -> dict:
 
 def _load_run_store(settings: Settings) -> RunStore:
     try:
-        return RunStore.for_workspace(settings.workspace_root)
+        return web_run_store(settings.workspace_root)
     except (RunStoreError, OSError, sqlite3.Error) as error:
         raise HTTPException(
             status_code=503,
@@ -307,11 +308,11 @@ def create_chat(knowledge_base_id: str, request: ChatCreateRequest) -> dict:
 
 
 @app.get("/api/v1/chats/{chat_id}")
-def get_chat(chat_id: str) -> dict:
+def get_chat(chat_id: str, after_turn: int = Query(default=0, ge=0, le=100)) -> dict:
     store = _load_run_store(Settings.from_env())
     try:
         store.interrupt_expired_leases()
-        return {**store.get_chat(chat_id), "runner_available": store.query_worker_available()}
+        return {**store.get_chat(chat_id, after_turn=after_turn), "runner_available": store.query_worker_available()}
     except (RunStoreError, OSError, sqlite3.Error) as error:
         raise _run_store_http_error(error) from error
 

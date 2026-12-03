@@ -204,7 +204,10 @@ def test_search_rejects_blank_and_overlong_queries(tmp_path: Path):
 def test_search_rejects_a_symlinked_runtime_directory(tmp_path: Path):
     outside = tmp_path / "outside"
     outside.mkdir()
-    (tmp_path / "runtime").symlink_to(outside, target_is_directory=True)
+    try:
+        (tmp_path / "runtime").symlink_to(outside, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("host does not permit symlink creation")
     snapshot = _snapshot([_page("page-a", title="startup")])
 
     with pytest.raises(SearchError):

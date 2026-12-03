@@ -26,7 +26,10 @@ def test_reject_symlink_escape(tmp_path: Path):
     outside = tmp_path.parent / f"{tmp_path.name}-outside"
     outside.mkdir()
     link = tmp_path / "escape"
-    link.symlink_to(outside, target_is_directory=True)
+    try:
+        link.symlink_to(outside, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("host does not permit symlink creation")
 
     with pytest.raises(PathPolicyError, match="超出授权工作区"):
         resolve_workspace_path(tmp_path, "escape")
@@ -35,14 +38,14 @@ def test_reject_symlink_escape(tmp_path: Path):
 def test_reject_nested_mount_boundary(tmp_path: Path, monkeypatch):
     mounted = tmp_path / "mounted"
     mounted.mkdir()
-    original_is_mount = Path.is_mount
+    original_is_mount = type(tmp_path).is_mount
 
     def fake_is_mount(path: Path) -> bool:
         if path == mounted:
             return True
         return original_is_mount(path)
 
-    monkeypatch.setattr(Path, "is_mount", fake_is_mount)
+    monkeypatch.setattr(type(tmp_path), "is_mount", fake_is_mount)
 
     with pytest.raises(PathPolicyError, match="挂载点"):
         resolve_workspace_path(tmp_path, "mounted")
@@ -73,3 +76,16 @@ def test_shared_wiki_path_policy_accepts_unicode_and_spaces():
     from engineer_wiki_web.paths import wiki_page_parts
 
     assert wiki_page_parts("模块/Design notes.MD") == ("模块", "Design notes.MD")
+
+
+def test_mount_detection_falls_back_on_python311_windows(tmp_path, monkeypatch):
+    from engineer_wiki_web.paths import is_mount_point
+    import os
+
+    def unsupported(path):
+        raise NotImplementedError
+
+    monkeypatch.setattr(type(tmp_path), "is_mount", unsupported)
+    monkeypatch.setattr(os.path, "ismount", lambda path: path == tmp_path)
+    assert is_mount_point(tmp_path)
+    assert not is_mount_point(tmp_path / "other")

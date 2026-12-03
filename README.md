@@ -17,7 +17,7 @@
 
 ## 快速开始
 
-环境：Python 3.11+、Node.js 20+。普通目录无需 Git。
+环境：Python 3.11+、Node.js 22+。普通目录无需 Git。
 
 ### 1. 准备工作区
 
@@ -41,6 +41,13 @@ mkdir -p runtime/config
 cp engineer-wiki-web/config/knowledge-bases.example.yaml runtime/config/knowledge-bases.yaml
 ```
 
+Windows PowerShell（在 `engineering-wiki/` 下）：
+
+```powershell
+New-Item -ItemType Directory -Force runtime/config | Out-Null
+Copy-Item engineer-wiki-web/config/knowledge-bases.example.yaml runtime/config/knowledge-bases.yaml
+```
+
 配置只需要知识库 ID、名称和相对于授权工作区的目录路径。管理员应选择可供消费的知识目录，Web 不重复执行发布审核。详见 [普通 Wiki 目录模式](docs/directory-reader.md)。
 
 ### 2. 启动后端
@@ -55,7 +62,14 @@ export ENGINEER_WIKI_WORKSPACE_ROOT="$(cd .. && pwd)"
 uvicorn engineer_wiki_web.main:app --app-dir backend --host 127.0.0.1 --port 8000
 ```
 
-Windows PowerShell：使用 `.venv\Scripts\Activate.ps1` 激活环境，使用 `$env:ENGINEER_WIKI_WORKSPACE_ROOT = (Resolve-Path ..).Path` 设置工作区，再执行相同的安装和启动命令。
+Windows PowerShell（从 `engineer-wiki-web/` 目录执行）：
+
+```powershell
+python -m venv .venv
+$env:ENGINEER_WIKI_WORKSPACE_ROOT = (Resolve-Path ..).Path
+.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
+.\.venv\Scripts\python.exe -m uvicorn engineer_wiki_web.main:app --app-dir backend --host 127.0.0.1 --port 8000
+```
 
 配置默认读取工作区下的 `runtime/config/knowledge-bases.yaml`，可通过 `ENGINEER_WIKI_CONFIG` 覆盖。
 
@@ -78,6 +92,16 @@ npm run dev
 python -m engineer_wiki_web.query_worker --external-isolation-confirmed
 ```
 
+新开的 Linux / macOS Worker 终端需要重新激活 `.venv` 并设置与后端相同的 `ENGINEER_WIKI_WORKSPACE_ROOT`。Windows PowerShell（从 `engineer-wiki-web/` 目录执行）：
+
+```powershell
+$env:ENGINEER_WIKI_WORKSPACE_ROOT = (Resolve-Path ..).Path
+Get-Command traecli
+.\.venv\Scripts\python.exe -m engineer_wiki_web.query_worker --external-isolation-confirmed
+```
+
+如后端使用 `ENGINEER_WIKI_CONFIG`，Worker 也须使用同一配置。只有实际隔离已确认后才使用上述确认参数。
+
 无需外部 JSON Adapter 或独立模型 API。支持多轮会话、历史消息、生成中预览、取消及页面引用。TRAE 必须支持 ACP session/load。安全边界和实机验证要求见 [TRAE ACP 问答](docs/query-worker.md)。
 
 ## 数据维护
@@ -88,7 +112,7 @@ python -m engineer_wiki_web.query_worker --external-isolation-confirmed
 
 后端使用 Python / FastAPI / SQLite，前端使用 React / TypeScript / Vite。
 
-在已安装依赖的仓库根目录运行 `pytest`；在 `frontend/` 下运行 `npm run build`。
+在已安装依赖的仓库根目录运行 `pytest`；在 `frontend/` 下运行 `npm test` 和 `npm run build`。CI 在 Linux / Windows 上执行后端测试，并执行前端单元测试及构建；模拟 ACP 测试不代替真实 TRAE 验收。
 
 ## 文档
 
