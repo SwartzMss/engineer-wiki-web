@@ -6,7 +6,7 @@ from engineer_wiki_web.graph import (
     GraphError,
     _iter_markdown_links,
     _resolve_page_target,
-    build_published_graph,
+    build_graph,
 )
 from engineer_wiki_web.models import KnowledgeBase
 
@@ -16,25 +16,7 @@ def _knowledge_base(knowledge_base_id: str = "demo") -> KnowledgeBase:
         {
             "knowledge_base_id": knowledge_base_id,
             "display_name": "Demo Wiki",
-            "wiki": {
-                "repository": "knowledge/wiki",
-                "target_branch": "main",
-                "registry": "knowledge/records",
-            },
-            "skill": {
-                "repository": "skills/engineer-llm-wiki",
-                "commit_sha": "a" * 40,
-            },
-            "sources": [
-                {
-                    "source_binding_id": "demo-source",
-                    "adapter": "git",
-                    "repository": "sources/demo",
-                    "revision_selector": "refs/heads/main",
-                    "source_id": "source-demo",
-                    "access": "read_only",
-                }
-            ],
+            "path": "knowledge/wiki",
         }
     )
 
@@ -56,8 +38,6 @@ def _page(
         "content_status": content_status,
         "change_id": "change-001",
         "markdown": markdown,
-        "claims": [],
-        "evidence": [],
         "source_revisions": [],
     }
 
@@ -65,15 +45,13 @@ def _page(
 def _snapshot(pages: list[dict], knowledge_base_id: str = "demo") -> dict:
     return {
         "knowledge_base_id": knowledge_base_id,
-        "wiki_repository_id": "wiki",
         "snapshot_id": "snapshot-001",
-        "wiki_commit_sha": "b" * 40,
         "page_details": {page["page_id"]: page for page in pages},
     }
 
 
 def _graph(pages: list[dict], **kwargs) -> dict:
-    return build_published_graph(_knowledge_base(), _snapshot(pages), **kwargs)
+    return build_graph(_knowledge_base(), _snapshot(pages), **kwargs)
 
 
 def test_commonmark_parser_extracts_inline_and_reference_links_only():
@@ -171,7 +149,6 @@ def test_graph_builds_multiple_directed_edges_and_reports_unresolved_targets():
     result = _graph(pages)
 
     assert result["snapshot_id"] == "snapshot-001"
-    assert result["wiki_commit_sha"] == "b" * 40
     assert [node["page_id"] for node in result["nodes"]] == ["page-a", "page-b", "page-c"]
     assert [
         (edge["source_page_id"], edge["target_page_id"], edge["anchor"])
@@ -306,4 +283,4 @@ def test_graph_rejects_a_snapshot_for_another_knowledge_base():
     snapshot = _snapshot([_page("a", "wiki/a.md")], knowledge_base_id="other")
 
     with pytest.raises(GraphError):
-        build_published_graph(_knowledge_base(), snapshot)
+        build_graph(_knowledge_base(), snapshot)

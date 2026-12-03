@@ -4,15 +4,15 @@ from pathlib import Path
 
 import pytest
 
-from engineer_wiki_web.models import DirectoryKnowledgeBase
+from engineer_wiki_web.models import KnowledgeBase
 from engineer_wiki_web.query_worker import HostStopUnconfirmed, QueryWorker, build_acp_command
-from engineer_wiki_web.reader import load_published_snapshot_data
+from engineer_wiki_web.reader import load_snapshot_data
 from engineer_wiki_web.run_models import RunCreateRequest
 from engineer_wiki_web.run_store import RunStore
 
 
 def _setup(tmp_path):
-    kb = DirectoryKnowledgeBase(knowledge_base_id="demo", display_name="Demo", path="knowledge/wiki")
+    kb = KnowledgeBase(knowledge_base_id="demo", display_name="Demo", path="knowledge/wiki")
     root = tmp_path / kb.path
     root.mkdir(parents=True)
     (root / "index.md").write_text("---\nid: overview\n---\n# Overview\n\nVisible", encoding="utf-8")
@@ -23,9 +23,11 @@ def _setup(tmp_path):
 
 
 def _enqueue(store, kb, key="query", snapshot_id=None):
+    snapshot_id = snapshot_id or load_snapshot_data(kb, store.database_path.parents[2])["snapshot_id"]
+    chat = store.create_chat(kb.knowledge_base_id, snapshot_id)
     request = RunCreateRequest.model_validate({
         "contract_version": "1", "idempotency_key": key, "knowledge_base_id": kb.knowledge_base_id,
-        "operation": "query", "input": {"question": "介绍模块", "snapshot_id": snapshot_id},
+        "operation": "query", "input": {"question": "介绍模块", "snapshot_id": snapshot_id, "chat_id": chat["chat_id"]},
     })
     return store.create_run(request, kb.model_dump(mode="json"))[0]
 
@@ -37,7 +39,7 @@ class Host:
         self.views = []
         self.prompts = []
 
-    def execute(self, workspace, prompt, checkpoint):
+    def execute_chat(self, workspace, prompt, checkpoint, expected_session, on_preview):
         self.views.append(workspace)
         self.prompts.append(prompt)
         assert (workspace / "index.md").read_text(encoding="utf-8").endswith("Visible")
@@ -50,12 +52,12 @@ class Host:
         if self.action:
             self.action()
         checkpoint()
-        return self.answer
+        return self.answer, "acp-test-session"
 
 
 def test_directory_query_uses_only_reader_visible_view_and_binds_answer(tmp_path):
     kb, store = _setup(tmp_path)
-    snap = load_published_snapshot_data(kb, tmp_path)
+    snap = load_snapshot_data(kb, tmp_path)
     run = _enqueue(store, kb, snapshot_id=snap["snapshot_id"])
     host = Host()
     result = QueryWorker(tmp_path, store, host, "worker").run_once()
@@ -63,8 +65,6 @@ def test_directory_query_uses_only_reader_visible_view_and_binds_answer(tmp_path
     assert result["execution_status"] == "completed"
     assert result["query_result"]["answer"] == "测试答案"
     assert result["query_result"]["snapshot_id"] == snap["snapshot_id"]
-    assert result["query_result"]["wiki_commit_sha"] is None
-    assert result["query_result"]["skill_commit_sha"] is None
     assert not host.views[0].exists()
     assert not (tmp_path / "runtime/workspaces").exists()
     assert (tmp_path / kb.path / "draft.md").is_file()
@@ -95,7 +95,7 @@ def test_cancel_does_not_publish_answer(tmp_path):
 
 def test_changed_snapshot_fails_before_agent(tmp_path):
     kb, store = _setup(tmp_path)
-    snap = load_published_snapshot_data(kb, tmp_path)
+    snap = load_snapshot_data(kb, tmp_path)
     _enqueue(store, kb, snapshot_id=snap["snapshot_id"])
     (tmp_path / kb.path / "index.md").write_text("changed", encoding="utf-8")
     host = Host()
@@ -115,31 +115,12 @@ def test_empty_view_blocks_without_agent(tmp_path):
     assert not host.views
 
 
-def test_v2_query_migration_preserves_runs(tmp_path):
-    kb, store = _setup(tmp_path)
-    run = _enqueue(store, kb)
-    with sqlite3.connect(store.database_path) as db:
-        db.execute("ALTER TABLE runs DROP COLUMN query_result_json")
-        db.execute("DROP TABLE query_workers")
-        db.execute("PRAGMA user_version = 2")
-    reopened = RunStore.for_workspace(tmp_path)
-    assert reopened.get_run(run["run_id"])["query_result"] is None
-    assert not reopened.query_worker_available()
-    reopened.announce_query_worker("worker")
-    assert reopened.query_worker_available()
-    reopened.withdraw_query_worker("worker")
-    assert not reopened.query_worker_available()
-
-
 def test_unconfirmed_stop_does_not_ack_cancel(tmp_path, monkeypatch):
-    import tempfile
     import shutil
 
     kb, store = _setup(tmp_path)
     run = _enqueue(store, kb)
-    view = tmp_path / "isolated-view"
-    view.mkdir()
-    monkeypatch.setattr(tempfile, "mkdtemp", lambda **kwargs: str(view))
+    view = store.database_path.parent / "chat-views" / run["request"]["input"]["chat_id"]
 
     class UncertainHost:
         def execute(self, workspace, prompt, checkpoint):

@@ -14,25 +14,28 @@ from engineer_wiki_web.run_store import (
 
 
 def _request(
+    store: RunStore,
     *,
+    chat_id: str | None = None,
     idempotency_key: str = "request-001",
     question: str = "启动主流程是什么？",
 ) -> RunCreateRequest:
+    chat_id = chat_id or store.create_chat("demo", "a" * 64)["chat_id"]
     return RunCreateRequest.model_validate(
         {
             "contract_version": "1",
             "idempotency_key": idempotency_key,
             "knowledge_base_id": "demo",
             "operation": "query",
-            "input": {"question": question},
+            "input": {"question": question, "chat_id": chat_id, "snapshot_id": "a" * 64},
         }
     )
 
 
 def _create(store: RunStore, request: RunCreateRequest | None = None) -> dict:
     run, created = store.create_run(
-        request or _request(),
-        config_snapshot={"wiki": {"repository": "knowledge/wiki"}},
+        request or _request(store),
+        config_snapshot={"path": "knowledge/wiki"},
     )
     assert created is True
     return run
@@ -57,8 +60,8 @@ def test_same_idempotency_key_and_payload_returns_existing_run(tmp_path):
     store = RunStore(tmp_path / "runs.sqlite3")
     first = _create(store)
     second, created = store.create_run(
-        _request(),
-        config_snapshot={"wiki": {"repository": "knowledge/wiki"}},
+        _request(store, chat_id=first["request"]["input"]["chat_id"]),
+        config_snapshot={"path": "knowledge/wiki"},
     )
 
     assert created is False
@@ -68,12 +71,12 @@ def test_same_idempotency_key_and_payload_returns_existing_run(tmp_path):
 
 def test_same_idempotency_key_with_different_payload_conflicts(tmp_path):
     store = RunStore(tmp_path / "runs.sqlite3")
-    _create(store)
+    first = _create(store)
 
     with pytest.raises(IdempotencyConflict):
         store.create_run(
-            _request(question="另一个问题"),
-            config_snapshot={"wiki": {"repository": "knowledge/wiki"}},
+            _request(store, chat_id=first["request"]["input"]["chat_id"], question="另一个问题"),
+            config_snapshot={"path": "knowledge/wiki"},
         )
 
 
@@ -162,16 +165,8 @@ def test_run_store_database_permissions_are_private(tmp_path):
 
 
 def test_query_run_has_no_ai_review_phase(tmp_path):
-    request = RunCreateRequest.model_validate(
-        {
-            "contract_version": "1",
-            "idempotency_key": "query-request-001",
-            "knowledge_base_id": "demo",
-            "operation": "query",
-            "input": {"question": "启动流程是什么？"},
-        }
-    )
     store = RunStore(tmp_path / "runs.sqlite3")
+    request = _request(store)
     run, created = store.create_run(request, config_snapshot={})
 
     assert created is True
@@ -189,7 +184,7 @@ def test_worker_never_claims_legacy_knowledge_production_runs(tmp_path):
             "UPDATE runs SET operation = 'ingest' WHERE run_id = ?",
             (legacy["run_id"],),
         )
-    query = _create(store, _request(idempotency_key="query-002"))
+    query = _create(store, _request(store, idempotency_key="query-002"))
 
     claimed = store.claim_next_run("query-worker")
 

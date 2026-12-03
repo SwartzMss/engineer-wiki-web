@@ -28,7 +28,7 @@ for line in sys.stdin:
     msg = json.loads(line)
     method = msg.get("method")
     if method == "initialize":
-        send({"id": msg["id"], "result": {"protocolVersion": 1, "agentCapabilities": {}}})
+        send({"id": msg["id"], "result": {"protocolVersion": 1, "agentCapabilities": {"loadSession": True}}})
     elif method == "session/new":
         send({"id": msg["id"], "result": {"sessionId": "test-session"}})
     elif method == "session/prompt":
@@ -59,7 +59,7 @@ def _run(tmp_path, mode, checkpoint=lambda: None, timeout=10):
 
 
 def test_acp_handshake_and_message_chunks(tmp_path):
-    assert _run(tmp_path, "ok") == '{"outcome":"BLOCKED","answer":"test","citations":[]}'
+    assert _run(tmp_path, "ok") == ('{"outcome":"BLOCKED","answer":"test","citations":[]}', "test-session")
 
 
 @pytest.mark.parametrize("mode", ["permission", "wrong-session", "truncated"])
@@ -99,7 +99,7 @@ def test_acp_chat_loads_same_session_without_history_replay(tmp_path):
         return asyncio.run(run_turn(
             [sys.executable, str(script), "ok"], workspace=str(tmp_path),
             env=os.environ.copy(), prompt="test", checkpoint=lambda: None, timeout=10,
-            chat=True, expected_session=expected, on_preview=previews.append,
+            expected_session=expected, on_preview=previews.append,
         ))
     output, session = turn()
     assert session == "test-session"
@@ -109,10 +109,10 @@ def test_acp_chat_loads_same_session_without_history_replay(tmp_path):
 
 def test_acp_chat_refuses_missing_load_capability(tmp_path):
     script = tmp_path / "no_load.py"
-    script.write_text(AGENT, encoding="utf-8")
+    script.write_text(AGENT.replace('"loadSession": True', '"loadSession": False'), encoding="utf-8")
     with pytest.raises(RuntimeError, match="session/load"):
         asyncio.run(run_turn(
             [sys.executable, str(script), "ok"], workspace=str(tmp_path),
             env=os.environ.copy(), prompt="test", checkpoint=lambda: None,
-            timeout=10, chat=True,
+            timeout=10,
         ))

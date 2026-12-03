@@ -4,7 +4,7 @@ import pytest
 
 from engineer_wiki_web.acp_client import answer_preview
 from engineer_wiki_web.query_worker import QueryWorker
-from engineer_wiki_web.reader import load_published_snapshot_data
+from engineer_wiki_web.reader import load_snapshot_data
 from engineer_wiki_web.run_models import RunCreateRequest
 from engineer_wiki_web.run_store import RunStateConflict, RunStore
 from test_query_worker import _setup
@@ -36,7 +36,7 @@ class Host:
 
 def test_chat_turns_resume_same_session_and_cwd(tmp_path):
     kb, store = _setup(tmp_path)
-    snapshot = load_published_snapshot_data(kb, tmp_path)
+    snapshot = load_snapshot_data(kb, tmp_path)
     chat = store.create_chat(kb.knowledge_base_id, snapshot["snapshot_id"])
     cid = chat["chat_id"]
     host = Host(store, cid)
