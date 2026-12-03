@@ -1,12 +1,12 @@
 # Search 与 Graph
 
-Search / Graph 同时消费普通目录快照和现有 Git 发布快照。目录模式不要求 Git commit；API 的 wiki_commit_sha 为 null，使用 snapshot_id 进行一致性检查。目录模式支持 unreviewed 状态，详见 [目录 Reader](directory-reader.md)。
+Search / Graph 共用 Markdown 目录快照，支持 unreviewed 状态，详见 [Reader](directory-reader.md)。
 
-Search 和 Graph 均通过 `load_published_snapshot_data` 获取 Reader 已验证可见页面。它们不独立扫描工作区、不读取候选、原始 Source 或重新实现发布验证。
+Search 和 Graph 均通过 `load_snapshot_data` 获取 Reader 可见页面。它们不独立扫描工作区、不读取候选、原始 Source 或重新实现发布验证。
 
 ## 快照一致性
 
-- 搜索索引绑定 knowledge_base_id、wiki_repository_id、wiki_commit_sha、snapshot_id 和索引版本。仅 commit 相同不足以证明发布集合相同。
+- 搜索索引绑定 knowledge_base_id、snapshot_id 和索引版本。
 - 每次请求先校验当前快照；索引不匹配时事务化重建。索引是派生数据，不是知识事实来源。
 - 请求携带 snapshot_id 时，若快照变化则返回 HTTP 409 / `snapshot_changed`。前端刷新快照，不混用旧分页、节点或页面。
 
@@ -16,7 +16,7 @@ Search 和 Graph 均通过 `load_published_snapshot_data` 获取 Reader 已验�
 
 - FTS5 trigram 加速字面子串匹配；不支持时回退到 SQLite 子串扫描，1～2 字符的查询也采用扫描。
 - 文本按 Unicode NFKC、case-fold 规范化；查询不解释为 FTS 语法，SQL 参数化。
-- 检索标题、Claims、Markdown 正文和 Evidence 文本，优先级依次降低（FTS 权重 10 / 5 / 2 / 1）；以 page_id 稳定排序消除并列结果。
+- 检索标题和 Markdown 正文（FTS 权重 10 / 2）；以 page_id 稳定排序消除并列结果。
 - 结果包含纯文本摘要（最多 180 字符）、命中字段、页面状态及来源 ID；不索引隐藏页面。
 - SQLite 文件包含 index_meta、search_documents、page_sources 和可选 page_fts。路径受授权工作区限制，损坏索引可重建。
 
@@ -30,11 +30,11 @@ Search 和 Graph 均通过 `load_published_snapshot_data` 获取 Reader 已验�
 | limit | 默认 20，范围 1～100 |
 | offset | 默认 0，非负整数 |
 | page_type | 可选，精确匹配 |
-| content_status | 可选，accepted / stale |
+| content_status | 可选，accepted / stale / unreviewed |
 | source_id | 可选，精确匹配 Source ID |
 | snapshot_id | 可选，绑定当前快照 |
 
-响应包含 knowledge_base_id、snapshot_id、wiki_commit_sha、query、total、limit、offset 和 results。每条 result 包含 page_id、title、page_type、path、content_status、change_id、snippet、matched_fields、source_ids。
+响应包含 knowledge_base_id、snapshot_id、query、total、limit、offset 和 results。每条 result 包含 page_id、title、page_type、path、content_status、change_id、snippet、matched_fields、source_ids。
 
 点击结果后通过 Reader 页面接口加载正文，并验证 snapshot_id 一致。前端以文本节点高亮摘要，不插入原始 HTML。
 
@@ -59,12 +59,12 @@ Search 和 Graph 均通过 `load_published_snapshot_data` 获取 Reader 已验�
 | limit | 默认 100，范围 1～200 |
 | snapshot_id | 可选，绑定当前快照 |
 
-响应包含 knowledge_base_id、snapshot_id、wiki_commit_sha、nodes、edges、warnings、truncated。
+响应包含 knowledge_base_id、snapshot_id、nodes、edges、warnings、truncated。
 
 node：page_id、title、page_type、content_status。edge：source_page_id、target_page_id、link_text、target_path、anchor。点击节点使用 Reader 页面接口导航。
 
 ## 错误与验证
 
-HTTP 404：知识库或中心页面不存在；409：发布校验失败或快照变化；422：参数无效；503：配置或索引 / 图谱不可用。模块错误使用 detail.code / detail.message；配置、框架校验等按实际 API 返回。
+HTTP 404：知识库或中心页面不存在；409：目录读取失败或快照变化；422：参数无效；503：配置或索引 / 图谱不可用。模块错误使用 detail.code / detail.message；配置、框架校验等按实际 API 返回。
 
 测试覆盖快照失效、中文与短查询、筛选、索引重建、恶意路径、Markdown 链接解析及图谱边界，见 `backend/tests/test_search.py`、`test_graph.py` 和 `test_api.py`。

@@ -50,3 +50,11 @@ def test_idempotency_key_is_bounded_and_validated():
         RunCreateRequest.model_validate(_request({"question": "test"}, idempotency_key="../escape"))
     with pytest.raises(ValidationError):
         RunCreateRequest.model_validate(_request({"question": "test"}, idempotency_key="x" * 129))
+
+
+def test_query_requires_chat_and_snapshot():
+    for field in ("chat_id", "snapshot_id"):
+        payload = _request({"question": "test"})
+        del payload["input"][field]
+        with pytest.raises(ValidationError):
+            RunCreateRequest.model_validate(payload)

@@ -1,5 +1,4 @@
 import json
-import sqlite3
 from pathlib import Path
 
 import pytest
@@ -115,7 +114,7 @@ def test_empty_view_blocks_without_agent(tmp_path):
     assert not host.views
 
 
-def test_unconfirmed_stop_does_not_ack_cancel(tmp_path, monkeypatch):
+def test_unconfirmed_stop_does_not_ack_cancel(tmp_path):
     import shutil
 
     kb, store = _setup(tmp_path)
@@ -123,7 +122,7 @@ def test_unconfirmed_stop_does_not_ack_cancel(tmp_path, monkeypatch):
     view = store.database_path.parent / "chat-views" / run["request"]["input"]["chat_id"]
 
     class UncertainHost:
-        def execute(self, workspace, prompt, checkpoint):
+        def execute_chat(self, workspace, prompt, checkpoint, expected_session, on_preview):
             store.request_cancel(run["run_id"])
             raise HostStopUnconfirmed("unknown")
 

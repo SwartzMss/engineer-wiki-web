@@ -190,3 +190,42 @@ def test_worker_never_claims_legacy_knowledge_production_runs(tmp_path):
 
     assert claimed["run_id"] == query["run_id"]
     assert store.get_run(legacy["run_id"])["execution_status"] == "queued"
+
+
+def test_v3_upgrade_preserves_chat_history_and_interrupts_old_runs(tmp_path):
+    import sqlite3
+
+    db = tmp_path / "runs.sqlite3"
+    store = RunStore(db)
+    first = _create(store)
+    cid = first["request"]["input"]["chat_id"]
+    store.claim_next_run("old-worker")
+    store.mark_running(first["run_id"], "old-worker")
+    result = {"outcome": "PASS", "answer": "历史回答", "snapshot_id": "a" * 64,
+              "citations": [{"page_id": "overview"}]}
+    store.complete_query(first["run_id"], "old-worker", result,
+                         acp_session_id="acp-old", cwd="/old/chat")
+    old = _create(store, _request(store, idempotency_key="legacy"))
+    active = _create(store, _request(store, idempotency_key="active"))
+    # Emulate the v3 persisted layout and an unassociated legacy single-turn Run.
+    with sqlite3.connect(db) as connection:
+        connection.execute("DELETE FROM chat_turns WHERE run_id=?", (old["run_id"],))
+        connection.execute("UPDATE runs SET execution_status='running' WHERE run_id=?", (active["run_id"],))
+        for col in ("change_id", "change_status", "review_execution_status", "review_decision",
+                    "human_decision_ref", "publication_ref", "workspace_state", "workspace_ref",
+                    "workspace_plan_json"):
+            connection.execute(f"ALTER TABLE runs ADD COLUMN {col} TEXT")
+        connection.execute("PRAGMA user_version=3")
+    reopened = RunStore(db)
+    chat = reopened.get_chat(cid)
+    assert chat["can_continue"]
+    assert chat["turns"][0]["query_result"] == result
+    assert reopened.get_run(old["run_id"])["execution_status"] == "interrupted"
+    assert reopened.get_run(active["run_id"])["execution_status"] == "interrupted"
+    assert reopened.claim_next_run("new-worker") is None
+    assert len(reopened.list_events(first["run_id"])["events"]) >= 4
+    with sqlite3.connect(db) as connection:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert not connection.execute("PRAGMA foreign_key_check").fetchall()
+        cols = {r[1] for r in connection.execute("PRAGMA table_info(runs)")}
+        assert not {"workspace_state", "review_execution_status", "publication_ref"} & cols

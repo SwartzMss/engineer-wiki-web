@@ -83,8 +83,6 @@ def test_acp_cancel_before_launch(tmp_path):
 def test_acp_chat_loads_same_session_without_history_replay(tmp_path):
     script = tmp_path / "chat_agent.py"
     agent = AGENT.replace(
-        '"agentCapabilities": {}', '"agentCapabilities": {"loadSession": True}'
-    ).replace(
         '    elif method == "session/prompt":',
         '''    elif method == "session/load":
         assert msg["params"]["sessionId"] == "test-session"

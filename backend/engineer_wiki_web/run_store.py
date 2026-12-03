@@ -700,7 +700,7 @@ class RunStore:
                     run_id=run_id,
                     event_type="run.interrupted",
                     stage="interrupted",
-                    message="Runner 租约过期，任务被标记为中断；恢复前必须检查实际工作区和产物。",
+                    message="Runner 租约过期，任务被标记为中断；请确认 Agent 已停止后新建会话。",
                     level="warning",
                     created_at=current,
                 )
@@ -737,7 +737,7 @@ class RunStore:
         validated = QueryResult.model_validate(result)
         now = _timestamp()
         with self._transaction() as connection:
-            row = self._require_worker_lease(connection, run_id, worker_id, {"running"})
+            self._require_worker_lease(connection, run_id, worker_id, {"running"})
             chat = connection.execute("""SELECT c.snapshot_id FROM chat_turns t
                 JOIN chat_sessions c ON c.chat_id=t.chat_id WHERE t.run_id=?""", (run_id,)).fetchone()
             if chat is None or validated.snapshot_id != chat["snapshot_id"]:
