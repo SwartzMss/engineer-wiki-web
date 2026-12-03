@@ -6,7 +6,6 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 
 from .config import load_config
-from .models import DirectoryKnowledgeBase
 from .settings import Settings
 from .validation import validate_knowledge_base
 from .reader import (
@@ -280,18 +279,13 @@ def _run_store_http_error(error: Exception) -> HTTPException:
 
 
 _RUNNER_NOT_CONNECTED_MESSAGE = (
-    "Query Worker 由管理员独立启动；runner_available 仅表示近期心跳。"
+    "TRAE ACP Query Worker 由管理员独立启动；runner_available 仅表示近期心跳。"
 )
 
 
 @app.post("/api/v1/runs", status_code=202)
 def create_run(request: RunCreateRequest) -> dict:
     settings, knowledge_base = _load_reader_knowledge_base(request.knowledge_base_id)
-    if isinstance(knowledge_base, DirectoryKnowledgeBase):
-        raise HTTPException(status_code=503, detail={
-            "code": "DIRECTORY_CHAT_NOT_AVAILABLE",
-            "message": "目录知识库的 ACP 问答尚未接入；当前支持阅读、搜索和图谱。",
-        })
     store = _load_run_store(settings)
     try:
         existing = store.find_idempotent_run(request)

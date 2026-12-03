@@ -74,7 +74,7 @@ export default function QueryPanel({ knowledgeBaseId, snapshotId, onNavigate }: 
   const result = run?.query_result;
   return (
     <details className="reader-query-panel">
-      <summary>AI 问答 · 已发布 Wiki</summary>
+      <summary>AI 问答 · TRAE ACP</summary>
       <form onSubmit={event => { event.preventDefault(); void submit(); }}>
         <label htmlFor="wiki-query-question">问题</label>
         <textarea id="wiki-query-question" value={question} maxLength={4000}
@@ -87,11 +87,11 @@ export default function QueryPanel({ knowledgeBaseId, snapshotId, onNavigate }: 
       {run && <div aria-live="polite">
         <p>{labels[run.execution_status]}{run.outcome ? ' · ' + run.outcome : ''}</p>
         {run.execution_status === 'queued' && !run.runner_available && <p>尚未检测到 Query Worker，任务已保存，可取消。</p>}
-        {(run.execution_status === 'failed' || run.execution_status === 'interrupted') && <p>请检查 Worker 或 Adapter 的运行状态。任务不会自动重试。</p>}
+        {(run.execution_status === 'failed' || run.execution_status === 'interrupted') && <p>请检查 Worker 或 TRAE ACP 的运行状态。任务不会自动重试。</p>}
       </div>}
       {result && <div>
         <div className="reader-query-answer">{result.answer}</div>
-        <small>Wiki commit: {result.wiki_commit_sha.slice(0, 12)} · Skill: {result.skill_commit_sha.slice(0, 12)}</small>
+        <small>Wiki 快照: {result.snapshot_id.slice(0, 12)}{result.wiki_commit_sha ? ` · Commit: ${result.wiki_commit_sha.slice(0, 12)}` : ""}</small>
         {result.snapshot_id !== snapshotId && <p>答案属于另一快照，引用跳转已禁用。</p>}
         {result.citations.length > 0 && <ul className="reader-query-citations">
           {result.citations.map(citation => <li key={citation.page_id + ':' + citation.evidence_id}>

@@ -129,8 +129,8 @@ export interface QueryRun {
     outcome: string;
     answer: string;
     snapshot_id: string;
-    wiki_commit_sha: string;
-    skill_commit_sha: string;
+    wiki_commit_sha: string | null;
+    skill_commit_sha?: string | null;
     citations: Array<{ page_id: string; evidence_id: string | null }>;
   } | null;
 }

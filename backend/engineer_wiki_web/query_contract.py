@@ -28,21 +28,21 @@ class HostAnswer(BaseModel):
 
 class QueryResult(HostAnswer):
     snapshot_id: str = Field(pattern=r"^[0-9a-f]{64}$")
-    wiki_commit_sha: str = Field(pattern=r"^[0-9a-f]{40}$")
-    skill_commit_sha: str = Field(pattern=r"^[0-9a-f]{40}$")
+    wiki_commit_sha: str | None = Field(default=None, pattern=r"^[0-9a-f]{40}$")
+    skill_commit_sha: str | None = Field(default=None, pattern=r"^[0-9a-f]{40}$")
 
 
-def bind_answer(raw: dict, snapshot: dict, skill_commit: str) -> QueryResult:
+def bind_answer(raw: dict, snapshot: dict) -> QueryResult:
     answer = HostAnswer.model_validate(raw)
     for citation in answer.citations:
         page = snapshot["page_details"].get(citation.page_id)
         if page is None:
-            raise ValueError("引用的页面不在固定 Published Snapshot")
+            raise ValueError("引用的页面不在固定 Wiki 快照")
         if citation.evidence_id is not None and not any(
             item["evidence_id"] == citation.evidence_id for item in page["evidence"]
         ):
             raise ValueError("Evidence 不属于引用页面")
     return QueryResult(
         **answer.model_dump(), snapshot_id=snapshot["snapshot_id"],
-        wiki_commit_sha=snapshot["wiki_commit_sha"], skill_commit_sha=skill_commit,
+        wiki_commit_sha=snapshot["wiki_commit_sha"],
     )
