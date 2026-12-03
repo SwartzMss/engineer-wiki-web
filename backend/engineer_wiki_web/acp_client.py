@@ -53,8 +53,60 @@ class StderrDiagnostics:
         return ""
 
 
+def answer_payload(text: str) -> str:
+    """Locate one final object, optionally in a JSON fence or after short prose.
+
+    No scanning arbitrary embedded objects, multiple candidates or trailing
+    commentary. The same prefix grammar is used by provisional rendering.
+    """
+    text = text.lstrip()
+    if text.startswith("{"):
+        return text
+    # A short plain-text progress prefix may precede the final object on a
+    # separate line. Braces, brackets and fences in that prefix are ambiguous.
+    match = re.match(r"^(?:[^{}\[\]\x60\r\n]{0,512}\r?\n){0,4}(?=\{|\x60\x60\x60)", text)
+    if match:
+        text = text[match.end():]
+    if text.startswith("\x60\x60\x60"):
+        fence = re.match(r"^\x60\x60\x60(?:json)?[ \t]*\r?\n", text, re.IGNORECASE)
+        if fence:
+            return text[fence.end():].lstrip()
+    return text
+
+
+def parse_final_answer(text: str) -> dict:
+    def unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("duplicate JSON key")
+            result[key] = value
+        return result
+
+    def invalid_constant(_):
+        raise ValueError("invalid JSON constant")
+
+    # Reuse prefix grammar, but only accept a closing fence if there was
+    # actually an opening fence. raw_decode alone would accept trailing text.
+    source = text.lstrip()
+    payload = answer_payload(source)
+    prefix = source[:len(source) - len(payload)]
+    fenced = bool(re.search(r"\x60\x60\x60(?:json)?[ \t]*\r?\n\s*$", prefix, re.IGNORECASE))
+    if not payload.startswith("{"):
+        raise ValueError("missing final JSON object")
+    decoder = json.JSONDecoder(object_pairs_hook=unique_object, parse_constant=invalid_constant)
+    result, end = decoder.raw_decode(payload)
+    suffix = payload[end:].strip()
+    if (fenced and suffix != "\x60\x60\x60") or (not fenced and suffix):
+        raise ValueError("unexpected final JSON suffix")
+    if not isinstance(result, dict):
+        raise ValueError("expected JSON object")
+    return result
+
+
 def answer_preview(text: str) -> str:
     """Decode a provisional answer only from the required JSON field order."""
+    text = answer_payload(text)
     match = re.match(r'^\s*\{\s*"outcome"\s*:\s*"(?:PASS|PARTIAL|BLOCKED|FAIL)"\s*,\s*"answer"\s*:\s*"', text)
     if not match:
         return ""
@@ -165,7 +217,7 @@ async def _request(awaitable, *, checkpoint, deadline, owner, client, stderr_tas
             done, _ = await asyncio.wait({task}, timeout=0.2)
             if done:
                 if client.error:
-                    raise RuntimeError(client.error)
+                    raise AcpFailure(client.error)
                 return task.result()
     except (QueryCancelled, TimeoutError):
         if conn is not None and client.session_id:

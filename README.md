@@ -102,7 +102,13 @@ Get-Command traecli
 
 如后端使用 `ENGINEER_WIKI_CONFIG`，Worker 也须使用同一配置。只有实际隔离已确认后才使用上述确认参数。
 
-无需外部 JSON Adapter 或独立模型 API。支持多轮会话、历史消息、生成中预览、取消及页面引用。TRAE 必须支持 ACP session/load。安全边界和实机验证要求见 [TRAE ACP 问答](docs/query-worker.md)。
+发布前建议先运行实机诊断（需要 TRAE 已登录且隔离已确认）：
+
+```bash
+python -m engineer_wiki_web.acp_probe --external-isolation-confirmed
+```
+
+该命令只使用合成 Wiki 验证实际启动、文件读取和跨进程两轮会话，不证明沙箱有效。无需外部 JSON Adapter 或独立模型 API。支持多轮会话、历史消息、生成中预览、取消及页面引用。TRAE 必须支持 ACP session/load。安全边界和实机验证要求见 [TRAE ACP 问答](docs/query-worker.md)。
 
 ## 数据维护
 

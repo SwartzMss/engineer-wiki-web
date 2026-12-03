@@ -16,7 +16,7 @@ from typing import Callable, Protocol
 
 from pydantic import ValidationError
 
-from .acp_client import AcpFailure, HostStopUnconfirmed, QueryCancelled, run_turn
+from .acp_client import AcpFailure, HostStopUnconfirmed, QueryCancelled, parse_final_answer, run_turn
 from .acp_process import SessionPersistenceError
 from .config import load_config
 from .models import KnowledgeBase
@@ -60,9 +60,9 @@ class TraeAcpHost:
             checkpoint=checkpoint, timeout=self.timeout,
             expected_session=expected_session, on_preview=on_preview))
         try:
-            return json.loads(output), session_id
-        except json.JSONDecodeError as error:
-            raise QueryFailure("ACP 最终答案不是有效的 JSON 对象") from error
+            return parse_final_answer(output), session_id
+        except (ValueError, RecursionError) as error:
+            raise QueryFailure("ACP 最终答案不是唯一且有效的 JSON 对象") from error
 
 
 def chat_view(store, chat):
@@ -118,6 +118,7 @@ def make_prompt(question: str) -> str:
         "先阅读 index.md（如存在），按需搜索和读取相关 Markdown；"
         "通过 .wiki-query-index.json 核对页面路径及 page_id。"
         "只根据实际阅读的内容回答，区分来源标注、未审核状态和推断；"
+        "索引只用于导航，不能把候选、历史或未链接到可见正文的索引摘要作为事实。"
         "资料不足时明确说明，不编造引用。不要请求额外权限。"
         "最终只返回一个 JSON 对象，不使用代码围栏，字段按 outcome、answer、citations 顺序输出。"
         "outcome 为 PASS/PARTIAL/BLOCKED/FAIL，answer 为中文 Markdown 字符串，"
@@ -243,7 +244,7 @@ class QueryWorker:
             control.checkpoint(force=True)
             return self.store.complete_query(run_id, self.worker_id, bound.model_dump(),
                                              acp_session_id=session_id, cwd=cwd)
-        except HostStopUnconfirmed:
+        except (HostStopUnconfirmed, KeyboardInterrupt):
             stopped = False
             logger.error("Run %s: ACP 进程停止未确认，保留查询视图并停止 Worker", run_id)
             self.close()

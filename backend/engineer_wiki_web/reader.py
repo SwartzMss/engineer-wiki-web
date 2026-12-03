@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .models import KnowledgeBase
-from .paths import is_mount_point, PathPolicyError, resolve_workspace_path, is_internal_wiki_name, validate_wiki_component
+from .paths import is_mount_point, PathPolicyError, resolve_workspace_path, is_internal_wiki_name, is_wiki_management_path, validate_wiki_component
 import yaml
 
 from .config import _UniqueKeyLoader
@@ -274,7 +274,7 @@ def load_snapshot_data(knowledge_base: KnowledgeBase, workspace_root: Path, *, c
                 checkpoint()
             path = Path(entry.path)
             relative = path.relative_to(root).as_posix()
-            if is_internal_wiki_name(entry.name):
+            if is_internal_wiki_name(entry.name) or is_wiki_management_path(relative):
                 continue
             is_markdown = path.suffix.lower() == ".md"
             try:

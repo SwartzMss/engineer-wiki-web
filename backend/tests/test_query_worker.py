@@ -15,6 +15,7 @@ def _setup(tmp_path):
     root = tmp_path / kb.path
     root.mkdir(parents=True)
     (root / "index.md").write_text("---\nid: overview\n---\n# Overview\n\nVisible", encoding="utf-8")
+    (root / "log.md").write_text("# Maintenance log", encoding="utf-8")
     (root / "draft.md").write_text("---\ncontent_status: candidate\n---\nHidden", encoding="utf-8")
     (root / "_meta").mkdir()
     (root / "_meta" / "private.md").write_text("Hidden metadata", encoding="utf-8")
@@ -46,6 +47,7 @@ class Host:
         self.prompts.append(prompt)
         assert (workspace / "index.md").read_text(encoding="utf-8").endswith("Visible")
         assert not (workspace / "draft.md").exists()
+        assert not (workspace / "log.md").exists()
         assert not (workspace / "_meta").exists()
         assert not (workspace / ".git").exists()
         index = json.loads((workspace / ".wiki-query-index.json").read_text(encoding="utf-8"))
@@ -248,3 +250,24 @@ def test_cleanup_failure_does_not_stop_worker(tmp_path, monkeypatch):
     real_cleanup(host.views[0])
     _enqueue(store, kb, key="second")
     assert worker.run_once()["execution_status"] == "completed"
+
+
+def test_keyboard_interrupt_retains_view_until_process_stop_can_be_checked(tmp_path):
+    from engineer_wiki_web.query_worker import cleanup_view
+
+    kb, store = _setup(tmp_path)
+    _enqueue(store, kb)
+
+    def interrupt():
+        raise KeyboardInterrupt()
+
+    host = Host(action=interrupt)
+    worker = QueryWorker(tmp_path, store, host, "worker")
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            worker.run_once()
+        assert host.views[0].exists()
+        assert not store.query_worker_available()
+    finally:
+        if host.views:
+            cleanup_view(host.views[0])
