@@ -134,3 +134,4 @@ def test_directory_query_does_not_enqueue_legacy_run(tmp_path, monkeypatch):
     })
     assert response.status_code == 503
     assert response.json()["detail"]["code"] == "DIRECTORY_CHAT_NOT_AVAILABLE"
+    assert not (tmp_path / "runtime/state/runs.sqlite3").exists()

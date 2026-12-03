@@ -10,7 +10,7 @@ knowledge_bases:
     path: knowledge/qnx-wiki
 ```
 
-path 相对于 ENGINEER_WIKI_WORKSPACE_ROOT。管理员负责选择允许用户读取的最终知识目录；目录模式不执行发布审核，不证明来源元数据有效，也不自动识别任意未标注的草稿。不要直接接入含有保密内容或未授权候选的生产工作区。
+path 相对于 ENGINEER_WIKI_WORKSPACE_ROOT。若工程 Wiki 产物的 Markdown 位于仓库内的 wiki/ 子目录，可直接指定 knowledge/qnx-wiki/wiki。管理员负责选择允许用户读取的最终知识目录；目录模式不执行发布审核，不证明来源元数据有效，也不自动识别任意未标注的草稿。不要直接接入含有保密内容或未授权候选的生产工作区。
 
 ## 读取规则
 

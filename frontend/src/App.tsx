@@ -226,7 +226,7 @@ export default function App() {
           <section className="stats-grid" aria-label="知识库统计">
             <div className="stat-card"><div className="stat-icon stat-icon-blue"><Layers3 size={18} /></div><div><span>知识库</span><strong>{totals.count}</strong></div><small>已登记</small></div>
             <div className="stat-card"><div className="stat-icon stat-icon-green"><ShieldCheck size={18} /></div><div><span>配置就绪</span><strong>{totals.ready}</strong></div><small>通过全部检查</small></div>
-            <div className="stat-card"><div className="stat-icon stat-icon-violet"><FolderGit2 size={18} /></div><div><span>来源仓库</span><strong>{totals.sources}</strong></div><small>Git Source Binding</small></div>
+            <div className="stat-card"><div className="stat-icon stat-icon-violet"><FolderGit2 size={18} /></div><div><span>目录知识库</span><strong>{totals.directories}</strong></div><small>无需 Git</small></div>
             <div className="stat-card"><div className="stat-icon stat-icon-amber"><Server size={18} /></div><div><span>配置状态</span><strong className="stat-word">{catalog?.config_status === 'loaded' ? '已加载' : catalog?.config_status === 'invalid' ? '有错误' : '未配置'}</strong></div><small>{catalog?.config_file ?? '等待连接'}</small></div>
           </section>
 

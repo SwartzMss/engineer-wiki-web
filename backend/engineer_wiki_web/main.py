@@ -286,7 +286,12 @@ _RUNNER_NOT_CONNECTED_MESSAGE = (
 
 @app.post("/api/v1/runs", status_code=202)
 def create_run(request: RunCreateRequest) -> dict:
-    settings = Settings.from_env()
+    settings, knowledge_base = _load_reader_knowledge_base(request.knowledge_base_id)
+    if isinstance(knowledge_base, DirectoryKnowledgeBase):
+        raise HTTPException(status_code=503, detail={
+            "code": "DIRECTORY_CHAT_NOT_AVAILABLE",
+            "message": "目录知识库的 ACP 问答尚未接入；当前支持阅读、搜索和图谱。",
+        })
     store = _load_run_store(settings)
     try:
         existing = store.find_idempotent_run(request)
@@ -298,12 +303,6 @@ def create_run(request: RunCreateRequest) -> dict:
                 "message": _RUNNER_NOT_CONNECTED_MESSAGE,
             }
 
-        settings, knowledge_base = _load_reader_knowledge_base(request.knowledge_base_id)
-        if isinstance(knowledge_base, DirectoryKnowledgeBase):
-            raise HTTPException(status_code=503, detail={
-                "code": "DIRECTORY_CHAT_NOT_AVAILABLE",
-                "message": "目录知识库的 ACP 问答尚未接入；当前支持阅读、搜索和图谱。",
-            })
         run, created = store.create_run(
             request,
             config_snapshot=knowledge_base.model_dump(mode="json"),

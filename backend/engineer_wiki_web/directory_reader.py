@@ -155,6 +155,11 @@ def load_directory_snapshot(knowledge_base: DirectoryKnowledgeBase, workspace_ro
             relative = path.relative_to(root).as_posix()
             if entry.name.startswith(".") or entry.name.lower() in _SKIP_DIRS:
                 continue
+            if "\\" in entry.name or any(ord(ch) < 32 or ord(ch) == 127 for ch in entry.name):
+                warnings.append({"message": "已跳过不安全的文件名"})
+                if path.suffix.lower() == ".md":
+                    hidden += 1
+                continue
             is_markdown = path.suffix.lower() == ".md" and entry.name.lower() != "agents.md"
             try:
                 info = entry.stat(follow_symlinks=False)
@@ -190,7 +195,7 @@ def load_directory_snapshot(knowledge_base: DirectoryKnowledgeBase, workspace_ro
                 pages[page["page_id"]] = page
             except ReaderError:
                 raise
-            except (OSError, UnicodeError, ValueError) as error:
+            except (OSError, UnicodeError, ValueError, RecursionError) as error:
                 if is_markdown:
                     hidden += 1
                 # Do not expose raw parser diagnostics or absolute OS paths.

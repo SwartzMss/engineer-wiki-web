@@ -702,6 +702,7 @@ export default function ReaderView({ knowledgeBaseId, displayName, onBack }: Rea
       <div className="reader-layout">
         <aside className="reader-sidebar">
           {snapshot && snapshot.mode !== 'directory' && <QueryPanel key={knowledgeBaseId} knowledgeBaseId={knowledgeBaseId} snapshotId={snapshot.snapshot_id} onNavigate={handleNavigate} />}
+          {snapshot?.mode === 'directory' && <p className="reader-sidebar-loading">目录问答将在 ACP 接入后启用。</p>}
           <div className="reader-sidebar-title">
             <div><span>KNOWLEDGE BASE</span><strong>{displayName}</strong></div>
             <BookOpen size={18} />
