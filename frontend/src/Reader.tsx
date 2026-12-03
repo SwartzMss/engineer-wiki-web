@@ -95,7 +95,7 @@ function resolveWikiTarget(
   pagesByPath: Map<string, WikiPageSummary>,
 ): WikiPageSummary | null {
   try {
-    const base = new URL(currentPath, 'https://wiki.local/');
+    const base = new URL(currentPath.split('/').map(encodeURIComponent).join('/'), 'https://wiki.local/');
     const target = new URL(href, base);
     if (target.origin !== 'https://wiki.local' || escapesWikiRoot(href, currentPath)) return null;
     const path = decodeURIComponent(target.pathname.replace(/^\/+/, ''));
@@ -124,7 +124,7 @@ function MarkdownContent({
       }
       const target = resolveWikiTarget(href, page.path, pagesByPath);
       if (!target) {
-        return <span className="wiki-link-unavailable" title="目标不在当前已发布快照中">{children}</span>;
+        return <span className="wiki-link-unavailable" title="目标不在当前 Wiki 快照中">{children}</span>;
       }
       const handleClick = (event: MouseEvent<HTMLAnchorElement>) => {
         event.preventDefault();
@@ -305,7 +305,7 @@ function PageGraphPanel({
             <span title={graph.snapshot_id}>Snapshot · {shortSha(graph.snapshot_id)}</span>
           </div>
           {graph.nodes.length === 1 && graph.edges.length === 0 ? (
-            <div className="reader-graph-empty">当前页面没有指向其他已发布页面的关联</div>
+            <div className="reader-graph-empty">当前页面没有指向其他 Wiki 页面的关联</div>
           ) : (
             <div className="reader-graph-canvas">
               <svg
@@ -411,8 +411,10 @@ function PageTree({
   pages,
   selectedPageId,
   onSelect,
+  directoryMode,
 }: {
   pages: WikiPageSummary[];
+  directoryMode: boolean;
   selectedPageId: string | null;
   onSelect: (pageId: string) => void;
 }) {
@@ -420,13 +422,13 @@ function PageTree({
     const result = new Map<string, WikiPageSummary[]>();
     for (const page of pages) {
       const parts = page.path.split('/');
-      const group = parts.slice(1, -1).join('/') || '根目录';
+      const group = parts.slice(directoryMode ? 0 : 1, -1).join('/') || '根目录';
       const existing = result.get(group) ?? [];
       existing.push(page);
       result.set(group, existing);
     }
     return [...result.entries()].sort(([a], [b]) => a.localeCompare(b));
-  }, [pages]);
+  }, [pages, directoryMode]);
 
   return (
     <div className="reader-page-tree">
@@ -489,7 +491,7 @@ export default function ReaderView({ knowledgeBaseId, displayName, onBack }: Rea
       if (error instanceof DOMException && error.name === 'AbortError') return;
       setSnapshot(null);
       setSelectedPageId(null);
-      setSnapshotError(error instanceof Error ? error.message : '无法读取 Published Snapshot');
+      setSnapshotError(error instanceof Error ? error.message : '无法读取 Wiki 快照');
     } finally {
       if (!signal?.aborted) setSnapshotLoading(false);
     }
@@ -530,7 +532,7 @@ export default function ReaderView({ knowledgeBaseId, displayName, onBack }: Rea
           limit: 20,
           pageType: searchPageType || undefined,
           contentStatus: searchContentStatus
-            ? searchContentStatus as 'accepted' | 'stale'
+            ? searchContentStatus as 'accepted' | 'stale' | 'unreviewed'
             : undefined,
           sourceId: searchSourceId.trim() || undefined,
         },
@@ -547,7 +549,7 @@ export default function ReaderView({ knowledgeBaseId, displayName, onBack }: Rea
         .catch((error: unknown) => {
           if (error instanceof DOMException && error.name === 'AbortError') return;
           if (error instanceof ApiError && error.code === 'snapshot_changed') {
-            setSearchError('发布快照已变化，正在刷新；请重新搜索');
+            setSearchError('Wiki 快照已变化，正在刷新；请重新搜索');
             void loadSnapshot();
             return;
           }
@@ -605,7 +607,7 @@ export default function ReaderView({ knowledgeBaseId, displayName, onBack }: Rea
       .catch((error: unknown) => {
         if (error instanceof DOMException && error.name === 'AbortError') return;
         if (error instanceof ApiError && error.code === 'snapshot_changed') {
-          setGraphError('Published Snapshot 已变化，正在刷新；请重新打开关联页面');
+          setGraphError('Wiki 快照已变化，正在刷新；请重新打开关联页面');
           void loadSnapshot();
           return;
         }
@@ -699,7 +701,8 @@ export default function ReaderView({ knowledgeBaseId, displayName, onBack }: Rea
 
       <div className="reader-layout">
         <aside className="reader-sidebar">
-          {snapshot && <QueryPanel key={knowledgeBaseId} knowledgeBaseId={knowledgeBaseId} snapshotId={snapshot.snapshot_id} onNavigate={handleNavigate} />}
+          {snapshot && snapshot.mode !== 'directory' && <QueryPanel key={knowledgeBaseId} knowledgeBaseId={knowledgeBaseId} snapshotId={snapshot.snapshot_id} onNavigate={handleNavigate} />}
+          {snapshot?.mode === 'directory' && <p className="reader-sidebar-loading">目录问答将在 ACP 接入后启用。</p>}
           <div className="reader-sidebar-title">
             <div><span>KNOWLEDGE BASE</span><strong>{displayName}</strong></div>
             <BookOpen size={18} />
@@ -707,7 +710,7 @@ export default function ReaderView({ knowledgeBaseId, displayName, onBack }: Rea
 
           {snapshot && (
             <section className="reader-search-panel" aria-label="全文搜索">
-              <label className="reader-search-label" htmlFor="reader-search-input">搜索已发布知识</label>
+              <label className="reader-search-label" htmlFor="reader-search-input">搜索知识</label>
               <div className="reader-search-input-wrap">
                 <Search size={15} />
                 <input
@@ -734,7 +737,8 @@ export default function ReaderView({ knowledgeBaseId, displayName, onBack }: Rea
                   onChange={(event) => setSearchContentStatus(event.target.value)}
                 >
                   <option value="">全部状态</option>
-                  <option value="accepted">已接受</option>
+                  <option value="accepted">{snapshot?.mode === "directory" ? "来源标注已接受" : "已接受"}</option>
+                  {snapshot?.mode === "directory" && <option value="unreviewed">未标注审核状态</option>}
                   <option value="stale">待复核</option>
                 </select>
                 <input
@@ -753,7 +757,7 @@ export default function ReaderView({ knowledgeBaseId, displayName, onBack }: Rea
                     <span>搜索结果</span><strong>{searchResults.total}</strong>
                   </div>
                   {searchResults.results.length === 0 ? (
-                    <div className="reader-search-empty">没有找到匹配的已发布页面</div>
+                    <div className="reader-search-empty">没有找到匹配的页面</div>
                   ) : (
                     searchResults.results.map((result) => (
                       <button
@@ -765,7 +769,7 @@ export default function ReaderView({ knowledgeBaseId, displayName, onBack }: Rea
                         <span className="reader-search-result-top">
                           <strong>{highlightQuery(result.title, searchQuery)}</strong>
                           <small className={result.content_status === 'stale' ? 'is-stale' : ''}>
-                            {result.content_status === 'stale' ? '待复核' : '已接受'}
+                            {result.content_status === 'stale' ? '待复核' : result.content_status === 'unreviewed' ? '未标注审核状态' : snapshot?.mode === 'directory' ? '来源标注已接受' : '已接受'}
                           </small>
                         </span>
                         <span className="reader-search-result-meta">
@@ -788,18 +792,18 @@ export default function ReaderView({ knowledgeBaseId, displayName, onBack }: Rea
             </section>
           )}
           {snapshotLoading && !snapshot ? (
-            <div className="reader-sidebar-loading">正在验证发布快照…</div>
+            <div className="reader-sidebar-loading">正在加载 Wiki 快照…</div>
           ) : snapshot ? (
             <>
               <div className="reader-tree-heading">
-                <span>已发布页面</span>
+                <span>Wiki 页面</span>
                 <strong>{snapshot.page_count}</strong>
               </div>
-              <PageTree pages={snapshot.pages} selectedPageId={selectedPageId} onSelect={handleNavigate} />
+              <PageTree directoryMode={snapshot.mode === 'directory'} pages={snapshot.pages} selectedPageId={selectedPageId} onSelect={handleNavigate} />
               {snapshot.hidden_page_count > 0 && (
                 <div className="reader-hidden-note">
                   <ShieldCheck size={14} />
-                  {snapshot.hidden_page_count} 个页面因未发布或验证失败而隐藏
+                  {snapshot.hidden_page_count} 个页面未进入当前阅读视图
                 </div>
               )}
             </>
@@ -812,22 +816,22 @@ export default function ReaderView({ knowledgeBaseId, displayName, onBack }: Rea
           {snapshotError ? (
             <section className="reader-error-state">
               <div className="reader-error-icon"><CircleAlert size={24} /></div>
-              <h2>无法读取已发布知识</h2>
+              <h2>无法读取 Wiki</h2>
               <p>{snapshotError}</p>
               <button className="reader-retry-button" type="button" onClick={() => void loadSnapshot()}>
                 <RefreshCw size={14} /> 重新验证
               </button>
             </section>
           ) : snapshotLoading && !snapshot ? (
-            <div className="reader-loading"><RefreshCw size={18} className="spin" /> 正在验证 Published Snapshot</div>
+            <div className="reader-loading"><RefreshCw size={18} className="spin" /> 正在加载 Wiki 快照</div>
           ) : snapshot && snapshot.page_count === 0 ? (
             <section className="reader-empty-state">
               <BookOpen size={27} />
-              <h2>当前没有可阅读的已发布页面</h2>
-              <p>候选页面不会出现在普通阅读视图中。当前有 {snapshot.hidden_page_count} 个页面未进入普通阅读视图。</p>
+              <h2>当前没有可阅读的页面</h2>
+              <p>当前有 {snapshot.hidden_page_count} 个页面未进入普通阅读视图。</p>
               {snapshot.warnings.length > 0 && (
                 <details className="reader-warnings reader-empty-warnings" open>
-                  <summary><AlertCircle size={14} /> {snapshot.warning_count} 项发布 / 溯源提醒</summary>
+                  <summary><AlertCircle size={14} /> {snapshot.warning_count} 项读取提醒</summary>
                   <ul>{snapshot.warnings.map((warning, index) => (
                     <li key={warning.page_id + '-' + warning.change_id + '-' + index}>{warning.message}</li>
                   ))}</ul>
@@ -838,8 +842,8 @@ export default function ReaderView({ knowledgeBaseId, displayName, onBack }: Rea
             <>
               {snapshot && (
                 <div className="snapshot-strip">
-                  <div><ShieldCheck size={14} /><span>已验证发布快照</span></div>
-                  <span className="snapshot-sha" title={snapshot.wiki_commit_sha}>{shortSha(snapshot.wiki_commit_sha)}</span>
+                  <div><ShieldCheck size={14} /><span>{snapshot.mode === 'directory' ? '目录内容快照（未校验发布）' : '已验证发布快照'}</span></div>
+                  <span className="snapshot-sha" title={snapshot.wiki_commit_sha ?? snapshot.snapshot_id}>{shortSha(snapshot.wiki_commit_sha ?? snapshot.snapshot_id)}</span>
                   <span className="snapshot-count">{snapshot.page_count} 页 · {snapshot.hidden_page_count} 页隐藏</span>
                 </div>
               )}
@@ -873,9 +877,9 @@ export default function ReaderView({ knowledgeBaseId, displayName, onBack }: Rea
                   <div className="reader-article-meta">
                     <span className="reader-page-type">{page.page_type}</span>
                     <span className={'reader-content-status ' + (page.content_status === 'stale' ? 'is-stale' : '')}>
-                      {page.content_status === 'stale' ? '内容待复核' : '已接受'}
+                      {page.content_status === 'stale' ? '内容待复核' : page.content_status === 'unreviewed' ? '未标注审核状态' : snapshot?.mode === 'directory' ? '来源标注已接受' : '已接受'}
                     </span>
-                    <span className="reader-change-id">Change · {page.change_id}</span>
+                    {page.change_id && <span className="reader-change-id">Change · {page.change_id}</span>}
                     <button
                       type="button"
                       className={'reader-graph-toggle ' + (graphOpen ? 'is-active' : '')}
@@ -934,15 +938,15 @@ export default function ReaderView({ knowledgeBaseId, displayName, onBack }: Rea
                   )}
 
                   <section className="reader-page-footer">
-                    <span>Published Snapshot</span>
-                    <code>{snapshot?.wiki_commit_sha}</code>
+                    <span>Wiki Snapshot</span>
+                    <code>{snapshot?.wiki_commit_sha ?? snapshot?.snapshot_id}</code>
                   </section>
                 </article>
               ) : (
                 <div className="reader-empty-state">
                   <FileText size={25} />
                   <h2>选择一个页面开始阅读</h2>
-                  <p>左侧目录仅包含当前 Published Snapshot 中通过发布校验的页面。</p>
+                  <p>左侧目录包含当前快照可阅读的页面。</p>
                 </div>
               )}
             </>

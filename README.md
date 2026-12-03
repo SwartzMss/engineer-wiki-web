@@ -1,49 +1,47 @@
 # Engineer Wiki Web
 
-面向工程师的轻量级知识库 Web 应用，提供已发布 Wiki 的浏览、搜索、关系导航和 AI 问答。
+面向工程师的轻量级知识库 Web 应用，提供 Wiki 目录的浏览、搜索和关系导航，并逐步接入 ACP 对话。
 
-知识由 [Engineer LLM Wiki](https://github.com/SwartzMss/engineer-llm-wiki) Skills 在 IDE / CLI 中生成、更新和发布；Web 只消费发布结果，不参与知识生产。
+知识可以来自 [Engineer LLM Wiki](https://github.com/SwartzMss/engineer-llm-wiki)、人工维护或其他 Markdown 工具；Web 不参与知识生产。
 
 ## 核心功能
 
 | 功能 | 说明 |
 |---|---|
-| Reader | 阅读 Markdown 页面、Claims、Evidence 和来源信息 |
-| Search | 全文检索已发布知识，支持类型、状态和来源筛选 |
+| Reader | 阅读 Markdown 页面及可选 frontmatter；Git 发布模式仍支持 Claims / Evidence |
+| Search | 全文检索 Wiki 知识，支持类型、状态和来源筛选 |
 | Graph | 查看页面间的 Markdown 链接关系 |
-| Chat | 基于已发布 Wiki 提问，返回答案及页面 / Evidence 引用 |
+| Chat | 现有 Git 发布模式可选旧问答；目录模式待 ACP 接入 |
 
-支持配置多个 Knowledge Base。Reader、Search、Graph 可独立使用；Chat 需要另行配置外部 Query Adapter，当前没有内置 Codex CLI / TRAE CLI 集成。
+支持多个 Knowledge Base。新知识库默认只指定 Wiki 目录，无需 Git、Skill、Source 或 Registry。现有 Git 发布模式在 ACP 迁移前暂时保留。
 
 ## 快速开始
 
-环境：Python 3.11+、Node.js 20+、Git。
+环境：Python 3.11+、Node.js 20+。普通目录无需 Git。
 
 ### 1. 准备工作区
 
-将 Web、Skill、Wiki、Records Registry 和 Source 放在同一授权目录下，例如：
+将 Web 与 Wiki 放在授权工作区内，例如：
 
 ```text
 engineering-wiki/
 ├── engineer-wiki-web/
-├── engineer-llm-wiki/
-├── sources/
-│   └── QNX_Wiki/
 ├── knowledge/
-│   ├── qnx-wiki/
-│   └── qnx-wiki-records/
+│   └── qnx-wiki/
+│       ├── index.md
+│       └── architecture.md
 └── runtime/
     └── config/knowledge-bases.yaml
 ```
 
-在 `engineering-wiki/` 下复制 [配置示例](config/knowledge-bases.example.yaml)，修改各仓库路径、Wiki 目标分支、Source revision 和完整 Skill commit SHA。
+复制 [配置示例](config/knowledge-bases.example.yaml)：
 
 ```bash
 mkdir -p runtime/config
 cp engineer-wiki-web/config/knowledge-bases.example.yaml runtime/config/knowledge-bases.yaml
 ```
 
-每个知识库关联一个 Wiki、一个 Registry、固定版本的 Skill 和至少一个 Git Source。配置路径均相对于授权工作区，不保存凭据。
+配置只需要知识库 ID、名称和相对于授权工作区的目录路径。管理员应选择可供消费的知识目录，Web 不重复执行发布审核。详见 [普通 Wiki 目录模式](docs/directory-reader.md)。
 
 ### 2. 启动后端
 
@@ -72,9 +70,9 @@ npm run dev
 
 浏览器访问 [http://127.0.0.1:5173](http://127.0.0.1:5173)。后端 API 文档：[http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)。
 
-### 4. 启用 Chat（可选）
+### 4. Chat（迁移阶段）
 
-在 POSIX 环境中准备受控的外部 JSON Adapter，并启动独立 Query Worker。具体配置、协议和安全边界见 [Query Worker](docs/query-worker.md)。未配置时，浏览、搜索和图谱仍可使用。
+普通目录当前提供 Reader、Search、Graph；ACP Chat 将在独立 PR 接入。已有 Git 发布库仍可使用旧的 [Query Worker](docs/query-worker.md)，旧配置见 [发布模式示例](config/published-knowledge-bases.example.yaml)。
 
 ## 开发
 
@@ -85,6 +83,7 @@ npm run dev
 ## 文档
 
 - [架构与职责](docs/architecture.md)
-- [Wiki Reader](docs/wiki-reader.md)
+- [普通 Wiki 目录模式](docs/directory-reader.md)
+- [Git 发布 Reader（迁移阶段）](docs/wiki-reader.md)
 - [Search 与 Graph](docs/search-and-navigation.md)
 - [Query Worker](docs/query-worker.md)

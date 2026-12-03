@@ -27,7 +27,7 @@ def resolve_workspace_path(workspace_root: Path, locator: str) -> Path:
         resolved = (root / candidate_path).resolve(strict=True)
     except FileNotFoundError as error:
         raise PathPolicyError("配置路径不存在") from error
-    except OSError as error:
+    except (OSError, RuntimeError) as error:
         raise PathPolicyError(f"无法解析配置路径：{error}") from error
 
     if not resolved.is_relative_to(root):

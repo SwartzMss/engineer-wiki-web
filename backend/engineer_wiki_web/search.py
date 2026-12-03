@@ -291,7 +291,7 @@ def _build_index_once(
             normalized = {key: normalize_text(value) for key, value in fields.items()}
             page_type = str(page.get("page_type") or "")
             content_status = str(page.get("content_status") or "")
-            if content_status not in {"accepted", "stale"}:
+            if content_status not in {"accepted", "stale", "unreviewed"}:
                 raise SearchError("Reader Snapshot 包含不支持的页面状态")
             documents.append(
                 (
@@ -618,8 +618,8 @@ def search_published_snapshot(
         raise SearchError("offset 必须是非负整数", "invalid_query")
     page_type = _validate_filter(page_type, "page_type")
     source_id = _validate_filter(source_id, "source_id")
-    if content_status not in (None, "accepted", "stale"):
-        raise SearchError("content_status 仅支持 accepted 或 stale", "invalid_query")
+    if content_status not in (None, "accepted", "stale", "unreviewed"):
+        raise SearchError("content_status 仅支持 accepted / stale / unreviewed", "invalid_query")
 
     connection, index_mode = _ensure_index(workspace_root, knowledge_base, snapshot)
     try:

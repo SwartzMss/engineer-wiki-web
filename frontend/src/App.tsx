@@ -85,8 +85,8 @@ function KnowledgeBaseCard({
       <div className="kb-card-title">{knowledgeBase.display_name}</div>
       <div className="kb-card-id">{knowledgeBase.knowledge_base_id}</div>
       <div className="kb-card-meta">
-        <span><FolderGit2 size={14} /> {knowledgeBase.sources.length} 个来源</span>
-        <span><GitBranch size={14} /> {knowledgeBase.wiki.target_branch}</span>
+        <span><FolderGit2 size={14} /> {knowledgeBase.path ? "Wiki 目录" : "Git 发布库"}</span>
+        {knowledgeBase.wiki && <span><GitBranch size={14} /> {knowledgeBase.wiki.target_branch}</span>}
       </div>
       <div className="kb-card-footer">
         <span>
@@ -105,7 +105,7 @@ function ConfigNotice({ catalog }: { catalog: KnowledgeBaseCatalog }) {
       <div className="notice-icon">{missing ? <Settings2 size={19} /> : <AlertCircle size={19} />}</div>
       <div className="notice-body">
         <strong>{missing ? '还没有配置 Knowledge Base' : '配置文件存在问题'}</strong>
-        <p>{missing ? '创建配置文件并登记 Wiki、Skill 和 Source 仓库后，这里会自动显示知识库。' : '服务已正常启动，但当前配置无法加载。请根据下面的错误信息修复 YAML。'}</p>
+        <p>{missing ? '创建配置文件并登记 Wiki 目录后，这里会自动显示知识库。' : '服务已正常启动，但当前配置无法加载。请根据下面的错误信息修复 YAML。'}</p>
         <code>{catalog.config_file}</code>
         {catalog.errors.map((error) => <div className="notice-error" key={error}>{error}</div>)}
       </div>
@@ -155,7 +155,7 @@ export default function App() {
     return {
       count: knowledgeBases.length,
       ready: knowledgeBases.filter((kb) => kb.validation.status === 'ready').length,
-      sources: knowledgeBases.reduce((sum, kb) => sum + kb.sources.length, 0),
+      directories: knowledgeBases.filter((kb) => Boolean(kb.path)).length,
     };
   }, [catalog]);
 
@@ -178,7 +178,7 @@ export default function App() {
         </div>
         <div className="sidebar-section-label">工作区</div>
         <div className="sidebar-nav-item sidebar-nav-active"><BookOpen size={17} /> 知识库总览</div>
-        <div className="sidebar-nav-item sidebar-nav-muted"><GitBranch size={17} /> 来源仓库 <span>即将开放</span></div>
+        
         <div className="sidebar-nav-item sidebar-nav-muted"><TerminalSquare size={17} /> 工作流任务 <span>即将开放</span></div>
         <div className="sidebar-bottom">
           <div className="local-badge"><span className="local-dot" /> 本地工作区</div>
@@ -226,12 +226,12 @@ export default function App() {
           <section className="stats-grid" aria-label="知识库统计">
             <div className="stat-card"><div className="stat-icon stat-icon-blue"><Layers3 size={18} /></div><div><span>知识库</span><strong>{totals.count}</strong></div><small>已登记</small></div>
             <div className="stat-card"><div className="stat-icon stat-icon-green"><ShieldCheck size={18} /></div><div><span>配置就绪</span><strong>{totals.ready}</strong></div><small>通过全部检查</small></div>
-            <div className="stat-card"><div className="stat-icon stat-icon-violet"><FolderGit2 size={18} /></div><div><span>来源仓库</span><strong>{totals.sources}</strong></div><small>Git Source Binding</small></div>
+            <div className="stat-card"><div className="stat-icon stat-icon-violet"><FolderGit2 size={18} /></div><div><span>目录知识库</span><strong>{totals.directories}</strong></div><small>无需 Git</small></div>
             <div className="stat-card"><div className="stat-icon stat-icon-amber"><Server size={18} /></div><div><span>配置状态</span><strong className="stat-word">{catalog?.config_status === 'loaded' ? '已加载' : catalog?.config_status === 'invalid' ? '有错误' : '未配置'}</strong></div><small>{catalog?.config_file ?? '等待连接'}</small></div>
           </section>
 
           <div className="section-heading">
-            <div><h2>我的知识库</h2><p>每个知识库绑定独立 Wiki，可关联一个或多个 Git 来源。</p></div>
+            <div><h2>我的知识库</h2><p>每个知识库对应一个 Wiki 目录。</p></div>
             <div className="section-meta"><span className="live-indicator" /> {loading ? '正在检查' : lastUpdated ? '更新于 ' + lastUpdated.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) : '等待数据'}</div>
           </div>
 
@@ -250,9 +250,10 @@ export default function App() {
                       <StatusPill status={selected.validation.status} />
                     </div>
                     <div className="detail-summary">
-                      <div><span>Wiki 目标</span><strong>{selected.wiki.repository}</strong></div>
-                      <div><span>目标分支</span><strong><GitBranch size={13} /> {selected.wiki.target_branch}</strong></div>
-                      <div><span>Skill 版本</span><strong className="mono">{shortSha(selected.skill.commit_sha)}</strong></div>
+                      <div><span>Wiki 目录</span><strong>{selected.path ?? selected.wiki?.repository}</strong></div>
+                      <div><span>读取模式</span><strong>{selected.path ? "普通目录" : "Git 发布库"}</strong></div>
+                      {selected.wiki && <div><span>目标分支</span><strong><GitBranch size={13} /> {selected.wiki.target_branch}</strong></div>}
+                      {selected.skill && <div><span>Skill 版本</span><strong className="mono">{shortSha(selected.skill.commit_sha)}</strong></div>}
                     </div>
                     <button
                       className="open-reader-button"
@@ -267,7 +268,7 @@ export default function App() {
                     </div>
                     <div className={'validation-summary ' + (selected.validation.error_count ? 'summary-error' : selected.validation.warning_count ? 'summary-warning' : 'summary-ok')}>
                       {selected.validation.error_count ? <TriangleAlert size={17} /> : selected.validation.warning_count ? <CircleHelp size={17} /> : <CheckCircle2 size={17} />}
-                      <span>{selected.validation.error_count ? selected.validation.error_count + ' 项检查失败，请修复后刷新。' : selected.validation.warning_count ? selected.validation.warning_count + ' 项警告，知识库尚未完全就绪。' : '所有路径、仓库和版本检查均已通过。'}</span>
+                      <span>{selected.validation.error_count ? selected.validation.error_count + ' 项检查失败，请修复后刷新。' : selected.validation.warning_count ? selected.validation.warning_count + ' 项警告，知识库尚未完全就绪。' : '全部配置检查已通过。'}</span>
                     </div>
                   </>
                 ) : null}
@@ -277,7 +278,7 @@ export default function App() {
             <section className="empty-state">
               <div className="empty-icon"><BookOpen size={25} /></div>
               <h3>还没有登记知识库</h3>
-              <p>在配置文件中添加第一个 Knowledge Base。一个知识库可以关联多个 Source，并拥有独立的 Wiki 和 Registry。</p>
+              <p>在配置文件中添加第一个 Knowledge Base。只需指定一个可读的 Wiki 目录。</p>
               <code>{catalog.config_file}</code>
             </section>
           ) : !loadError && catalog?.config_status === 'missing' ? (
@@ -285,7 +286,7 @@ export default function App() {
               <div className="empty-icon"><Settings2 size={24} /></div>
               <h3>等待接入第一个知识库</h3>
               <p>先创建配置文件，再点击右上角刷新即可重新加载。</p>
-              <div className="empty-steps"><span><Check size={13} /> 准备 Git 仓库</span><ArrowDownRight size={14} /><span><Check size={13} /> 填写 YAML 配置</span><ArrowDownRight size={14} /><span><Check size={13} /> 校验并接入</span></div>
+              <div className="empty-steps"><span><Check size={13} /> 准备 Wiki 目录</span><ArrowDownRight size={14} /><span><Check size={13} /> 填写 YAML 配置</span><ArrowDownRight size={14} /><span><Check size={13} /> 校验并接入</span></div>
             </section>
           ) : null}
 
