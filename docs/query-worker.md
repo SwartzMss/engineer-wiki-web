@@ -1,69 +1,35 @@
-# Query Worker
+# TRAE ACP 问答
 
-本文仅适用于 ACP 迁移前保留的 Git 发布模式。普通目录知识库暂不使用旧 Query Worker，见 [目录 Reader](directory-reader.md)。
+Web 直接使用 ACP v1 与本地 TRAE Agent 通信，不需要模型 API、外部 JSON Adapter 或 engineer-llm-wiki Skill 仓库。Python SDK 固定为 agent-client-protocol 1.1.0，与 Kestra Lite ACP 分支保持一致。
 
-Query 是 Web 唯一的运行类型，只对已发布 Wiki 提问。执行链路：Web → Run Store → Query Worker → External JSON Adapter → 引用校验 → Web。
+## 启动
 
-## 启用
-
-默认不启动 Worker。部署方准备好可信、已隔离的可执行 Adapter 后，在 POSIX 环境中使用后端 Python 环境执行：
+安装并登录 TRAE CLI，确认 traecli 位于 Worker 的 PATH。启动 Web 后，另开终端（使用相同 Python 环境与 ENGINEER_WIKI_WORKSPACE_ROOT）：
 
 ```bash
-export ENGINEER_WIKI_WORKSPACE_ROOT=/path/to/authorized/workspace
-python -m engineer_wiki_web.query_worker \
-  --adapter /absolute/path/to/query-adapter \
-  --external-isolation-confirmed
+python -m engineer_wiki_web.query_worker --external-isolation-confirmed
 ```
 
-`--timeout` 默认 300 秒（1～3600）；`--once` 处理至多一个 Query 后退出。没有 Worker 时问题保存在队列中，可取消。
+--timeout 默认 300 秒，支持 1–3600 秒；--once 只执行一次领取。无需手动启动 ACP Server。Worker 自动运行：
 
-## HTTP API
-
-`POST /api/v1/runs` 接收：
-
-```json
-{
-  "contract_version": "1",
-  "idempotency_key": "request-001",
-  "knowledge_base_id": "qnx",
-  "operation": "query",
-  "input": {"question": "系统如何启动？"}
-}
+```text
+traecli --sandbox read-only --permission-mode default acp serve
 ```
 
-问题长度 1～4000 字符，不支持 Source 范围或任意执行参数。相同知识库、幂等键及请求返回原 Run；不同请求复用同一键返回 409。
+参数参考 [TRAE ACP 文档](https://docs.trae.cn/cli_agent-client-protocol) 和 [CLI 参数](https://docs.trae.cn/cli_command-line-parameters)。ACP 文档没有单独确认 --sandbox 在 ACP 模式下的支持，真实安装版本必须实机验证；不支持时直接失败，不去掉安全参数重试。
 
-- `GET /api/v1/runs/{run_id}`：状态和 query_result。
-- `GET /api/v1/runs/{run_id}/events`：按 cursor 分页读取事件。
-- `POST /api/v1/runs/{run_id}/cancel`：取消排队任务或请求执行中的任务取消。
+**安全边界**：管理员须先确认进程运行在实际隔离环境（专用账号/容器、仅允许读取该轮查询视图及运行 TRAE 所需资源），并验证 TRAE 的权限和网络配置、登录数据及用户配置中的 MCP/插件/Hooks。--external-isolation-confirmed 是管理员声明，不是隔离证明。cwd、只读文件属性、Prompt、默认 permission-mode 均不是完整沙箱。Worker 继承管理员进程环境；不要在其中放无关凭据。Web 不提供任意执行命令或扩大权限的接口。
 
-Run Store 使用 SQLite，记录请求、配置快照、租约、事件及结果。runner_available 仅表示近期 Worker 心跳，不保证真实宿主可用。过期租约标记中断，不自动重试；旧数据库中的非 Query 任务不会被领取。
+## 运行流程
 
-## Adapter 协议
+1. 浏览器提交知识库 ID、问题、当前 snapshot_id；Run Store 持久化请求。若执行时内容变化则失败，前端可刷新重试。
+2. Reader 提供同一可见快照，Worker 在系统临时目录生成仅包含可见 Markdown 正文及页面索引的查询视图。不传递原始目录路径、隐藏页面、Git 元数据、源仓库、Skill 或 Registry，也不把全量页面打包进 Prompt。
+3. ACP 初始化、新建会话、Prompt，Agent 按需读取视图；平台拒绝额外 permission 请求，不声明客户端文件写入或终端能力。
+4. 只接受 end_turn 且最终单个业务 JSON 对象。答案包含 outcome、answer、citations；PASS 必须有页面引用，引用归属由 Web 对固定快照校验（不证明答案语义正确）。返回结果绑定 snapshot_id，普通目录的 wiki_commit_sha 为 null。
+5. 取消或超时先尝试 ACP cancel，再终止进程树；正常结束也关闭进程。Windows 使用 Job Object，POSIX 使用进程组。不能确认进程停止时不确认取消，不发布答案，停止 Worker 并保留视图供管理员清理。正常视图清理；Worker 被强制终止后可能遗留系统临时目录，须按部署保留策略清理。
 
-Worker 准备固定 Skill / Wiki 版本的只读工作区，校验 Published Snapshot 后调用管理员配置的可执行文件。标准输入为单个 JSON 对象，含：
+本阶段每个问题独立 ACP Session，前端仍按 Run 状态轮询；多轮会话、流式展示及旧 Git Reader/Workspace 清理将后续完成。已有 Git 发布知识库也可以通过同一个 ACP Worker 问答，读取范围仍由其 Reader 门禁决定。新结果不绑定 Skill commit；旧结果记录不改写。
 
-- contract_version、operation=query、mode=wiki_only、question、knowledge_base_id；
-- snapshot_id、wiki_commit_sha、skill_commit_sha；
-- skill_instructions（固定 Skill Markdown 文件内容）、pages（Reader 已验证页面及其 Claims / Evidence）。
+## 验收
 
-标准输出仅返回一个 JSON 对象：
-
-```json
-{
-  "outcome": "PASS",
-  "answer": "基于已发布 Wiki 的答案",
-  "citations": [{"page_id": "runtime.startup", "evidence_id": "evidence-001"}]
-}
-```
-
-outcome 支持 PASS / PARTIAL / BLOCKED / FAIL。PASS 至少包含一条页面引用；evidence_id 可省略。Worker 校验页面在固定快照中、Evidence 属于该页面且引用不重复。校验成功后将答案与快照及 Skill 版本绑定保存；这不等同于独立语义审核。
-
-## 边界与限制
-
-- 不传入原始 Source、任意本机路径、命令或凭据；仅支持 Wiki-only Query。
-- 输入上限 4 MiB，输出上限 512 KiB；空知识库或输入超限返回 BLOCKED，暂无分段检索。
-- Worker 管理超时、进程组终止、取消和租约。无法确认宿主停止时不得确认取消成功。
-- Adapter 必须由部署方隔离并管理凭据、网络访问；确认参数并非 OS 沙箱证明。
-- 当前没有内置 Codex CLI / TRAE CLI Adapter，不代表完整上游 Skill Runtime 已接入。
-- 只读 Worktree 不会自动清理；安全终态可通过内部 WorkspaceLifecycle 显式清理。
+模拟 ACP Server 验证 initialize/new/prompt、消息分片、额外权限拒绝、异常停止、超时和取消；Worker 集成测试验证目录视图、引用、快照变化、只读源及清理。实际 TRAE 的启动参数、只读隔离、文件搜索和登录在 Linux / Windows 的行为仍需实机验证，不能将模拟测试视为真实 TRAE 验收。

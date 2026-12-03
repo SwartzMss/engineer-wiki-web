@@ -125,13 +125,15 @@ def test_directory_config_excludes_legacy_fields_and_bad_paths(tmp_path):
         })
 
 
-def test_directory_query_does_not_enqueue_legacy_run(tmp_path, monkeypatch):
+def test_directory_query_accepts_acp_run(tmp_path, monkeypatch):
     _write(tmp_path / _kb().path, "index.md", "# Wiki")
     client = _client(tmp_path, monkeypatch)
     response = client.post("/api/v1/runs", json={
         "contract_version": "1", "idempotency_key": "directory-test",
         "knowledge_base_id": "demo", "operation": "query", "input": {"question": "test"},
     })
-    assert response.status_code == 503
-    assert response.json()["detail"]["code"] == "DIRECTORY_CHAT_NOT_AVAILABLE"
-    assert not (tmp_path / "runtime/state/runs.sqlite3").exists()
+    assert response.status_code == 202
+    assert response.json()["execution_status"] == "queued"
+    assert response.json()["query_result"] is None
+    assert (tmp_path / "runtime/state/runs.sqlite3").exists()
+    assert not (tmp_path / "runtime/workspaces").exists()

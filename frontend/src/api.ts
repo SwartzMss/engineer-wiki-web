@@ -129,19 +129,19 @@ export interface QueryRun {
     outcome: string;
     answer: string;
     snapshot_id: string;
-    wiki_commit_sha: string;
-    skill_commit_sha: string;
+    wiki_commit_sha: string | null;
+    skill_commit_sha?: string | null;
     citations: Array<{ page_id: string; evidence_id: string | null }>;
   } | null;
 }
 
-export async function createQueryRun(knowledgeBaseId: string, question: string, key: string): Promise<QueryRun> {
+export async function createQueryRun(knowledgeBaseId: string, question: string, key: string, snapshotId: string): Promise<QueryRun> {
   const response = await fetch('/api/v1/runs', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       contract_version: '1', idempotency_key: key,
-      knowledge_base_id: knowledgeBaseId, operation: 'query', input: { question },
+      knowledge_base_id: knowledgeBaseId, operation: 'query', input: { question, snapshot_id: snapshotId },
     }),
   });
   if (!response.ok) throw await readApiError(response);

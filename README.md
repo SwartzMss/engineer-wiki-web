@@ -1,6 +1,6 @@
 # Engineer Wiki Web
 
-面向工程师的轻量级知识库 Web 应用，提供 Wiki 目录的浏览、搜索和关系导航，并逐步接入 ACP 对话。
+面向工程师的轻量级知识库 Web 应用，提供 Wiki 目录的浏览、搜索和关系导航，和 TRAE ACP 问答。
 
 知识可以来自 [Engineer LLM Wiki](https://github.com/SwartzMss/engineer-llm-wiki)、人工维护或其他 Markdown 工具；Web 不参与知识生产。
 
@@ -11,9 +11,9 @@
 | Reader | 阅读 Markdown 页面及可选 frontmatter；Git 发布模式仍支持 Claims / Evidence |
 | Search | 全文检索 Wiki 知识，支持类型、状态和来源筛选 |
 | Graph | 查看页面间的 Markdown 链接关系 |
-| Chat | 现有 Git 发布模式可选旧问答；目录模式待 ACP 接入 |
+| Chat | 通过 TRAE ACP 对 Wiki 按需搜索、阅读和单轮问答 |
 
-支持多个 Knowledge Base。新知识库默认只指定 Wiki 目录，无需 Git、Skill、Source 或 Registry。现有 Git 发布模式在 ACP 迁移前暂时保留。
+支持多个 Knowledge Base。新知识库默认只指定 Wiki 目录，无需 Git、Skill、Source 或 Registry。现有 Git 发布 Reader 暂时保留；问答统一使用 TRAE ACP。
 
 ## 快速开始
 
@@ -70,9 +70,15 @@ npm run dev
 
 浏览器访问 [http://127.0.0.1:5173](http://127.0.0.1:5173)。后端 API 文档：[http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)。
 
-### 4. Chat（迁移阶段）
+### 4. 启用 TRAE ACP 问答（可选）
 
-普通目录当前提供 Reader、Search、Graph；ACP Chat 将在独立 PR 接入。已有 Git 发布库仍可使用旧的 [Query Worker](docs/query-worker.md)，旧配置见 [发布模式示例](config/published-knowledge-bases.example.yaml)。
+安装并登录 TRAE CLI，确认隔离和权限配置后，在相同环境启动 Worker：
+
+```bash
+python -m engineer_wiki_web.query_worker --external-isolation-confirmed
+```
+
+无需外部 JSON Adapter 或独立模型 API。支持单轮问答、取消及页面引用；多轮与流式界面将在后续补齐。安全边界和实机验证要求见 [TRAE ACP 问答](docs/query-worker.md)。
 
 ## 开发
 

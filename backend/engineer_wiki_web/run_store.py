@@ -844,18 +844,29 @@ class RunStore:
                 "SELECT 1 FROM query_workers WHERE expires_at > ? LIMIT 1", (_timestamp(),)
             ).fetchone() is not None
 
+    def bind_query_snapshot(self, run_id: str, worker_id: str, snapshot: dict) -> None:
+        """Bind ACP input without reserving a Git Worktree."""
+        plan = {"protocol": "acp", "snapshot_id": snapshot["snapshot_id"],
+                "wiki_base_commit": snapshot["wiki_commit_sha"]}
+        with self._transaction() as connection:
+            row = self._require_worker_lease(connection, run_id, worker_id, {"starting"})
+            if row["operation"] != "query" or row["workspace_plan_json"] is not None:
+                raise RunStateConflict("Query 已绑定输入或类型无效")
+            connection.execute("UPDATE runs SET workspace_plan_json=?, updated_at=? WHERE run_id=?",
+                               (json.dumps(plan, sort_keys=True), _timestamp(), run_id))
+
     def complete_query(self, run_id: str, worker_id: str, result: dict) -> dict:
         from .query_contract import QueryResult
         validated = QueryResult.model_validate(result)
         now = _timestamp()
         with self._transaction() as connection:
             row = self._require_worker_lease(connection, run_id, worker_id, {"running"})
-            if row["operation"] != "query" or row["workspace_state"] != "ready":
+            if row["operation"] != "query" or not row["workspace_plan_json"]:
                 raise RunStateConflict("Query 尚未准备完成")
             plan = json.loads(row["workspace_plan_json"])
-            if (validated.snapshot_id != plan.get("snapshot_id")
+            if (plan.get("protocol") != "acp" or validated.snapshot_id != plan.get("snapshot_id")
                     or validated.wiki_commit_sha != plan.get("wiki_base_commit")
-                    or validated.skill_commit_sha != plan.get("skill_commit_sha")):
+                    or validated.skill_commit_sha is not None):
                 raise RunStateConflict("Query 结果未绑定当前快照")
             connection.execute(
                 """UPDATE runs SET execution_status='completed', stage='finished',
