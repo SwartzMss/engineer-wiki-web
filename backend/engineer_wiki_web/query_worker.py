@@ -5,6 +5,7 @@ import argparse
 import asyncio
 import json
 import os
+import re
 import shutil
 import stat
 import tempfile
@@ -47,6 +48,28 @@ class TraeAcpHost:
                                       env=os.environ.copy(), prompt=prompt,
                                       checkpoint=checkpoint, timeout=self.timeout))
         return json.loads(output)
+
+    def execute_chat(self, workspace, prompt, checkpoint, expected_session, on_preview):
+        output, session_id = asyncio.run(run_turn(
+            self.command, workspace=str(workspace), env=os.environ.copy(), prompt=prompt,
+            checkpoint=checkpoint, timeout=self.timeout, chat=True,
+            expected_session=expected_session, on_preview=on_preview))
+        return json.loads(output), session_id
+
+
+def chat_view(store, chat):
+    # Stable absolute cwd for session/load; never reuse an existing/orphaned directory.
+    parent = store.database_path.parent.resolve(strict=True) / "chat-views"
+    parent.mkdir(mode=0o700, exist_ok=True)
+    if parent.is_symlink() or parent.is_mount() or parent.resolve(strict=True) != parent:
+        raise ValueError("Chat 查询视图根路径不安全")
+    if not re.fullmatch(r"chat_[0-9a-f]{32}", chat["chat_id"]):
+        raise ValueError("Chat ID 无效")
+    view = parent / chat["chat_id"]
+    if chat["cwd"] is not None and str(view) != chat["cwd"]:
+        raise ValueError("ACP 会话工作目录已改变")
+    view.mkdir(mode=0o700)
+    return view
 
 
 def _view_path(root: Path, relative: str) -> Path:
@@ -99,7 +122,7 @@ def make_prompt(question: str) -> str:
         "通过 .wiki-query-index.json 核对页面路径及 page_id。"
         "只根据实际阅读的内容回答，区分来源标注、未审核状态和推断；"
         "资料不足时明确说明，不编造引用。不要请求额外权限。"
-        "最终只返回一个 JSON 对象，不使用代码围栏，字段 outcome、answer、citations。"
+        "最终只返回一个 JSON 对象，不使用代码围栏，字段按 outcome、answer、citations 顺序输出。"
         "outcome 为 PASS/PARTIAL/BLOCKED/FAIL，answer 为中文 Markdown 字符串，"
         'citations 为 [{"page_id":"实际页面ID","evidence_id":null}] 数组；'
         "PASS 必须有实际读取页面的引用。仅在确有依据时引用对应页面的 Evidence。"
@@ -127,6 +150,17 @@ class QueryControl:
         self.store.append_progress(self.run_id, self.worker_id, stage=stage, message=message)
 
 
+def cleanup_view(view: Path):
+    if os.name == "nt":
+        for path in view.rglob("*"):
+            info = path.lstat()
+            if (stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+                    and not getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+                    and path.resolve().is_relative_to(view)):
+                path.chmod(0o600)
+    shutil.rmtree(view)
+
+
 class QueryWorker:
     def __init__(self, root: Path, store: RunStore, host: QueryHost, worker_id: str):
         self.root = root.resolve(strict=True)
@@ -147,8 +181,10 @@ class QueryWorker:
         control = QueryControl(self.store, run_id, self.worker_id)
         view = None
         stopped = True
+        session_id = None
         try:
             request, config = self.store.workspace_inputs(run_id, self.worker_id)
+            chat = self.store.chat_context(run_id, self.worker_id)
             model = DirectoryKnowledgeBase if "path" in config else KnowledgeBase
             kb = model.model_validate(config)
             snapshot = load_published_snapshot_data(kb, self.root)
@@ -161,16 +197,31 @@ class QueryWorker:
                 answer = HostAnswer(outcome="BLOCKED", answer="当前 Wiki 没有可供问答的页面。")
                 self.store.mark_running(run_id, self.worker_id)
             else:
-                view = Path(tempfile.mkdtemp(prefix="engineer-wiki-acp-")).resolve()
+                view = chat_view(self.store, chat) if chat else Path(tempfile.mkdtemp(prefix="engineer-wiki-acp-")).resolve()
                 prepare_view(view, snapshot, control.checkpoint)
                 self.store.mark_running(run_id, self.worker_id)
                 control.progress("querying", "TRAE ACP 正在读取 Wiki 并回答问题。")
-                raw = self.host.execute(view, make_prompt(request["input"]["question"]), control.checkpoint)
+                prompt = make_prompt(request["input"]["question"])
+                if chat:
+                    raw, session_id = self.host.execute_chat(
+                        view, prompt, control.checkpoint, chat["expected_session"],
+                        lambda preview: self.store.update_chat_preview(run_id, self.worker_id, preview))
+                    if (not isinstance(session_id, str) or not session_id
+                            or (chat["expected_session"] and session_id != chat["expected_session"])):
+                        raise ValueError("ACP Session ID 不一致")
+                else:
+                    raw = self.host.execute(view, prompt, control.checkpoint)
                 answer = HostAnswer.model_validate(raw)
             bound = bind_answer(answer.model_dump(), snapshot)
             control.progress("validating", "正在核对答案引用及 Wiki 快照。")
             control.checkpoint()
-            return self.store.complete_query(run_id, self.worker_id, bound.model_dump())
+            # Clean up before publishing success so the next turn cannot race with view deletion.
+            cwd = str(view) if view is not None else None
+            if view is not None:
+                cleanup_view(view)
+                view = None
+            return self.store.complete_query(run_id, self.worker_id, bound.model_dump(),
+                                             acp_session_id=session_id, cwd=cwd)
         except HostStopUnconfirmed:
             stopped = False
             self.close()
@@ -190,15 +241,7 @@ class QueryWorker:
                 pass
         finally:
             if view is not None and stopped:
-                # Windows read-only files need a writable attribute for deletion.
-                if os.name == "nt":
-                    for path in view.rglob("*"):
-                        info = path.lstat()
-                        if (stat.S_ISREG(info.st_mode) and info.st_nlink == 1
-                                and not getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
-                                and path.resolve().is_relative_to(view)):
-                            path.chmod(0o600)
-                shutil.rmtree(view)
+                cleanup_view(view)
         self.store.interrupt_expired_leases()
         return self.store.get_run(run_id)
 
