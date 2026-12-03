@@ -7,7 +7,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict
 
 from .git import GitValidationError, inspect_repository, resolve_commit, verify_commit_available
-from .models import KnowledgeBase
+from .models import DirectoryKnowledgeBase, KnowledgeBase
 from .paths import PathPolicyError, resolve_workspace_path
 
 
@@ -128,7 +128,18 @@ def _validate_registry(workspace_root: Path, locator: str) -> ResourceCheck:
         return _error("Registry", locator, str(error))
 
 
-def validate_knowledge_base(knowledge_base: KnowledgeBase, workspace_root: Path) -> KnowledgeBaseValidation:
+def validate_knowledge_base(knowledge_base: KnowledgeBase | DirectoryKnowledgeBase, workspace_root: Path) -> KnowledgeBaseValidation:
+    if isinstance(knowledge_base, DirectoryKnowledgeBase):
+        try:
+            path = resolve_workspace_path(workspace_root, knowledge_base.path)
+            if not path.is_dir() or not os.access(path, os.R_OK | os.X_OK):
+                raise PathPolicyError("Wiki 路径必须为可读取目录")
+            check = ResourceCheck(resource="Wiki", locator=knowledge_base.path, status="ok",
+                                  message="Wiki 目录可读取，无需 Git 或 Skill", access_mode="read_only")
+        except (PathPolicyError, OSError) as error:
+            check = _error("Wiki", knowledge_base.path, str(error))
+        return KnowledgeBaseValidation(status="ready" if check.status == "ok" else "attention",
+                                       checks=[check], error_count=int(check.status == "error"), warning_count=0)
     checks = [
         _validate_git_resource(
             workspace_root=workspace_root,

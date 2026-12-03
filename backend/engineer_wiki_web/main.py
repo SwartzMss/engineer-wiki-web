@@ -6,6 +6,7 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 
 from .config import load_config
+from .models import DirectoryKnowledgeBase
 from .settings import Settings
 from .validation import validate_knowledge_base
 from .reader import (
@@ -162,7 +163,7 @@ def search_pages(
         snapshot = load_published_snapshot_data(knowledge_base, settings.workspace_root)
         if snapshot_id is not None and snapshot_id != snapshot["snapshot_id"]:
             raise SearchError(
-                "Published Snapshot 已变化，请刷新快照后重新搜索",
+                "Wiki 快照已变化，请刷新后重新搜索",
                 "snapshot_changed",
             )
         return search_published_snapshot(
@@ -298,6 +299,11 @@ def create_run(request: RunCreateRequest) -> dict:
             }
 
         settings, knowledge_base = _load_reader_knowledge_base(request.knowledge_base_id)
+        if isinstance(knowledge_base, DirectoryKnowledgeBase):
+            raise HTTPException(status_code=503, detail={
+                "code": "DIRECTORY_CHAT_NOT_AVAILABLE",
+                "message": "目录知识库的 ACP 问答尚未接入；当前支持阅读、搜索和图谱。",
+            })
         run, created = store.create_run(
             request,
             config_snapshot=knowledge_base.model_dump(mode="json"),

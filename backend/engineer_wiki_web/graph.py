@@ -3,7 +3,7 @@ from __future__ import annotations
 import posixpath
 import re
 from typing import Any
-from urllib.parse import unquote_to_bytes, urlsplit
+from urllib.parse import quote, unquote_to_bytes, urlsplit
 
 from markdown_it import MarkdownIt
 
@@ -109,7 +109,7 @@ def _resolve_page_target(current_path: str, href: str) -> tuple[str, str | None,
         segments: list[str] = []
         path_segments = raw_path[1:].split("/")
     else:
-        segments = current_path.split("/")[:-1]
+        segments = [quote(segment, safe="") for segment in current_path.split("/")[:-1]]
         path_segments = raw_path.split("/")
 
     for index, segment in enumerate(path_segments):
@@ -217,7 +217,7 @@ def _build_links(snapshot: dict[str, Any]) -> tuple[list[dict[str, Any]], list[d
                     _warning(
                         source_page_id,
                         href,
-                        "目标不在当前 Published Snapshot 的可见页面中",
+                        "目标不在当前 Wiki 快照的可见页面中",
                     )
                 )
                 continue

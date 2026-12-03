@@ -85,9 +85,19 @@ class KnowledgeBase(StrictModel):
         return self
 
 
+class DirectoryKnowledgeBase(StrictModel):
+    """A read-only Markdown directory, independent of knowledge production."""
+
+    knowledge_base_id: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")
+    display_name: str = Field(min_length=1, max_length=120)
+    path: str
+
+    _path_locator = field_validator("path")(validate_workspace_locator)
+
+
 class KnowledgeBaseConfig(StrictModel):
     schema_version: Literal[1]
-    knowledge_bases: list[KnowledgeBase]
+    knowledge_bases: list[DirectoryKnowledgeBase | KnowledgeBase]
 
     @field_validator("schema_version", mode="before")
     @classmethod

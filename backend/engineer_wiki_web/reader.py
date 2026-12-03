@@ -11,7 +11,7 @@ from typing import Any
 import yaml
 
 from .git import GitValidationError, inspect_repository
-from .models import KnowledgeBase
+from .models import DirectoryKnowledgeBase, KnowledgeBase
 from .paths import PathPolicyError, resolve_workspace_path
 
 MANIFEST_PATH = "wiki/_meta/source-manifest.yaml"
@@ -951,13 +951,16 @@ def _read_claims_and_evidence(
     return claims, evidence
 
 
-def load_published_snapshot_data(knowledge_base: KnowledgeBase, workspace_root: Path) -> dict[str, Any]:
+def load_published_snapshot_data(knowledge_base: KnowledgeBase | DirectoryKnowledgeBase, workspace_root: Path) -> dict[str, Any]:
     """Return Reader-validated internal data for backend derived views.
 
     Search and Graph must use this interface rather than reading Wiki / Registry
     data independently. The page_details member is internal and must not be
     serialized by the public snapshot endpoint.
     """
+    if isinstance(knowledge_base, DirectoryKnowledgeBase):
+        from .directory_reader import load_directory_snapshot
+        return load_directory_snapshot(knowledge_base, workspace_root)
     try:
         wiki_path = resolve_workspace_path(workspace_root, knowledge_base.wiki.repository)
         registry_root = resolve_workspace_path(workspace_root, knowledge_base.wiki.registry)
@@ -1182,6 +1185,7 @@ def load_published_snapshot_data(knowledge_base: KnowledgeBase, workspace_root: 
     return {
         "knowledge_base_id": knowledge_base.knowledge_base_id,
         "display_name": knowledge_base.display_name,
+        "mode": "published",
         "snapshot_id": _sha256(snapshot_material),
         "wiki_repository_id": wiki_repository_id,
         "target_branch": branch,
@@ -1203,7 +1207,7 @@ def read_published_snapshot(knowledge_base: KnowledgeBase, workspace_root: Path)
 
 
 def read_published_page(
-    knowledge_base: KnowledgeBase,
+    knowledge_base: KnowledgeBase | DirectoryKnowledgeBase,
     workspace_root: Path,
     page_id: str,
 ) -> dict[str, Any]:
