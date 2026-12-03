@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import logging
 import os
 import re
 import shutil
@@ -13,15 +14,24 @@ import uuid
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Callable, Protocol
 
-from .acp_client import HostStopUnconfirmed, QueryCancelled, run_turn
+from pydantic import ValidationError
+
+from .acp_client import AcpFailure, HostStopUnconfirmed, QueryCancelled, run_turn
+from .acp_process import SessionPersistenceError
+from .config import load_config
 from .models import KnowledgeBase
 from .query_contract import HostAnswer, bind_answer
-from .reader import load_snapshot_data
+from .reader import ReaderError, load_snapshot_data
 from .run_store import RunStateConflict, RunStore
 from .settings import Settings
 
 MAX_VIEW_BYTES = 64 * 1024 * 1024
 INDEX_FILE = ".wiki-query-index.json"
+logger = logging.getLogger(__name__)
+
+
+class QueryFailure(RuntimeError):
+    """Known safe failure message for the Web."""
 
 
 class QueryHost(Protocol):
@@ -48,7 +58,10 @@ class TraeAcpHost:
             self.command, workspace=str(workspace), env=os.environ.copy(), prompt=prompt,
             checkpoint=checkpoint, timeout=self.timeout,
             expected_session=expected_session, on_preview=on_preview))
-        return json.loads(output), session_id
+        try:
+            return json.loads(output), session_id
+        except json.JSONDecodeError as error:
+            raise QueryFailure("ACP 最终答案不是有效的 JSON 对象") from error
 
 
 def chat_view(store, chat):
@@ -129,17 +142,25 @@ class QueryControl:
         self.run_id = run_id
         self.worker_id = worker_id
         self.next_heartbeat = 0.0
+        self.next_check = 0.0
 
-    def checkpoint(self):
-        if self.store.get_run(self.run_id)["execution_status"] == "cancel_requested":
+    def checkpoint(self, *, force=False):
+        now = time.monotonic()
+        if not force and now < self.next_check:
+            return
+        self.next_check = now + 0.2
+        status = self.store.get_run(self.run_id)["execution_status"]
+        if status == "cancel_requested":
             raise QueryCancelled()
-        if time.monotonic() >= self.next_heartbeat:
+        if status not in {"starting", "running"}:
+            raise RunStateConflict("Run 已不再执行")
+        if now >= self.next_heartbeat:
             self.store.heartbeat(self.run_id, self.worker_id, lease_seconds=120)
             self.store.announce_query_worker(self.worker_id)
             self.next_heartbeat = time.monotonic() + 5
 
     def progress(self, stage: str, message: str):
-        self.checkpoint()
+        self.checkpoint(force=True)
         self.store.append_progress(self.run_id, self.worker_id, stage=stage, message=message)
 
 
@@ -155,11 +176,22 @@ def cleanup_view(view: Path):
 
 
 class QueryWorker:
-    def __init__(self, root: Path, store: RunStore, host: QueryHost, worker_id: str):
+    def __init__(self, root: Path, store: RunStore, host: QueryHost, worker_id: str, *, settings: Settings | None = None):
         self.root = root.resolve(strict=True)
         self.store = store
         self.host = host
         self.worker_id = worker_id
+        self.settings = settings or Settings(self.root, self.root / "runtime/config/knowledge-bases.yaml", "runtime/config/knowledge-bases.yaml")
+        if self.settings.workspace_root.resolve() != self.root:
+            raise ValueError("Worker 与配置的授权工作区不一致")
+
+    def verify_authorization(self, kb: KnowledgeBase):
+        config = load_config(self.settings).config
+        if config is None:
+            raise QueryFailure("知识库配置不可用，请检查 YAML 后新建会话")
+        current = next((item for item in config.knowledge_bases if item.knowledge_base_id == kb.knowledge_base_id), None)
+        if current is None or current.path != kb.path:
+            raise QueryFailure("知识库已删除或目录配置已变化，请刷新后新建会话")
 
     def close(self):
         self.store.withdraw_query_worker(self.worker_id)
@@ -167,7 +199,7 @@ class QueryWorker:
     def run_once(self) -> dict | None:
         self.store.announce_query_worker(self.worker_id)
         self.store.interrupt_expired_leases()
-        run = self.store.claim_next_run(self.worker_id, lease_seconds=3600)
+        run = self.store.claim_next_run(self.worker_id, lease_seconds=120)
         if run is None:
             return None
         run_id = run["run_id"]
@@ -175,22 +207,28 @@ class QueryWorker:
         view = None
         stopped = True
         session_id = None
+        phase = "准备知识目录"
         try:
+            control.checkpoint(force=True)
             request, config = self.store.turn_inputs(run_id, self.worker_id)
             chat = self.store.chat_context(run_id, self.worker_id)
             kb = KnowledgeBase.model_validate(config)
-            snapshot = load_snapshot_data(kb, self.root)
-            control.checkpoint()
+            self.verify_authorization(kb)
+            snapshot = load_snapshot_data(kb, self.root, checkpoint=control.checkpoint)
+            control.checkpoint(force=True)
             expected = request["input"]["snapshot_id"]
             if expected != snapshot["snapshot_id"]:
-                raise ValueError("Wiki 快照已变化，请刷新后重新提问")
+                raise QueryFailure("Wiki 快照已变化，请刷新后新建会话")
             if not snapshot["page_details"]:
                 answer = HostAnswer(outcome="BLOCKED", answer="当前 Wiki 没有可供问答的页面。")
                 self.store.mark_running(run_id, self.worker_id)
             else:
                 view = chat_view(self.store, chat)
                 prepare_view(view, snapshot, control.checkpoint)
+                self.verify_authorization(kb)
+                control.checkpoint(force=True)
                 self.store.mark_running(run_id, self.worker_id)
+                phase = "ACP 问答"
                 control.progress("querying", "TRAE ACP 正在读取 Wiki 并回答问题。")
                 prompt = make_prompt(request["input"]["question"])
                 raw, session_id = self.host.execute_chat(
@@ -198,20 +236,25 @@ class QueryWorker:
                     lambda preview: self.store.update_chat_preview(run_id, self.worker_id, preview))
                 if (not isinstance(session_id, str) or not session_id
                         or (chat["expected_session"] and session_id != chat["expected_session"])):
-                    raise ValueError("ACP Session ID 不一致")
+                    raise QueryFailure("ACP Session ID 不一致，无法继续会话")
+                phase = "校验答案"
                 answer = HostAnswer.model_validate(raw)
             bound = bind_answer(answer.model_dump(), snapshot)
             control.progress("validating", "正在核对答案引用及 Wiki 快照。")
-            control.checkpoint()
+            self.verify_authorization(kb)
+            control.checkpoint(force=True)
             # Clean up before publishing success so the next turn cannot race with view deletion.
             cwd = str(view) if view is not None else None
             if view is not None:
+                phase = "清理查询视图"
                 cleanup_view(view)
                 view = None
+            control.checkpoint(force=True)
             return self.store.complete_query(run_id, self.worker_id, bound.model_dump(),
                                              acp_session_id=session_id, cwd=cwd)
         except HostStopUnconfirmed:
             stopped = False
+            logger.error("Run %s: ACP 进程停止未确认，保留查询视图并停止 Worker", run_id)
             self.close()
             raise
         except QueryCancelled:
@@ -219,22 +262,38 @@ class QueryWorker:
                 return self.store.acknowledge_cancel(run_id, self.worker_id)
             except RunStateConflict:
                 pass
-        except Exception:
+        except Exception as error:
+            if isinstance(error, (AcpFailure, SessionPersistenceError, QueryFailure)):
+                message = str(error)
+            elif isinstance(error, TimeoutError):
+                message = "ACP 请求超时，请检查 Agent 或适当调整 timeout"
+            elif isinstance(error, ReaderError):
+                message = "无法读取 Wiki 快照，请检查目录及 Reader 警告"
+            elif isinstance(error, ValidationError):
+                message = f"{phase}失败：配置或答案字段不符合契约"
+            elif isinstance(error, ValueError) and phase == "校验答案":
+                message = "答案引用校验失败：引用的页面不在当前快照"
+            else:
+                message = f"{phase}失败（{type(error).__name__}），请检查运行环境"
+            logger.warning("Run %s: %s", run_id, message)
             try:
                 if self.store.get_run(run_id)["execution_status"] == "cancel_requested":
                     return self.store.acknowledge_cancel(run_id, self.worker_id)
-                return self.store.fail_run(run_id, self.worker_id,
-                    message="ACP 问答失败；请检查 TRAE 登录、权限、Wiki 快照及答案格式。")
+                return self.store.fail_run(run_id, self.worker_id, message=message[:500])
             except RunStateConflict:
                 pass
         finally:
             if view is not None and stopped:
-                cleanup_view(view)
+                try:
+                    cleanup_view(view)
+                except OSError:
+                    logger.warning("Run %s: 查询视图清理失败，需管理员检查遗留目录", run_id)
         self.store.interrupt_expired_leases()
         return self.store.get_run(run_id)
 
 
 def main():
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     parser = argparse.ArgumentParser(description="TRAE ACP Wiki Query worker")
     parser.add_argument("--timeout", type=float, default=300)
     parser.add_argument("--once", action="store_true")
@@ -249,7 +308,7 @@ def main():
         parser.error(str(error))
     settings = Settings.from_env()
     store = RunStore.for_workspace(settings.workspace_root)
-    worker = QueryWorker(settings.workspace_root, store, host, "acp-" + uuid.uuid4().hex)
+    worker = QueryWorker(settings.workspace_root, store, host, "acp-" + uuid.uuid4().hex, settings=settings)
     try:
         while True:
             result = worker.run_once()

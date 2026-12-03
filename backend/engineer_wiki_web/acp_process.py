@@ -16,6 +16,14 @@ _WINDOWS_LAUNCHER = (
 )
 
 
+class HostStopUnconfirmed(RuntimeError):
+    """Process-tree termination could not be confirmed."""
+
+
+class SessionPersistenceError(RuntimeError):
+    """The process has stopped, but the ACP session may not be durable."""
+
+
 class WindowsJob:
     def __init__(self, pid):
         import ctypes as c
@@ -72,7 +80,8 @@ class WindowsJob:
 
     def close(self):
         if self.handle:
-            self.api.CloseHandle(self.handle)
+            if not self.api.CloseHandle(self.handle):
+                raise OSError("无法关闭 Windows Job Object")
             self.handle = None
 
 
@@ -97,7 +106,10 @@ class AgentProcess:
                 proc.stdin.write(b"G")
                 await proc.stdin.drain()
             except BaseException:
-                await owner.stop()
+                try:
+                    await owner.stop()
+                except Exception as error:
+                    raise HostStopUnconfirmed("无法确认启动失败的 ACP 进程已停止") from error
                 raise
         return owner
 
@@ -132,4 +144,4 @@ class AgentProcess:
                 if self.job is not None:
                     self.job.close()
         if graceful and not clean:
-            raise RuntimeError("TRAE ACP did not exit cleanly; session persistence is not guaranteed.")
+            raise SessionPersistenceError("TRAE ACP 未正常退出，会话持久化无法保证")

@@ -18,6 +18,9 @@ def _setup(tmp_path):
     (root / "draft.md").write_text("---\ncontent_status: candidate\n---\nHidden", encoding="utf-8")
     (root / "_meta").mkdir()
     (root / "_meta" / "private.md").write_text("Hidden metadata", encoding="utf-8")
+    config = tmp_path / "runtime/config/knowledge-bases.yaml"
+    config.parent.mkdir(parents=True)
+    config.write_text(json.dumps({"schema_version": 1, "knowledge_bases": [kb.model_dump()]}), encoding="utf-8")
     return kb, RunStore.for_workspace(tmp_path)
 
 
@@ -157,3 +160,91 @@ def test_launch_command_and_required_isolation(monkeypatch, capsys):
     with pytest.raises(SystemExit) as exc:
         main()
     assert exc.value.code == 2
+
+
+def test_session_persistence_failure_does_not_stop_worker(tmp_path):
+    from engineer_wiki_web.acp_process import SessionPersistenceError
+
+    kb, store = _setup(tmp_path)
+    first = _enqueue(store, kb, key="first")
+
+    class FailingOnce(Host):
+        def execute_chat(self, workspace, prompt, checkpoint, expected_session, on_preview):
+            if not self.views:
+                self.views.append(workspace)
+                raise SessionPersistenceError("会话持久化无法保证")
+            return super().execute_chat(workspace, prompt, checkpoint, expected_session, on_preview)
+
+    host = FailingOnce()
+    worker = QueryWorker(tmp_path, store, host, "worker")
+    assert worker.run_once()["execution_status"] == "failed"
+    assert not host.views[0].exists()
+    chat = store.get_chat(first["request"]["input"]["chat_id"])
+    assert not chat["can_continue"]
+    assert "持久化" in chat["turns"][0]["failure_message"]
+    _enqueue(store, kb, key="second")
+    assert worker.run_once()["execution_status"] == "completed"
+    assert store.query_worker_available()
+
+
+@pytest.mark.parametrize("change", ["deleted", "moved", "invalid"])
+def test_queued_turn_revalidates_current_config(tmp_path, change):
+    kb, store = _setup(tmp_path)
+    run = _enqueue(store, kb)
+    config = tmp_path / "runtime/config/knowledge-bases.yaml"
+    if change == "deleted":
+        config.write_text('{"schema_version":1,"knowledge_bases":[]}', encoding="utf-8")
+    elif change == "moved":
+        config.write_text(json.dumps({"schema_version": 1, "knowledge_bases": [
+            {**kb.model_dump(), "path": "knowledge/other"}]}), encoding="utf-8")
+    else:
+        config.write_text("invalid: [", encoding="utf-8")
+    host = Host()
+    assert QueryWorker(tmp_path, store, host, "worker").run_once()["execution_status"] == "failed"
+    assert not host.views
+    assert "知识库" in store.get_chat(run["request"]["input"]["chat_id"])["turns"][0]["failure_message"]
+
+
+def test_config_revoked_during_turn_does_not_publish_answer(tmp_path):
+    kb, store = _setup(tmp_path)
+    run = _enqueue(store, kb)
+    config = tmp_path / "runtime/config/knowledge-bases.yaml"
+    host = Host(action=lambda: config.unlink())
+    result = QueryWorker(tmp_path, store, host, "worker").run_once()
+    assert result["execution_status"] == "failed"
+    assert result["query_result"] is None
+    assert not host.views[0].exists()
+
+
+def test_config_override_is_respected(tmp_path):
+    from engineer_wiki_web.settings import Settings
+
+    kb, store = _setup(tmp_path)
+    _enqueue(store, kb)
+    default = tmp_path / "runtime/config/knowledge-bases.yaml"
+    override = tmp_path / "override.yaml"
+    default.rename(override)
+    worker = QueryWorker(tmp_path, store, Host(), "worker",
+                         settings=Settings(tmp_path, override, "override.yaml"))
+    assert worker.run_once()["execution_status"] == "completed"
+
+
+def test_cleanup_failure_does_not_stop_worker(tmp_path, monkeypatch):
+    import engineer_wiki_web.query_worker as module
+
+    kb, store = _setup(tmp_path)
+    _enqueue(store, kb, key="first")
+    real_cleanup = module.cleanup_view
+    host = Host()
+    worker = QueryWorker(tmp_path, store, host, "worker")
+
+    def fail_cleanup(view):
+        raise PermissionError("locked")
+
+    monkeypatch.setattr(module, "cleanup_view", fail_cleanup)
+    assert worker.run_once()["execution_status"] == "failed"
+    assert host.views[0].exists()
+    monkeypatch.setattr(module, "cleanup_view", real_cleanup)
+    real_cleanup(host.views[0])
+    _enqueue(store, kb, key="second")
+    assert worker.run_once()["execution_status"] == "completed"

@@ -673,13 +673,18 @@ class RunStore:
 
     def interrupt_expired_leases(self, *, now: datetime | None = None) -> int:
         current = _timestamp(now)
+        # Polling a healthy run should not acquire a write transaction.
+        with self._connection() as connection:
+            expired = connection.execute("SELECT 1 FROM runs WHERE execution_status IN ('starting','running','cancel_requested') AND lease_expires_at <= ? LIMIT 1", (current,)).fetchone()
+        if expired is None:
+            return 0
         with self._transaction() as connection:
             rows = connection.execute(
                 """
                 SELECT run_id FROM runs
                 WHERE execution_status IN ('starting', 'running', 'cancel_requested')
                   AND lease_expires_at IS NOT NULL
-                  AND lease_expires_at < ?
+                  AND lease_expires_at <= ?
                 """,
                 (current,),
             ).fetchall()
@@ -789,7 +794,9 @@ class RunStore:
         with self._connection() as connection:
             connection.execute("BEGIN")
             chat = dict(self._chat_row(connection, chat_id))
-            rows = connection.execute("""SELECT r.*, t.turn, t.preview, t.acp_session_id
+            rows = connection.execute("""SELECT r.*, t.turn, t.preview, t.acp_session_id,
+                (SELECT e.message FROM run_events e WHERE e.run_id=r.run_id
+                 AND e.event_type IN ('run.failed','run.interrupted') ORDER BY e.cursor DESC LIMIT 1) AS failure_message
                 FROM chat_turns t JOIN runs r ON r.run_id=t.run_id
                 WHERE t.chat_id=? ORDER BY t.turn""", (chat_id,)).fetchall()
             terminal = {"completed", "failed", "cancelled", "interrupted"}
@@ -797,6 +804,7 @@ class RunStore:
             for row in rows:
                 public = self._public_run(row)
                 public["turn"] = row["turn"]
+                public["failure_message"] = row["failure_message"] if row["execution_status"] in {"failed", "interrupted"} else None
                 public["preview"] = row["preview"] if row["execution_status"] not in terminal else ""
                 turns.append(public)
             last = rows[-1] if rows else None
