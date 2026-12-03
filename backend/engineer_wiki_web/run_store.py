@@ -98,6 +98,7 @@ class RunStore:
             self._initialize()
             self._migrate_workspace()
             self._migrate_query()
+            self._initialize_chat()
             os.chmod(self.database_path, 0o600)
         except RunStoreError:
             raise
@@ -358,6 +359,21 @@ class RunStore:
                     )
                 return self._public_run(existing), False
 
+            chat_id = request.input.chat_id
+            if chat_id:
+                chat = self._chat_row(connection, chat_id)
+                if chat["knowledge_base_id"] != request.knowledge_base_id:
+                    raise RunStateConflict("会话不属于当前知识库", "CHAT_KB_MISMATCH")
+                if chat["snapshot_id"] != request.input.snapshot_id:
+                    raise RunStateConflict("会话绑定其他 Wiki 快照，请新建会话", "CHAT_SNAPSHOT_CHANGED")
+                last = self._last_chat_turn(connection, chat_id)
+                if last is not None and last["execution_status"] not in {"completed", "failed", "cancelled", "interrupted"}:
+                    raise RunStateConflict("会话已有执行中的问题", "CHAT_BUSY")
+                if last is not None and (last["execution_status"] != "completed" or not last["acp_session_id"]):
+                    raise RunStateConflict("上一轮未可靠结束，请新建会话", "CHAT_NOT_RESUMABLE")
+                turn = last["turn"] + 1 if last else 1
+                if turn > 100:
+                    raise RunStateConflict("会话达到 100 轮上限，请新建会话", "CHAT_LIMIT")
             run_id = f"run_{uuid.uuid4().hex}"
             connection.execute(
                 """
@@ -389,6 +405,8 @@ class RunStore:
                 message="问题已保存，等待 Query Worker 接管。",
                 created_at=now,
             )
+            if chat_id:
+                connection.execute("INSERT INTO chat_turns(run_id,chat_id,turn) VALUES (?,?,?)", (run_id,chat_id,turn))
             row = self._get_row(connection, run_id)
             return self._public_run(row), True
 
@@ -855,7 +873,7 @@ class RunStore:
             connection.execute("UPDATE runs SET workspace_plan_json=?, updated_at=? WHERE run_id=?",
                                (json.dumps(plan, sort_keys=True), _timestamp(), run_id))
 
-    def complete_query(self, run_id: str, worker_id: str, result: dict) -> dict:
+    def complete_query(self, run_id: str, worker_id: str, result: dict, *, acp_session_id: str | None = None, cwd: str | None = None) -> dict:
         from .query_contract import QueryResult
         validated = QueryResult.model_validate(result)
         now = _timestamp()
@@ -874,6 +892,95 @@ class RunStore:
                    lease_owner=NULL, lease_expires_at=NULL WHERE run_id=?""",
                 (validated.outcome, validated.model_dump_json(), now, now, run_id),
             )
+            connection.execute("UPDATE chat_turns SET acp_session_id=?, cwd=?, preview='' WHERE run_id=?",
+                               (acp_session_id, cwd, run_id))
             self._append_event(connection, run_id=run_id, event_type="run.completed",
                                stage="finished", message="Query 已结束，结果与快照绑定。")
             return self._public_run(self._get_row(connection, run_id))
+
+
+    def _initialize_chat(self) -> None:
+        with self._transaction() as connection:
+            connection.execute("""CREATE TABLE IF NOT EXISTS chat_sessions (
+                chat_id TEXT PRIMARY KEY, knowledge_base_id TEXT NOT NULL,
+                snapshot_id TEXT NOT NULL, created_at TEXT NOT NULL
+            )""")
+            connection.execute("""CREATE TABLE IF NOT EXISTS chat_turns (
+                run_id TEXT PRIMARY KEY REFERENCES runs(run_id),
+                chat_id TEXT NOT NULL REFERENCES chat_sessions(chat_id),
+                turn INTEGER NOT NULL, acp_session_id TEXT, cwd TEXT,
+                preview TEXT NOT NULL DEFAULT '', UNIQUE(chat_id, turn)
+            )""")
+            connection.execute("CREATE INDEX IF NOT EXISTS idx_chat_kb ON chat_sessions(knowledge_base_id, created_at)")
+
+    @staticmethod
+    def _chat_row(connection, chat_id):
+        row = connection.execute("SELECT * FROM chat_sessions WHERE chat_id=?", (chat_id,)).fetchone()
+        if row is None:
+            raise RunNotFound("Chat 会话不存在")
+        return row
+
+    @staticmethod
+    def _last_chat_turn(connection, chat_id):
+        return connection.execute("""SELECT r.*, t.turn, t.acp_session_id, t.cwd
+            FROM chat_turns t JOIN runs r ON r.run_id=t.run_id
+            WHERE t.chat_id=? ORDER BY t.turn DESC LIMIT 1""", (chat_id,)).fetchone()
+
+    def create_chat(self, knowledge_base_id: str, snapshot_id: str) -> dict:
+        chat_id = "chat_" + uuid.uuid4().hex
+        with self._transaction() as connection:
+            connection.execute("INSERT INTO chat_sessions VALUES (?,?,?,?)",
+                               (chat_id, knowledge_base_id, snapshot_id, _timestamp()))
+        return self.get_chat(chat_id)
+
+    def list_chats(self, knowledge_base_id: str) -> list[dict]:
+        with self._connection() as connection:
+            rows = connection.execute("""SELECT c.*,
+                (SELECT json_extract(r.request_json, '$.input.question')
+                 FROM chat_turns t JOIN runs r ON r.run_id=t.run_id
+                 WHERE t.chat_id=c.chat_id ORDER BY t.turn LIMIT 1) AS title
+                FROM chat_sessions c WHERE knowledge_base_id=?
+                ORDER BY created_at DESC, chat_id DESC LIMIT 100""", (knowledge_base_id,)).fetchall()
+            return [dict(row) for row in rows]
+
+    def get_chat(self, chat_id: str) -> dict:
+        with self._connection() as connection:
+            connection.execute("BEGIN")
+            chat = dict(self._chat_row(connection, chat_id))
+            rows = connection.execute("""SELECT r.*, t.turn, t.preview, t.acp_session_id
+                FROM chat_turns t JOIN runs r ON r.run_id=t.run_id
+                WHERE t.chat_id=? ORDER BY t.turn""", (chat_id,)).fetchall()
+            terminal = {"completed", "failed", "cancelled", "interrupted"}
+            turns = []
+            for row in rows:
+                public = self._public_run(row)
+                public["turn"] = row["turn"]
+                public["preview"] = row["preview"] if row["execution_status"] not in terminal else ""
+                turns.append(public)
+            last = rows[-1] if rows else None
+            chat["active"] = last is not None and last["execution_status"] not in terminal
+            chat["can_continue"] = len(rows) < 100 and (last is None or (
+                last["execution_status"] == "completed" and bool(last["acp_session_id"])))
+            chat["turns"] = turns
+            return chat
+
+    def chat_context(self, run_id: str, worker_id: str) -> dict | None:
+        with self._transaction() as connection:
+            self._require_worker_lease(connection, run_id, worker_id, {"starting"})
+            turn = connection.execute("SELECT * FROM chat_turns WHERE run_id=?", (run_id,)).fetchone()
+            if turn is None:
+                return None
+            previous = connection.execute("""SELECT t.acp_session_id, t.cwd, r.execution_status
+                FROM chat_turns t JOIN runs r ON r.run_id=t.run_id
+                WHERE t.chat_id=? AND t.turn=?""", (turn["chat_id"], turn["turn"] - 1)).fetchone()
+            if turn["turn"] > 1 and (previous is None or previous["execution_status"] != "completed"
+                                    or not previous["acp_session_id"] or not previous["cwd"]):
+                raise RunStateConflict("上轮 ACP 会话不能恢复")
+            return {"chat_id": turn["chat_id"], "expected_session": previous["acp_session_id"] if previous else None,
+                    "cwd": previous["cwd"] if previous else None}
+
+    def update_chat_preview(self, run_id: str, worker_id: str, preview: str) -> None:
+        with self._transaction() as connection:
+            self._require_worker_lease(connection, run_id, worker_id, {"running"})
+            connection.execute("UPDATE chat_turns SET preview=? WHERE run_id=?", (preview[:40000], run_id))
+

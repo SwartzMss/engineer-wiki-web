@@ -23,4 +23,4 @@ path 相对于 ENGINEER_WIKI_WORKSPACE_ROOT。若工程 Wiki 产物的 Markdown 
 
 ## 问答
 
-普通目录和已有 Git 发布 Reader 均可使用 [TRAE ACP 问答](query-worker.md)。Worker 将当前可见页面构建为临时只读查询视图，Agent 按需读取，不创建 Git Worktree 或依赖 Skill。现阶段为单轮问答，多轮和流式聊天后续接入。
+普通目录和已有 Git 发布 Reader 均可使用 [TRAE ACP 问答](query-worker.md)。Worker 将当前可见页面构建为临时只读查询视图，Agent 按需读取，不创建 Git Worktree 或依赖 Skill。支持持久化多轮 Chat，同一会话绑定一个 Wiki 快照。快照变化后新建会话。

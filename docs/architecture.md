@@ -48,8 +48,9 @@ flowchart LR
 |---|---|
 | runtime/config/knowledge-bases.yaml | 知识库配置 |
 | runtime/search-index/ | 可重建全文索引 |
-| runtime/state/runs.sqlite3 | 问答请求、事件、状态和结果 |
-| 系统临时目录 | 单轮 ACP 可见页面视图；正常结束后清理 |
+| runtime/state/runs.sqlite3 | 问答请求、事件、状态、结果及 Chat 会话 |
+| runtime/state/chat-views/ | Chat 每轮在固定 cwd 重建可见页面视图；正常结束后清理 |
+| 系统临时目录 | 旧单轮 API 可见页面视图；正常结束后清理 |
 
 代码位置：`backend/engineer_wiki_web/`、`frontend/src/`、`backend/tests/`。
 

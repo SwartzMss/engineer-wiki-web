@@ -16,7 +16,7 @@ from .reader import (
 )
 from .graph import GraphError, build_published_graph
 from .search import SearchError, search_published_snapshot
-from .run_models import RunCreateRequest
+from .run_models import ChatCreateRequest, RunCreateRequest
 from .run_store import (
     IdempotencyConflict,
     RunNotFound,
@@ -283,6 +283,38 @@ _RUNNER_NOT_CONNECTED_MESSAGE = (
 )
 
 
+@app.get("/api/v1/knowledge-bases/{knowledge_base_id}/chats")
+def list_chats(knowledge_base_id: str) -> dict:
+    settings, _ = _load_reader_knowledge_base(knowledge_base_id)
+    try:
+        return {"chats": _load_run_store(settings).list_chats(knowledge_base_id)}
+    except (RunStoreError, OSError, sqlite3.Error) as error:
+        raise _run_store_http_error(error) from error
+
+
+@app.post("/api/v1/knowledge-bases/{knowledge_base_id}/chats", status_code=201)
+def create_chat(knowledge_base_id: str, request: ChatCreateRequest) -> dict:
+    settings, kb = _load_reader_knowledge_base(knowledge_base_id)
+    try:
+        snapshot = load_published_snapshot_data(kb, settings.workspace_root)
+        if snapshot["snapshot_id"] != request.snapshot_id:
+            raise RunStateConflict("Wiki 快照已变化，请刷新", "CHAT_SNAPSHOT_CHANGED")
+        return _load_run_store(settings).create_chat(knowledge_base_id, request.snapshot_id)
+    except ReaderError as error:
+        raise _reader_error(error) from error
+    except (RunStoreError, OSError, sqlite3.Error) as error:
+        raise _run_store_http_error(error) from error
+
+
+@app.get("/api/v1/chats/{chat_id}")
+def get_chat(chat_id: str) -> dict:
+    store = _load_run_store(Settings.from_env())
+    try:
+        return {**store.get_chat(chat_id), "runner_available": store.query_worker_available()}
+    except (RunStoreError, OSError, sqlite3.Error) as error:
+        raise _run_store_http_error(error) from error
+
+
 @app.post("/api/v1/runs", status_code=202)
 def create_run(request: RunCreateRequest) -> dict:
     settings, knowledge_base = _load_reader_knowledge_base(request.knowledge_base_id)
@@ -301,7 +333,7 @@ def create_run(request: RunCreateRequest) -> dict:
             request,
             config_snapshot=knowledge_base.model_dump(mode="json"),
         )
-    except IdempotencyConflict as error:
+    except (IdempotencyConflict, RunStateConflict, RunNotFound) as error:
         raise _run_store_http_error(error) from error
     except (RunStoreError, OSError, sqlite3.Error) as error:
         raise _run_store_http_error(error) from error
