@@ -38,14 +38,14 @@ def test_reject_symlink_escape(tmp_path: Path):
 def test_reject_nested_mount_boundary(tmp_path: Path, monkeypatch):
     mounted = tmp_path / "mounted"
     mounted.mkdir()
-    original_is_mount = Path.is_mount
+    original_is_mount = type(tmp_path).is_mount
 
     def fake_is_mount(path: Path) -> bool:
         if path == mounted:
             return True
         return original_is_mount(path)
 
-    monkeypatch.setattr(Path, "is_mount", fake_is_mount)
+    monkeypatch.setattr(type(tmp_path), "is_mount", fake_is_mount)
 
     with pytest.raises(PathPolicyError, match="挂载点"):
         resolve_workspace_path(tmp_path, "mounted")
@@ -85,7 +85,7 @@ def test_mount_detection_falls_back_on_python311_windows(tmp_path, monkeypatch):
     def unsupported(path):
         raise NotImplementedError
 
-    monkeypatch.setattr(Path, "is_mount", unsupported)
+    monkeypatch.setattr(type(tmp_path), "is_mount", unsupported)
     monkeypatch.setattr(os.path, "ismount", lambda path: path == tmp_path)
     assert is_mount_point(tmp_path)
     assert not is_mount_point(tmp_path / "other")

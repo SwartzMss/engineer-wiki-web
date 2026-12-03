@@ -293,3 +293,47 @@ def test_explicit_snapshot_refresh_rehashes_and_populates_cache(tmp_path, monkey
     calls.clear()
     reader.read_page(_kb(), tmp_path, snap["pages"][0]["page_id"])
     assert calls == []
+
+
+def test_reader_uses_full_path_stat_not_scandir_cached_identity(tmp_path, monkeypatch):
+    import engineer_wiki_web.reader as reader
+
+    root = tmp_path / _kb().path
+    _write(root, "index.md", "# Visible")
+    real_scandir = reader.os.scandir
+
+    class Entry:
+        def __init__(self, entry):
+            self.name = entry.name
+            self.path = entry.path
+
+        def stat(self, *args, **kwargs):
+            raise AssertionError("DirEntry.stat is not a portable file identity")
+
+    class Scan:
+        def __init__(self, path):
+            self.scan = real_scandir(path)
+
+        def __enter__(self):
+            return (Entry(entry) for entry in self.scan.__enter__())
+
+        def __exit__(self, *args):
+            return self.scan.__exit__(*args)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(reader.os, "scandir", Scan)
+        snap = reader.load_snapshot_data(_kb(), tmp_path, use_cache=False)
+    assert snap["page_count"] == 1
+    assert snap["warning_count"] == 0
+
+
+def test_read_page_compares_current_path_identity(tmp_path):
+    import engineer_wiki_web.reader as reader
+
+    root = tmp_path / _kb().path
+    page = _write(root, "index.md", "# Before")
+    expected = page.lstat()
+    assert reader._read_page(root, page, expected) == b"# Before"
+    page.write_text("# Changed content", encoding="utf-8")
+    with pytest.raises(ValueError, match="变化"):
+        reader._read_page(root, page, expected)

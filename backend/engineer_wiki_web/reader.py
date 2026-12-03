@@ -60,6 +60,22 @@ def _signature(info: os.stat_result) -> tuple:
             getattr(info, "st_file_attributes", None))
 
 
+def _same_open_file(path_info: os.stat_result, handle_info: os.stat_result) -> bool:
+    # Windows may synthesize mode/attribute fields differently for path and
+    # descriptor stat calls. Compare identity and content metadata across
+    # interfaces; compare the complete signatures within each interface.
+    if os.name != "nt":
+        return _signature(path_info) == _signature(handle_info)
+    return (
+        stat.S_ISREG(path_info.st_mode) and stat.S_ISREG(handle_info.st_mode)
+        and not _is_link(path_info) and not _is_link(handle_info)
+        and (path_info.st_dev, path_info.st_ino, path_info.st_size,
+             path_info.st_mtime_ns, path_info.st_ctime_ns)
+        == (handle_info.st_dev, handle_info.st_ino, handle_info.st_size,
+            handle_info.st_mtime_ns, handle_info.st_ctime_ns)
+    )
+
+
 def _safe_path(root: Path, path: Path) -> None:
     current = path
     while current != root:
@@ -80,14 +96,17 @@ def _read_page(root: Path, path: Path, expected: os.stat_result) -> bytes:
     fd = os.open(path, flags)
     with os.fdopen(fd, "rb") as stream:
         before = os.fstat(stream.fileno())
-        if not stat.S_ISREG(before.st_mode) or _signature(before) != _signature(expected):
+        if not stat.S_ISREG(before.st_mode) or not _same_open_file(expected, before):
             raise ValueError("文件已变化或不是普通文件")
         if before.st_size > MAX_PAGE_BYTES:
             raise ValueError("Markdown 文件超过 2 MiB")
         raw = stream.read(MAX_PAGE_BYTES + 1)
         after = os.fstat(stream.fileno())
     _safe_path(root, path)
-    if len(raw) > MAX_PAGE_BYTES or _signature(before) != _signature(after) or _signature(after) != _signature(path.lstat()):
+    current = path.lstat()
+    if (len(raw) > MAX_PAGE_BYTES or _signature(before) != _signature(after)
+            or _signature(expected) != _signature(current)
+            or not _same_open_file(current, after)):
         raise ValueError("文件读取期间发生变化或超过大小限制")
     return raw
 
@@ -266,7 +285,9 @@ def load_snapshot_data(knowledge_base: KnowledgeBase, workspace_root: Path, *, c
                     hidden += 1
                 continue
             try:
-                info = entry.stat(follow_symlinks=False)
+                # DirEntry.stat on Windows 3.11 reports zero st_ino/st_dev.
+                # Use lstat for the same identity data as later path checks.
+                info = path.lstat()
                 if _is_link(info) or is_mount_point(path):
                     warnings.append({"message": f"已跳过链接或挂载点：{relative}"})
                     if is_markdown:
