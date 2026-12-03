@@ -6,11 +6,15 @@ import json
 import os
 import re
 import stat
+import copy
+import threading
+from collections import OrderedDict
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
 from .models import KnowledgeBase
-from .paths import PathPolicyError, resolve_workspace_path
+from .paths import PathPolicyError, resolve_workspace_path, is_internal_wiki_name, validate_wiki_component
 import yaml
 
 from .config import _UniqueKeyLoader
@@ -38,7 +42,6 @@ MAX_TOTAL_BYTES = 64 * 1024 * 1024
 MAX_ENTRIES = 50_000
 MAX_PAGES = 10_000
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
-_SKIP_DIRS = {"_meta", "__pycache__"}
 
 
 def _digest(data: bytes) -> str:
@@ -52,7 +55,9 @@ def _is_link(info: os.stat_result) -> bool:
 
 
 def _signature(info: os.stat_result) -> tuple:
-    return (info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+    return (info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns,
+            getattr(info, "st_uid", None), getattr(info, "st_gid", None),
+            getattr(info, "st_file_attributes", None))
 
 
 def _safe_path(root: Path, path: Path) -> None:
@@ -138,11 +143,87 @@ def _parse_page(raw: bytes, relative: str) -> dict[str, Any] | None:
     }
 
 
-def load_snapshot_data(knowledge_base: KnowledgeBase, workspace_root: Path, *, checkpoint: Callable[[], None] | None = None) -> dict[str, Any]:
+@dataclass(frozen=True)
+class _CachedPage:
+    signature: tuple
+    size: int
+    digest: str
+    page: dict[str, Any] | None
+
+
+class _PageCache:
+    """Bounded process-local LRU; never cache unreadable or invalid documents."""
+
+    def __init__(self, max_bytes: int = 64 * 1024 * 1024, max_entries: int = 10_000):
+        self.max_bytes = max_bytes
+        self.max_entries = max_entries
+        self.entries: OrderedDict[tuple, _CachedPage] = OrderedDict()
+        self.bytes = 0
+        self.lock = threading.Lock()
+
+    def get(self, key: tuple, signature: tuple) -> _CachedPage | None:
+        with self.lock:
+            item = self.entries.get(key)
+            if item is None:
+                return None
+            if item.signature != signature:
+                self.bytes -= self.entries.pop(key).size
+                return None
+            self.entries.move_to_end(key)
+            return item
+
+    def put(self, key: tuple, item: _CachedPage) -> None:
+        with self.lock:
+            old = self.entries.pop(key, None)
+            if old is not None:
+                self.bytes -= old.size
+            if item.size > self.max_bytes:
+                return
+            self.entries[key] = item
+            self.bytes += item.size
+            while self.bytes > self.max_bytes or len(self.entries) > self.max_entries:
+                _, removed = self.entries.popitem(last=False)
+                self.bytes -= removed.size
+
+
+_PAGE_CACHE = _PageCache()
+
+
+def _load_page(root: Path, path: Path, relative: str, info: os.stat_result,
+               cache_namespace: tuple, *, use_cache: bool) -> tuple[_CachedPage, bool]:
+    key = (*cache_namespace, relative)
+    signature = _signature(info)
+    if use_cache:
+        cached = _PAGE_CACHE.get(key, signature)
+        if cached is not None:
+            # A cached file must still be inside the current directory and readable.
+            # Do not return old bytes after a rename, link swap or permission change.
+            _safe_path(root, path)
+            if _signature(path.lstat()) != signature or not os.access(path, os.R_OK):
+                raise ValueError("文件已变化或不可读")
+            return cached, True
+    raw = _read_page(root, path, info)
+    digest = _digest(raw)
+    try:
+        page = _parse_page(raw, relative)
+    except (ReaderError, ValueError, UnicodeError, RecursionError):
+        # Invalid content still contributes to the snapshot digest and byte limit.
+        # Re-parse on the next scan instead of caching a failed read.
+        return _CachedPage(signature, len(raw), digest, None), False
+    item = _CachedPage(signature, len(raw), digest, page)
+    if use_cache:
+        _PAGE_CACHE.put(key, item)
+    return item, True
+
+
+def load_snapshot_data(knowledge_base: KnowledgeBase, workspace_root: Path, *, checkpoint: Callable[[], None] | None = None, use_cache: bool = True) -> dict[str, Any]:
     try:
         root = resolve_workspace_path(workspace_root, knowledge_base.path)
         if not root.is_dir():
             raise ValueError("Wiki 路径不是目录")
+        root_info = root.stat()
+        cache_namespace = (str(workspace_root.resolve()), str(root), root_info.st_dev, root_info.st_ino,
+                           knowledge_base.knowledge_base_id, knowledge_base.path)
     except (PathPolicyError, OSError, ValueError) as error:
         raise ReaderError(f"Wiki 目录不可用：{error}", "workspace_unavailable") from error
 
@@ -174,14 +255,16 @@ def load_snapshot_data(knowledge_base: KnowledgeBase, workspace_root: Path, *, c
                 checkpoint()
             path = Path(entry.path)
             relative = path.relative_to(root).as_posix()
-            if entry.name.startswith(".") or entry.name.lower() in _SKIP_DIRS:
+            if is_internal_wiki_name(entry.name):
                 continue
-            if "\\" in entry.name or any(ord(ch) < 32 or ord(ch) == 127 for ch in entry.name):
-                warnings.append({"message": "已跳过不安全的文件名"})
-                if path.suffix.lower() == ".md":
+            is_markdown = path.suffix.lower() == ".md"
+            try:
+                validate_wiki_component(entry.name)
+            except PathPolicyError:
+                warnings.append({"message": "已跳过不安全或不可移植的 Wiki 路径：" + relative.encode("utf-8", errors="backslashreplace").decode("utf-8")})
+                if is_markdown:
                     hidden += 1
                 continue
-            is_markdown = path.suffix.lower() == ".md" and entry.name.lower() not in {"agents.md", "claude.md", "gemini.md"}
             try:
                 info = entry.stat(follow_symlinks=False)
                 if _is_link(info) or path.is_mount():
@@ -199,15 +282,15 @@ def load_snapshot_data(knowledge_base: KnowledgeBase, workspace_root: Path, *, c
                     raise ReaderError("Wiki Markdown 文件数量超过安全上限")
                 if not stat.S_ISREG(info.st_mode):
                     raise ValueError("不是普通文件")
-                raw = _read_page(root, path, info)
-                total += len(raw)
+                item, valid = _load_page(root, path, relative, info, cache_namespace, use_cache=use_cache)
+                total += item.size
                 if total > MAX_TOTAL_BYTES:
                     raise ReaderError("Wiki Markdown 总大小超过 64 MiB 安全上限")
-                material.append((relative, _digest(raw)))
-                try:
-                    page = _parse_page(raw, relative)
-                except ReaderError as error:
-                    raise ValueError(str(error)) from error
+                material.append((relative, item.digest))
+                if not valid:
+                    raise ValueError("Markdown 元数据无效")
+                # The cached object is private; callers can never mutate it.
+                page = copy.deepcopy(item.page)
                 if page is None:
                     hidden += 1
                     continue
