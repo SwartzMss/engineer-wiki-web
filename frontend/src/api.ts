@@ -120,6 +120,7 @@ export async function fetchPublishedGraph(
 
 export interface QueryRun {
   run_id: string;
+  request: { input: { question: string; snapshot_id?: string; chat_id?: string } };
   execution_status: 'queued' | 'starting' | 'running' | 'cancel_requested' | 'completed' | 'failed' | 'cancelled' | 'interrupted';
   stage: string;
   runner_available: boolean;
@@ -135,13 +136,13 @@ export interface QueryRun {
   } | null;
 }
 
-export async function createQueryRun(knowledgeBaseId: string, question: string, key: string, snapshotId: string): Promise<QueryRun> {
+export async function createQueryRun(knowledgeBaseId: string, question: string, key: string, snapshotId: string, chatId?: string): Promise<QueryRun> {
   const response = await fetch('/api/v1/runs', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       contract_version: '1', idempotency_key: key,
-      knowledge_base_id: knowledgeBaseId, operation: 'query', input: { question, snapshot_id: snapshotId },
+      knowledge_base_id: knowledgeBaseId, operation: 'query', input: { question, snapshot_id: snapshotId, chat_id: chatId },
     }),
   });
   if (!response.ok) throw await readApiError(response);
@@ -158,4 +159,41 @@ export async function cancelQueryRun(runId: string): Promise<QueryRun> {
   const response = await fetch('/api/v1/runs/' + encodeURIComponent(runId) + '/cancel', { method: 'POST' });
   if (!response.ok) throw await readApiError(response);
   return await response.json() as QueryRun;
+}
+
+
+export interface ChatSummary {
+  chat_id: string;
+  knowledge_base_id: string;
+  snapshot_id: string;
+  created_at: string;
+  title?: string | null;
+}
+
+export interface ChatSession extends ChatSummary {
+  active: boolean;
+  can_continue: boolean;
+  turns: Array<QueryRun & { turn: number; preview: string }>;
+  runner_available?: boolean;
+}
+
+export async function fetchChats(knowledgeBaseId: string, signal?: AbortSignal): Promise<ChatSummary[]> {
+  const response = await fetch('/api/v1/knowledge-bases/' + encodeURIComponent(knowledgeBaseId) + '/chats', { signal });
+  if (!response.ok) throw await readApiError(response);
+  return ((await response.json()) as { chats: ChatSummary[] }).chats;
+}
+
+export async function createChat(knowledgeBaseId: string, snapshotId: string): Promise<ChatSession> {
+  const response = await fetch('/api/v1/knowledge-bases/' + encodeURIComponent(knowledgeBaseId) + '/chats', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ snapshot_id: snapshotId }),
+  });
+  if (!response.ok) throw await readApiError(response);
+  return await response.json() as ChatSession;
+}
+
+export async function fetchChat(chatId: string, signal?: AbortSignal): Promise<ChatSession> {
+  const response = await fetch('/api/v1/chats/' + encodeURIComponent(chatId), { signal });
+  if (!response.ok) throw await readApiError(response);
+  return await response.json() as ChatSession;
 }

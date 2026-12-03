@@ -11,7 +11,7 @@
 | Reader | 阅读 Markdown 页面及可选 frontmatter；Git 发布模式仍支持 Claims / Evidence |
 | Search | 全文检索 Wiki 知识，支持类型、状态和来源筛选 |
 | Graph | 查看页面间的 Markdown 链接关系 |
-| Chat | 通过 TRAE ACP 对 Wiki 按需搜索、阅读和单轮问答 |
+| Chat | 通过 TRAE ACP 对 Wiki 按需搜索、阅读及多轮对话 |
 
 支持多个 Knowledge Base。新知识库默认只指定 Wiki 目录，无需 Git、Skill、Source 或 Registry。现有 Git 发布 Reader 暂时保留；问答统一使用 TRAE ACP。
 
@@ -78,7 +78,7 @@ npm run dev
 python -m engineer_wiki_web.query_worker --external-isolation-confirmed
 ```
 
-无需外部 JSON Adapter 或独立模型 API。支持单轮问答、取消及页面引用；多轮与流式界面将在后续补齐。安全边界和实机验证要求见 [TRAE ACP 问答](docs/query-worker.md)。
+无需外部 JSON Adapter 或独立模型 API。支持多轮会话、历史消息、生成中预览、取消及页面引用。TRAE 必须支持 ACP session/load。安全边界和实机验证要求见 [TRAE ACP 问答](docs/query-worker.md)。
 
 ## 开发
 

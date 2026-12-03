@@ -410,3 +410,11 @@ h1 { margin: 0; font-size: 30px; letter-spacing: -1px; color: #1a2940; font-weig
 .reader-query-answer { white-space: pre-wrap; overflow-wrap: anywhere; margin: 10px 0; font-size: 13px; line-height: 1.6; }
 .reader-query-citations { list-style: none; padding: 0; display: grid; gap: 4px; }
 .reader-query-citations button { max-width: 100%; }
+
+.chat-session-controls { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.chat-session-controls select { flex: 1 1 120px; min-width: 0; max-width: 100%; }
+.chat-transcript { display: flex; flex-direction: column; gap: 12px; max-height: 440px; overflow-y: auto; overflow-wrap: anywhere; padding: 4px 0; }
+.chat-turn { display: flex; flex-direction: column; gap: 8px; }
+.chat-user-message { align-self: flex-end; max-width: 95%; padding: 8px 10px; border: 1px solid currentColor; border-radius: 9px 9px 2px 9px; white-space: pre-wrap; }
+.chat-agent-message { min-width: 0; padding: 5px 3px; }
+.chat-agent-message small { opacity: .7; }
