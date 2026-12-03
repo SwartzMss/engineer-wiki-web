@@ -184,8 +184,13 @@ export async function createChat(knowledgeBaseId: string, snapshotId: string): P
   return await response.json() as ChatSession;
 }
 
-export async function fetchChat(chatId: string, signal?: AbortSignal): Promise<ChatSession> {
-  const response = await fetch('/api/v1/chats/' + encodeURIComponent(chatId), { signal, cache: 'no-store' });
+export interface ChatDelta extends ChatSession {
+  after_turn: number;
+  turn_count: number;
+}
+
+export async function fetchChat(chatId: string, signal?: AbortSignal, afterTurn = 0): Promise<ChatDelta> {
+  const response = await fetch('/api/v1/chats/' + encodeURIComponent(chatId) + '?after_turn=' + afterTurn, { signal, cache: 'no-store' });
   if (!response.ok) throw await readApiError(response);
-  return await response.json() as ChatSession;
+  return await response.json() as ChatDelta;
 }

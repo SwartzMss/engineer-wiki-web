@@ -1,4 +1,4 @@
-import type { ChatSession, QueryRun } from './api';
+import type { ChatDelta, ChatSession, QueryRun } from './api';
 
 // An old poll must never overwrite the response to a newer user action.
 // All state-changing operations invalidate pending reads synchronously.
@@ -71,4 +71,31 @@ export function applyRun(chat: ChatSession, run: QueryRun): ChatSession {
       ? chat.turns.map(turn => turn.run_id === run.run_id ? next : turn)
       : [...chat.turns, next],
   };
+}
+
+
+// Only server-confirmed terminal history is eligible for omission; optimistic
+// POST results are deliberately excluded from this cursor.
+export function terminalPrefix(chat: ChatSession | null): number {
+  if (!chat) return 0;
+  let count = 0;
+  for (const turn of chat.turns) {
+    if (turn.turn !== count + 1 || !isTerminal(turn.execution_status)) break;
+    count += 1;
+  }
+  return count;
+}
+
+export function mergeChatDelta(previous: ChatSession | null, delta: ChatDelta): ChatSession {
+  const offset = delta.after_turn;
+  if (!Number.isInteger(offset) || offset < 0 ||
+      (offset > 0 && (!previous || previous.chat_id !== delta.chat_id ||
+        previous.snapshot_id !== delta.snapshot_id || terminalPrefix(previous) < offset))) {
+    throw new Error('会话增量游标无效');
+  }
+  const turns = [...(previous?.turns.slice(0, offset) ?? []), ...delta.turns];
+  if (turns.length !== delta.turn_count || turns.some((turn, i) => turn.turn !== i + 1)) {
+    throw new Error('会话轮次不完整');
+  }
+  return { ...delta, turns };
 }

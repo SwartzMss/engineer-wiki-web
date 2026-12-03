@@ -5,6 +5,7 @@ import json
 import os
 import re
 import sqlite3
+import threading
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -59,7 +60,7 @@ def _workspace_store_path(workspace_root: Path) -> Path:
             if candidate.exists() or candidate.is_symlink():
                 resolved = candidate.resolve(strict=True)
             else:
-                candidate.mkdir()
+                candidate.mkdir(exist_ok=True)
                 resolved = candidate.resolve(strict=True)
             if not resolved.is_dir():
                 raise RunStoreError(f"Run Store 目录不是普通目录：{part}")
@@ -790,16 +791,25 @@ class RunStore:
                 ORDER BY created_at DESC, chat_id DESC LIMIT 100""", (knowledge_base_id,)).fetchall()
             return [dict(row) for row in rows]
 
-    def get_chat(self, chat_id: str) -> dict:
+    def get_chat(self, chat_id: str, *, after_turn: int = 0) -> dict:
         with self._connection() as connection:
             connection.execute("BEGIN")
             chat = dict(self._chat_row(connection, chat_id))
+            last = connection.execute("""SELECT t.turn, t.acp_session_id, r.execution_status
+                FROM chat_turns t JOIN runs r ON r.run_id=t.run_id
+                WHERE t.chat_id=? ORDER BY t.turn DESC LIMIT 1""", (chat_id,)).fetchone()
+            count = last["turn"] if last else 0
+            terminal = {"completed", "failed", "cancelled", "interrupted"}
+            # Clients may omit only immutable, terminal turns. Reset an invalid
+            # cursor to a full snapshot rather than silently omit active work.
+            if (after_turn < 0 or after_turn > count or
+                    (last is not None and after_turn == count and last["execution_status"] not in terminal)):
+                after_turn = 0
             rows = connection.execute("""SELECT r.*, t.turn, t.preview, t.acp_session_id,
                 (SELECT e.message FROM run_events e WHERE e.run_id=r.run_id
                  AND e.event_type IN ('run.failed','run.interrupted') ORDER BY e.cursor DESC LIMIT 1) AS failure_message
                 FROM chat_turns t JOIN runs r ON r.run_id=t.run_id
-                WHERE t.chat_id=? ORDER BY t.turn""", (chat_id,)).fetchall()
-            terminal = {"completed", "failed", "cancelled", "interrupted"}
+                WHERE t.chat_id=? AND t.turn>? ORDER BY t.turn""", (chat_id, after_turn)).fetchall()
             turns = []
             for row in rows:
                 public = self._public_run(row)
@@ -807,9 +817,10 @@ class RunStore:
                 public["failure_message"] = row["failure_message"] if row["execution_status"] in {"failed", "interrupted"} else None
                 public["preview"] = row["preview"] if row["execution_status"] not in terminal else ""
                 turns.append(public)
-            last = rows[-1] if rows else None
+            chat["after_turn"] = after_turn
+            chat["turn_count"] = count
             chat["active"] = last is not None and last["execution_status"] not in terminal
-            chat["can_continue"] = len(rows) < 100 and (last is None or (
+            chat["can_continue"] = count < 100 and (last is None or (
                 last["execution_status"] == "completed" and bool(last["acp_session_id"])))
             chat["turns"] = turns
             return chat
@@ -834,3 +845,34 @@ class RunStore:
             self._require_worker_lease(connection, run_id, worker_id, {"running"})
             connection.execute("UPDATE chat_turns SET preview=? WHERE run_id=?", (preview[:40000], run_id))
 
+
+
+# Web-only process-local cache; connections remain short-lived per operation.
+# Re-check the authorized path and file identity on every lookup. A missing or
+# replaced database is initialized again; failed initialization is never cached.
+_web_store_lock = threading.Lock()
+_web_store_entry: tuple[tuple, RunStore] | None = None
+
+
+def _database_identity(path: Path) -> tuple | None:
+    try:
+        info = path.stat()
+    except FileNotFoundError:
+        return None
+    return (str(path), info.st_dev, info.st_ino,
+            getattr(info, "st_birthtime", None))
+
+
+def web_run_store(workspace_root: Path) -> RunStore:
+    global _web_store_entry
+    with _web_store_lock:
+        path = _workspace_store_path(workspace_root)
+        identity = _database_identity(path)
+        if identity is not None and _web_store_entry is not None and _web_store_entry[0] == identity:
+            return _web_store_entry[1]
+        store = RunStore(path)
+        identity = _database_identity(path)
+        if identity is None:
+            raise RunStoreError("Run Store 初始化后数据库不存在")
+        _web_store_entry = (identity, store)
+        return store
