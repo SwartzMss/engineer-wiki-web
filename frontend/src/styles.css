@@ -227,7 +227,7 @@ button:disabled { cursor: not-allowed; opacity: .55; }
   background: var(--accent-wash); color: #edf7f2; white-space: pre-wrap;
 }
 .chat-agent-message {
-  min-inline-size: 0; max-inline-size: 76ch; padding: .45rem .75rem;
+  min-inline-size: 0; max-inline-size: min(100%, 125ch); padding: .45rem .75rem;
   border-inline-start: 2px solid #4d7969; color: var(--muted);
 }
 .chat-agent-message small { color: var(--muted); }

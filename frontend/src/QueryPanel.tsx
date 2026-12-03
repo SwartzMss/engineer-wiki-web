@@ -246,7 +246,7 @@ export default function QueryPanel({ knowledgeBaseId, snapshotId, pages, onNavig
               <div className="chat-suggestions">
                 {suggestedPages.map(page => (
                   <button key={page.page_id} type="button" onClick={() => {
-                    setQuestion(`请简要介绍「${page.title}」，并给出原文引用。`);
+                    setQuestion(`请简要介绍「${page.title}」，并列出参考文件名。`);
                     composer.current?.focus();
                   }}>
                     {page.title} <ArrowUpRight size={15} aria-hidden="true" />
