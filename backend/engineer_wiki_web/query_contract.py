@@ -28,8 +28,6 @@ class HostAnswer(BaseModel):
 
 class QueryResult(HostAnswer):
     snapshot_id: str = Field(pattern=r"^[0-9a-f]{64}$")
-    wiki_commit_sha: str | None = Field(default=None, pattern=r"^[0-9a-f]{40}$")
-    skill_commit_sha: str | None = Field(default=None, pattern=r"^[0-9a-f]{40}$")
 
 
 def bind_answer(raw: dict, snapshot: dict) -> QueryResult:
@@ -44,5 +42,4 @@ def bind_answer(raw: dict, snapshot: dict) -> QueryResult:
             raise ValueError("Evidence 不属于引用页面")
     return QueryResult(
         **answer.model_dump(), snapshot_id=snapshot["snapshot_id"],
-        wiki_commit_sha=snapshot["wiki_commit_sha"],
     )

@@ -7,8 +7,6 @@ export interface ResourceCheck {
   locator: string;
   status: CheckStatus;
   message: string;
-  repository_head_sha?: string | null;
-  resolved_commit_sha?: string | null;
   access_mode?: string | null;
 }
 
@@ -19,29 +17,10 @@ export interface KnowledgeBaseValidation {
   warning_count: number;
 }
 
-export interface SourceBinding {
-  source_binding_id: string;
-  adapter: 'git';
-  repository: string;
-  revision_selector: string;
-  source_id?: string | null;
-  access: 'read_only';
-}
-
 export interface KnowledgeBase {
   knowledge_base_id: string;
   display_name: string;
-  path?: string;
-  wiki?: {
-    repository: string;
-    target_branch: string;
-    registry: string;
-  };
-  skill?: {
-    repository: string;
-    commit_sha: string;
-  };
-  sources?: SourceBinding[];
+  path: string;
   validation: KnowledgeBaseValidation;
 }
 
@@ -69,15 +48,10 @@ export interface ReaderWarning {
   message: string;
 }
 
-export interface PublishedSnapshot {
-  mode?: 'directory' | 'published';
+export interface WikiSnapshot {
   knowledge_base_id: string;
   display_name: string;
   snapshot_id: string;
-  wiki_repository_id: string;
-  target_branch: string | null;
-  wiki_commit_sha: string | null;
-  repository_head_sha: string | null;
   page_count: number;
   hidden_page_count: number;
   warning_count: number;
@@ -118,7 +92,6 @@ export interface ClaimView {
 export interface WikiPage extends WikiPageSummary {
   knowledge_base_id: string;
   snapshot_id: string;
-  wiki_commit_sha: string | null;
   markdown: string;
   claims: ClaimView[];
   evidence: EvidenceView[];
@@ -141,7 +114,6 @@ export interface SearchResult {
 export interface SearchResponse {
   knowledge_base_id: string;
   snapshot_id: string;
-  wiki_commit_sha: string | null;
   query: string;
   total: number;
   limit: number;
@@ -176,7 +148,6 @@ export interface GraphWarning {
 export interface GraphResponse {
   knowledge_base_id: string;
   snapshot_id: string;
-  wiki_commit_sha: string | null;
   nodes: GraphNode[];
   edges: GraphEdge[];
   warnings: GraphWarning[];

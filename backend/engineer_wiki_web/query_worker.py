@@ -15,9 +15,9 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Callable, Protocol
 
 from .acp_client import HostStopUnconfirmed, QueryCancelled, run_turn
-from .models import DirectoryKnowledgeBase, KnowledgeBase
+from .models import KnowledgeBase
 from .query_contract import HostAnswer, bind_answer
-from .reader import load_published_snapshot_data
+from .reader import load_snapshot_data
 from .run_store import RunStateConflict, RunStore
 from .settings import Settings
 
@@ -185,9 +185,8 @@ class QueryWorker:
         try:
             request, config = self.store.workspace_inputs(run_id, self.worker_id)
             chat = self.store.chat_context(run_id, self.worker_id)
-            model = DirectoryKnowledgeBase if "path" in config else KnowledgeBase
-            kb = model.model_validate(config)
-            snapshot = load_published_snapshot_data(kb, self.root)
+            kb = KnowledgeBase.model_validate(config)
+            snapshot = load_snapshot_data(kb, self.root)
             control.checkpoint()
             expected = request["input"].get("snapshot_id")
             if expected is not None and expected != snapshot["snapshot_id"]:

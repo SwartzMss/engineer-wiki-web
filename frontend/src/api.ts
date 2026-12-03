@@ -2,7 +2,7 @@ import type {
   GraphRequest,
   GraphResponse,
   KnowledgeBaseCatalog,
-  PublishedSnapshot,
+  WikiSnapshot,
   SearchResponse,
   WikiPage,
 } from './types';
@@ -36,19 +36,19 @@ export async function fetchKnowledgeBases(signal?: AbortSignal): Promise<Knowled
   return (await response.json()) as KnowledgeBaseCatalog;
 }
 
-export async function fetchPublishedSnapshot(
+export async function fetchWikiSnapshot(
   knowledgeBaseId: string,
   signal?: AbortSignal,
-): Promise<PublishedSnapshot> {
+): Promise<WikiSnapshot> {
   const response = await fetch(
     '/api/v1/knowledge-bases/' + encodeURIComponent(knowledgeBaseId) + '/snapshot',
     { signal },
   );
   if (!response.ok) throw await readApiError(response);
-  return (await response.json()) as PublishedSnapshot;
+  return (await response.json()) as WikiSnapshot;
 }
 
-export async function fetchPublishedPage(
+export async function fetchWikiPage(
   knowledgeBaseId: string,
   pageId: string,
   signal?: AbortSignal,
@@ -72,7 +72,7 @@ export interface SearchRequest {
   sourceId?: string;
 }
 
-export async function fetchPublishedSearch(
+export async function fetchWikiSearch(
   knowledgeBaseId: string,
   request: SearchRequest,
   signal?: AbortSignal,
@@ -96,7 +96,7 @@ export async function fetchPublishedSearch(
 }
 
 
-export async function fetchPublishedGraph(
+export async function fetchWikiGraph(
   knowledgeBaseId: string,
   request: GraphRequest,
   signal?: AbortSignal,
@@ -130,8 +130,6 @@ export interface QueryRun {
     outcome: string;
     answer: string;
     snapshot_id: string;
-    wiki_commit_sha: string | null;
-    skill_commit_sha?: string | null;
     citations: Array<{ page_id: string; evidence_id: string | null }>;
   } | null;
 }

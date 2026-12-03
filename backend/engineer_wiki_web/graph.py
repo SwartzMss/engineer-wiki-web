@@ -264,7 +264,7 @@ def _build_links(snapshot: dict[str, Any]) -> tuple[list[dict[str, Any]], list[d
     return edges, warnings, truncated
 
 
-def build_published_graph(
+def build_graph(
     knowledge_base: KnowledgeBase,
     snapshot: dict[str, Any],
     *,
@@ -273,7 +273,7 @@ def build_published_graph(
     depth: int = 1,
     limit: int = 100,
 ) -> dict[str, Any]:
-    """Build a bounded directed graph from Reader-validated Published Snapshot data."""
+    """Build a bounded directed graph from Reader-visible Wiki snapshot data."""
     if snapshot.get("knowledge_base_id") != knowledge_base.knowledge_base_id:
         raise GraphError("Reader Snapshot Knowledge Base ID 不匹配")
     if direction not in {"outgoing", "incoming", "both"}:
@@ -289,7 +289,7 @@ def build_published_graph(
     if not isinstance(pages, dict):
         raise GraphError("Reader Snapshot 缺少已验证页面数据")
     if page_id is not None and page_id not in pages:
-        raise GraphError("页面不存在或未通过 Published Snapshot 验证", "page_not_found")
+        raise GraphError("页面不存在或未通过 Wiki 快照 验证", "page_not_found")
 
     all_edges, all_warnings, parse_truncated = _build_links(snapshot)
     truncated = parse_truncated
@@ -371,7 +371,6 @@ def build_published_graph(
     return {
         "knowledge_base_id": snapshot["knowledge_base_id"],
         "snapshot_id": snapshot["snapshot_id"],
-        "wiki_commit_sha": snapshot["wiki_commit_sha"],
         "nodes": nodes,
         "edges": edges,
         "warnings": warnings,

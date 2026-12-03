@@ -9,7 +9,7 @@ from typing import Any
 
 from .models import KnowledgeBase
 
-INDEX_VERSION = 2
+INDEX_VERSION = 3
 MAX_QUERY_LENGTH = 200
 DEFAULT_LIMIT = 20
 MAX_LIMIT = 100
@@ -165,8 +165,6 @@ def _build_index_once(
         expected = {
             "index_version": str(INDEX_VERSION),
             "knowledge_base_id": knowledge_base.knowledge_base_id,
-            "wiki_repository_id": str(snapshot["wiki_repository_id"]),
-            "wiki_commit_sha": str(snapshot["wiki_commit_sha"]),
             "snapshot_id": str(snapshot["snapshot_id"]),
             "index_mode": index_mode,
             "document_count": str(len(pages)),
@@ -599,7 +597,7 @@ def _execute_search(
     )
 
 
-def search_published_snapshot(
+def search_snapshot(
     knowledge_base: KnowledgeBase,
     workspace_root: Path,
     snapshot: dict[str, Any],
@@ -659,7 +657,6 @@ def search_published_snapshot(
         return {
             "knowledge_base_id": knowledge_base.knowledge_base_id,
             "snapshot_id": snapshot["snapshot_id"],
-            "wiki_commit_sha": snapshot["wiki_commit_sha"],
             "query": display_query,
             "total": total,
             "limit": limit,
