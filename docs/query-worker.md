@@ -28,12 +28,14 @@ traecli --sandbox read-only --permission-mode default acp serve
 4. 只接受 end_turn 且最终单个业务 JSON 对象。答案包含 outcome、answer、citations；PASS 必须有页面引用，引用归属由 Web 对固定快照校验（不证明答案语义正确）。返回结果绑定 snapshot_id；引用仅包含实际页面 ID。
 5. 取消或超时先尝试 ACP cancel，再终止进程树；正常结束也关闭进程；多轮 Chat 要求正常退出以保证 Session 持久化。Windows 使用 Job Object，POSIX 使用进程组。不能确认进程停止时不确认取消，不发布答案，停止 Worker 并保留视图供管理员清理；若进程已停止但未正常退出，仅失败当前轮次，不停止 Worker。正常视图清理；Worker 被强制终止后可能遗留查询视图目录，须按部署保留策略清理。
 
-Chat 会话持久化在 Run Store，每轮只允许一个活动请求。首次建立 ACP Session，追问通过 session/load 恢复原 Session（必须声明 loadSession）；历史重放不计入新回答。每轮复建同一受控 cwd 的可见页面视图，清理后才提交结果；不自动复用遗留目录。Wiki 快照变化、会话恢复失败、取消或中断后必须新建会话，不静默降级到新 ACP Session。前端通过轮询展示暂定的 JSON answer 文本片段（最多每 400ms 持久化），终态只显示校验后的答案。每个会话最多 100 轮，最近 100 个会话可选。Run API 仅创建关联有效 chat_id 和 snapshot_id 的会话轮次。
+Chat 会话持久化在 Run Store，每轮只允许一个活动请求。首次建立 ACP Session，追问通过 session/load 恢复原 Session（必须声明 loadSession）；历史重放不计入新回答。每轮复建同一受控 cwd 的可见页面视图，清理后才提交结果；不自动复用遗留目录。Wiki 快照变化、会话恢复失败、取消或中断后必须新建会话，不静默降级到新 ACP Session。前端通过轮询展示暂定的 JSON answer 文本片段（最多每 400ms 持久化），暂定及最终答案均使用安全 Markdown 渲染（支持表格、代码块和标题，不执行原始 HTML，不加载图片）；终态只显示校验后的答案。提交/取消期间暂停轮询并使旧响应失效，POST 成功后直接更新状态，随后由轮询同步完整记录。每个会话最多 100 轮，最近 100 个会话可选。Run API 仅创建关联有效 chat_id 和 snapshot_id 的会话轮次。
 
 ## 故障诊断与恢复
 
 Worker 每 5 秒续约，租约 120 秒；读取目录和构建查询视图也检查取消与租约。Web 查询 Chat / Run 状态时会回收过期租约，无需新 Worker 启动；中断状态不代表外部进程已停止。错误事件和 Chat 界面提供安全的故障阶段及分类提示。stderr 持续消费，仅保留固定诊断分类和有限匹配窗口，不保存或展示原始内容、凭据或 Agent 工具输出。查询视图清理失败时保留遗留目录并提示管理员，不因单次清理失败停止 Worker。
 
 ## 验收
+
+前端 `npm test` 验证请求门控、取消和旧轮询响应的竞争、幂等重试、提交后状态更新以及 Markdown 服务端渲染（含 HTML、链接和图片安全测试）；浏览器交互与真实 Agent 的端到端测试仍需实机验证。
 
 模拟 ACP Server 验证 initialize/new/prompt、消息分片、额外权限拒绝、异常停止、超时和取消；Worker 集成测试验证目录视图、引用、快照变化、只读源及清理。实际 TRAE 的启动参数、只读隔离、文件搜索、跨进程 Session 恢复和登录在 Linux / Windows 的行为仍需实机验证，不能将模拟测试视为真实 TRAE 验收。

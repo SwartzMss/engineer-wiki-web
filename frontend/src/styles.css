@@ -407,7 +407,15 @@ h1 { margin: 0; font-size: 30px; letter-spacing: -1px; color: #1a2940; font-weig
 .reader-query-panel textarea { width: 100%; box-sizing: border-box; resize: vertical; padding: 8px; font: inherit; color: inherit; background: transparent; border: 1px solid #d4dce6; border-radius: 5px; }
 .reader-query-panel button { cursor: pointer; padding: 6px; border: 1px solid #d4dce6; border-radius: 5px; background: transparent; color: inherit; text-align: left; overflow-wrap: anywhere; }
 .reader-query-panel button:disabled { cursor: not-allowed; opacity: .55; }
-.reader-query-answer { white-space: pre-wrap; overflow-wrap: anywhere; margin: 10px 0; font-size: 13px; line-height: 1.6; }
+.chat-markdown { margin: 6px 0; font-size: 13px; line-height: 1.65; }
+.chat-markdown > :first-child { margin-top: 0; }
+.chat-markdown > :last-child { margin-bottom: 0; }
+.chat-markdown h1 { font-size: 17px; }
+.chat-markdown h2 { font-size: 15px; }
+.chat-markdown h3, .chat-markdown h4 { font-size: 14px; }
+.chat-markdown h1, .chat-markdown h2, .chat-markdown h3, .chat-markdown h4 { margin-top: 14px; }
+.chat-markdown pre { padding: 8px; }
+.chat-markdown th, .chat-markdown td { padding: 5px 7px; }
 .reader-query-citations { list-style: none; padding: 0; display: grid; gap: 4px; }
 .reader-query-citations button { max-width: 100%; }
 

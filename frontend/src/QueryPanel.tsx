@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { cancelQueryRun, createChat, createQueryRun, fetchChat, fetchChats } from './api';
 import type { ChatSession, ChatSummary, QueryRun } from './api';
+import { applyRun, createChatRequestGate } from './chat-state';
+import { SafeMarkdown } from './SafeMarkdown';
 
 const labels: Record<QueryRun['execution_status'], string> = {
   queued: '排队中', starting: '准备知识目录', running: '回答中', cancel_requested: '正在取消',
@@ -16,57 +18,74 @@ export default function QueryPanel({ knowledgeBaseId, snapshotId, onNavigate }: 
   const [sessions, setSessions] = useState<ChatSummary[]>([]);
   const [chat, setChat] = useState<ChatSession | null>(null);
   const [selected, setSelected] = useState('');
+  const selectedRef = useRef('');
+  const [pollRevision, setPollRevision] = useState(0);
   const [pending, setPending] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const gate = useRef(createChatRequestGate()).current;
+  const [pollError, setPollError] = useState<string | null>(null);
   const retry = useRef<{ question: string; chatId: string; key: string } | null>(null);
   const current = chat?.chat_id === selected ? chat : null;
   const active = current?.active ?? false;
   const last = current?.turns.at(-1);
   const outdated = !!current && current.snapshot_id !== snapshotId;
   const blocked = !!current && !current.active && !current.can_continue;
-  const disabled = pending || loading || active || outdated || blocked || (!!selected && !current);
+  const disabled = pending || loading || active || outdated || blocked || (!!selected && !current) || !!pollError;
 
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
+    setPollError(null);
     fetchChats(knowledgeBaseId, controller.signal).then(items => {
       if (controller.signal.aborted) return;
       setSessions(items);
-      setSelected(items[0]?.chat_id ?? '');
+      selectedRef.current = items[0]?.chat_id ?? '';
+      setSelected(selectedRef.current);
       setLoading(false);
     }).catch(err => {
       if (controller.signal.aborted) return;
       setError(err instanceof Error ? err.message : '无法读取历史会话');
       setLoading(false);
     });
-    return () => controller.abort();
-  }, [knowledgeBaseId]);
+    return () => { controller.abort(); gate.reset(); };
+  }, [knowledgeBaseId, gate]);
 
-  // Poll the persisted turn state and provisional answer, not the agent process.
+  // Exactly one poll loop. A mutation pauses polling and invalidates any
+  // in-flight GET before issuing its POST; stale callbacks cannot set state.
   useEffect(() => {
-    if (!selected) return;
+    if (!selected || pending) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     async function poll() {
+      if (controller.signal.aborted || selectedRef.current !== selected) return;
+      const ticket = gate.beginRead();
+      if (ticket === null) return;
       try {
         const next = await fetchChat(selected, controller.signal);
-        if (controller.signal.aborted) return;
-        setChat(old => old?.chat_id === next.chat_id && old.turns.length > next.turns.length ? old : next);
+        if (controller.signal.aborted || selectedRef.current !== selected || !gate.isCurrent(ticket)) return;
+        if (next.chat_id !== selected || next.knowledge_base_id !== knowledgeBaseId) {
+          throw new Error('会话响应与当前知识库不匹配');
+        }
+        setChat(next);
+        setPollError(null);
         setLoading(false);
         timer = setTimeout(poll, next.active ? 600 : 2500);
       } catch (err) {
-        if (controller.signal.aborted) return;
-        setError(err instanceof Error ? err.message : '会话读取失败');
+        if (controller.signal.aborted || selectedRef.current !== selected || !gate.isCurrent(ticket)) return;
+        setPollError(err instanceof Error ? err.message : '会话读取失败');
         setLoading(false);
         timer = setTimeout(poll, 3000);
       }
     }
     void poll();
     return () => { controller.abort(); if (timer !== undefined) clearTimeout(timer); };
-  }, [selected]);
+  }, [selected, pending, pollRevision, knowledgeBaseId, gate]);
 
   function select(id: string) {
+    if (pending || id === selected || !gate.invalidate()) return;
+    setPollError(null);
+    selectedRef.current = id;
     setSelected(id);
     setChat(null);
     setQuestion('');
@@ -78,45 +97,61 @@ export default function QueryPanel({ knowledgeBaseId, snapshotId, onNavigate }: 
   async function submit() {
     const value = question.trim();
     if (!value || disabled) return;
+    const ticket = gate.beginMutation();
+    if (ticket === null) return;
     setPending(true);
     setError(null);
     try {
       let id = selected;
       if (!id) {
         const created = await createChat(knowledgeBaseId, snapshotId);
+        if (!gate.isCurrent(ticket)) return;
         id = created.chat_id;
         setSessions(old => [{ chat_id: id, knowledge_base_id: knowledgeBaseId, snapshot_id: snapshotId,
           created_at: created.created_at, title: value }, ...old]);
         setChat(created);
+        selectedRef.current = id;
         setSelected(id);
       }
       if (retry.current?.question !== value || retry.current?.chatId !== id) {
         retry.current = { question: value, chatId: id, key: crypto.randomUUID() };
       }
-      await createQueryRun(knowledgeBaseId, value, retry.current.key, snapshotId, id);
+      const run = await createQueryRun(knowledgeBaseId, value, retry.current.key, snapshotId, id);
+      if (!gate.isCurrent(ticket)) return;
       retry.current = null;
       setQuestion('');
-      const next = await fetchChat(id);
-      setChat(next);
+      // POST success already proves submission. A failed GET must not make
+      // the user resend an accepted question with a new idempotency key.
+      setChat(old => old ? applyRun(old, run) : old);
       setSessions(old => old.map(item => item.chat_id === id && !item.title ? { ...item, title: value } : item));
     } catch (err) {
-      setError(err instanceof Error ? err.message : '问题提交失败');
+      if (gate.isCurrent(ticket)) setError(err instanceof Error ? err.message : '问题提交失败');
     } finally {
-      setPending(false);
+      if (gate.finishMutation(ticket)) {
+        setPending(false);
+        // Restart polling even when React batches pending=true and false.
+        setPollRevision(value => value + 1);
+      }
     }
   }
 
   async function cancel() {
     if (!last || !current?.active || pending) return;
+    const ticket = gate.beginMutation();
+    if (ticket === null) return;
     setPending(true);
     setError(null);
     try {
-      await cancelQueryRun(last.run_id);
-      setChat(await fetchChat(current.chat_id));
+      const run = await cancelQueryRun(last.run_id);
+      if (gate.isCurrent(ticket)) setChat(old => old ? applyRun(old, run) : old);
     } catch (err) {
-      setError(err instanceof Error ? err.message : '取消失败');
+      if (gate.isCurrent(ticket)) setError(err instanceof Error ? err.message : '取消失败');
     } finally {
-      setPending(false);
+      if (gate.finishMutation(ticket)) {
+        setPending(false);
+        // Restart polling even when React batches pending=true and false.
+        setPollRevision(value => value + 1);
+      }
     }
   }
 
@@ -137,7 +172,7 @@ export default function QueryPanel({ knowledgeBaseId, snapshotId, onNavigate }: 
             <div className="chat-user-message">{turn.request.input.question}</div>
             <div className="chat-agent-message">
               {result ? <>
-                <div className="reader-query-answer">{result.answer}</div>
+                <div className="markdown-body chat-markdown"><SafeMarkdown markdown={result.answer} /></div>
                 {result.citations.length > 0 && <ul className="reader-query-citations">
                   {result.citations.map(citation => <li key={citation.page_id}>
                     <button type="button" disabled={result.snapshot_id !== snapshotId}
@@ -147,7 +182,7 @@ export default function QueryPanel({ knowledgeBaseId, snapshotId, onNavigate }: 
               </> : <>
                 <small>{labels[turn.execution_status]}</small>
                 {turn.failure_message && <p role="alert">{turn.failure_message}</p>}
-                {turn.preview && <><div className="reader-query-answer">{turn.preview}</div><small>生成中 · 尚未校验</small></>}
+                {turn.preview && <><div className="markdown-body chat-markdown"><SafeMarkdown markdown={turn.preview} /></div><small>生成中 · 尚未校验</small></>}
                 {turn.execution_status === 'queued' && !current.runner_available && <p>尚未检测到 Query Worker。</p>}
               </>}
             </div>
@@ -165,6 +200,7 @@ export default function QueryPanel({ knowledgeBaseId, snapshotId, onNavigate }: 
         {current?.active && <button type="button" onClick={() => void cancel()}
           disabled={pending || last?.execution_status === 'cancel_requested'}>停止生成</button>}
       </form>
+      {pollError && <p role="alert">{pollError}，正在重新连接…</p>}
       {error && <p role="alert">{error}</p>}
     </details>
   );
