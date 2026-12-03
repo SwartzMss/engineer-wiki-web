@@ -20,13 +20,23 @@ traecli --sandbox read-only --permission-mode default acp serve
 
 **安全边界**：管理员须先确认进程运行在实际隔离环境（专用账号/容器、仅允许读取该轮查询视图及运行 TRAE 所需资源），并验证 TRAE 的权限和网络配置、登录数据及用户配置中的 MCP/插件/Hooks。--external-isolation-confirmed 是管理员声明，不是隔离证明。cwd、只读文件属性、Prompt、默认 permission-mode 均不是完整沙箱。Worker 继承管理员进程环境；不要在其中放无关凭据。Web 不提供任意执行命令或扩大权限的接口。
 
+## 实机诊断
+
+在确认外部隔离后运行：
+
+```bash
+python -m engineer_wiki_web.acp_probe --external-isolation-confirmed
+```
+
+诊断使用随机校验码的临时合成 Wiki，不访问业务知识库或 RunStore；按实际启动参数执行两轮（首次读取文件，第二次跨进程 session/load 并回忆上轮记忆码）。检查 ACP v1、loadSession、答案与引用、正常退出。失败返回非零退出码；不输出原始 Agent 回复或凭据。会话仍由 TRAE 自身管理。通过不证明实际权限、网络、沙箱隔离有效。诊断需要登录并可能产生两轮模型调用。
+
 ## 运行流程
 
 1. 浏览器提交知识库 ID、chat_id、问题及当前 snapshot_id；Run Store 持久化请求。Worker 在读取、启动 Agent 和提交结果前核对当前知识库配置；删除或目录变更后拒绝继续。已在执行的 Agent 不会因配置变更立即终止；提交结果前再次检查。内容快照变化则失败，前端需刷新并新建会话。
-2. Reader 绕过 Web 增量缓存，重新读取字节计算可见快照；Worker 在 runtime/state/chat-views/<chat_id> 生成仅包含可见 Markdown 正文及页面索引的查询视图。不传递原始目录路径、隐藏页面、Git 元数据、源仓库、Skill 或 Registry，也不把全量页面打包进 Prompt。
+2. Reader 绕过 Web 增量缓存，重新读取字节计算可见快照；Worker 在 runtime/state/chat-views/<chat_id> 生成仅包含可见 Markdown 正文及页面索引的查询视图。不传递原始目录路径、隐藏页面、根级 log.md、Git 元数据、源仓库、Skill 或 Registry，也不把全量页面打包进 Prompt。
 3. ACP 初始化、新建会话、Prompt，Agent 按需读取视图；平台拒绝额外 permission 请求，不声明客户端文件写入或终端能力。
-4. 只接受 end_turn 且最终单个业务 JSON 对象。答案包含 outcome、answer、citations；PASS 必须有页面引用，引用归属由 Web 对固定快照校验（不证明答案语义正确）。返回结果绑定 snapshot_id；引用仅包含实际页面 ID。
-5. 取消或超时先尝试 ACP cancel，再终止进程树；正常结束也关闭进程；多轮 Chat 要求正常退出以保证 Session 持久化。Windows 使用 Job Object，POSIX 使用进程组。不能确认进程停止时不确认取消，不发布答案，停止 Worker 并保留视图供管理员清理；若进程已停止但未正常退出，仅失败当前轮次，不停止 Worker。正常视图清理；Worker 被强制终止后可能遗留查询视图目录，须按部署保留策略清理。
+4. 只接受 end_turn 且唯一最终业务 JSON 对象。容忍 JSON 代码围栏或最多四行、每行最多 512 字符且无括号/围栏的普通进度前缀；拒绝多个对象、重复键、非标准常量和尾随正文。业务字段、引用校验不放宽。答案包含 outcome、answer、citations；PASS 必须有页面引用，引用归属由 Web 对固定快照校验（不证明答案语义正确）。返回结果绑定 snapshot_id；引用仅包含实际页面 ID。
+5. 取消或超时先尝试 ACP cancel，再终止进程树；正常结束也关闭进程；多轮 Chat 要求正常退出以保证 Session 持久化。Windows 使用 Job Object，POSIX 使用进程组。不能确认进程停止时不确认取消，不发布答案，停止 Worker 并保留视图供管理员清理；若进程已停止但未正常退出，仅失败当前轮次，不停止 Worker。正常视图清理；Worker 被强制终止后可能遗留查询视图目录及 POSIX Agent 进程组，须由管理员先确认外部进程停止，再按部署保留策略清理；不得根据租约过期直接删除。
 
 Chat 会话持久化在 Run Store，每轮只允许一个活动请求。首次建立 ACP Session，追问通过 session/load 恢复原 Session（必须声明 loadSession）；历史重放不计入新回答。每轮复建同一受控 cwd 的可见页面视图，清理后才提交结果；不自动复用遗留目录。Wiki 快照变化、会话恢复失败、取消或中断后必须新建会话，不静默降级到新 ACP Session。前端通过轮询展示暂定的 JSON answer 文本片段（最多每 400ms 持久化），暂定及最终答案均使用安全 Markdown 渲染（支持表格、代码块和标题，不执行原始 HTML，不加载图片）；终态只显示校验后的答案。提交/取消期间暂停轮询并使旧响应失效，POST 成功后直接更新状态，随后由轮询同步完整记录。初次打开或切换会话加载完整记录，后续 `GET /api/v1/chats/{chat_id}?after_turn=N` 只返回已确认终态轮次之后的后缀；响应包含 `after_turn`、`turn_count` 和当前会话状态。客户端校验游标并合并已结束历史，异常时重新全量读取。每个会话最多 100 轮，最近 100 个会话可选。Run API 仅创建关联有效 chat_id 和 snapshot_id 的会话轮次。
 

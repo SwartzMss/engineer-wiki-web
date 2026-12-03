@@ -68,8 +68,16 @@ def validate_wiki_component(name: str) -> None:
         raise PathPolicyError("Wiki 路径包含不安全或不可移植的名称")
 
 
+def is_wiki_management_path(relative: str) -> bool:
+    # Producer root maintenance log is not a knowledge page. Nested log.md
+    # files may be legitimate component documentation.
+    return relative.lower() == "log.md"
+
+
 def wiki_page_parts(relative: str) -> tuple[str, ...]:
     parts = tuple(relative.split("/"))
+    if is_wiki_management_path(relative):
+        raise PathPolicyError("Wiki 管理日志不是知识页面")
     if not relative.lower().endswith(".md"):
         raise PathPolicyError("Wiki 页面必须为 Markdown 文件")
     for part in parts:
