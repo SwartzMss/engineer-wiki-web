@@ -18,6 +18,8 @@ export default function QueryPanel({ knowledgeBaseId, snapshotId, onNavigate }: 
   const [sessions, setSessions] = useState<ChatSummary[]>([]);
   const [chat, setChat] = useState<ChatSession | null>(null);
   const [selected, setSelected] = useState('');
+  const selectedRef = useRef('');
+  const [pollRevision, setPollRevision] = useState(0);
   const [pending, setPending] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -38,7 +40,8 @@ export default function QueryPanel({ knowledgeBaseId, snapshotId, onNavigate }: 
     fetchChats(knowledgeBaseId, controller.signal).then(items => {
       if (controller.signal.aborted) return;
       setSessions(items);
-      setSelected(items[0]?.chat_id ?? '');
+      selectedRef.current = items[0]?.chat_id ?? '';
+      setSelected(selectedRef.current);
       setLoading(false);
     }).catch(err => {
       if (controller.signal.aborted) return;
@@ -55,12 +58,12 @@ export default function QueryPanel({ knowledgeBaseId, snapshotId, onNavigate }: 
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     async function poll() {
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || selectedRef.current !== selected) return;
       const ticket = gate.beginRead();
       if (ticket === null) return;
       try {
         const next = await fetchChat(selected, controller.signal);
-        if (controller.signal.aborted || !gate.isCurrent(ticket)) return;
+        if (controller.signal.aborted || selectedRef.current !== selected || !gate.isCurrent(ticket)) return;
         if (next.chat_id !== selected || next.knowledge_base_id !== knowledgeBaseId) {
           throw new Error('会话响应与当前知识库不匹配');
         }
@@ -69,7 +72,7 @@ export default function QueryPanel({ knowledgeBaseId, snapshotId, onNavigate }: 
         setLoading(false);
         timer = setTimeout(poll, next.active ? 600 : 2500);
       } catch (err) {
-        if (controller.signal.aborted || !gate.isCurrent(ticket)) return;
+        if (controller.signal.aborted || selectedRef.current !== selected || !gate.isCurrent(ticket)) return;
         setPollError(err instanceof Error ? err.message : '会话读取失败');
         setLoading(false);
         timer = setTimeout(poll, 3000);
@@ -77,11 +80,12 @@ export default function QueryPanel({ knowledgeBaseId, snapshotId, onNavigate }: 
     }
     void poll();
     return () => { controller.abort(); if (timer !== undefined) clearTimeout(timer); };
-  }, [selected, pending, knowledgeBaseId, gate]);
+  }, [selected, pending, pollRevision, knowledgeBaseId, gate]);
 
   function select(id: string) {
     if (pending || id === selected || !gate.invalidate()) return;
     setPollError(null);
+    selectedRef.current = id;
     setSelected(id);
     setChat(null);
     setQuestion('');
@@ -106,6 +110,7 @@ export default function QueryPanel({ knowledgeBaseId, snapshotId, onNavigate }: 
         setSessions(old => [{ chat_id: id, knowledge_base_id: knowledgeBaseId, snapshot_id: snapshotId,
           created_at: created.created_at, title: value }, ...old]);
         setChat(created);
+        selectedRef.current = id;
         setSelected(id);
       }
       if (retry.current?.question !== value || retry.current?.chatId !== id) {
@@ -122,7 +127,11 @@ export default function QueryPanel({ knowledgeBaseId, snapshotId, onNavigate }: 
     } catch (err) {
       if (gate.isCurrent(ticket)) setError(err instanceof Error ? err.message : '问题提交失败');
     } finally {
-      if (gate.finishMutation(ticket)) setPending(false);
+      if (gate.finishMutation(ticket)) {
+        setPending(false);
+        // Restart polling even when React batches pending=true and false.
+        setPollRevision(value => value + 1);
+      }
     }
   }
 
@@ -138,7 +147,11 @@ export default function QueryPanel({ knowledgeBaseId, snapshotId, onNavigate }: 
     } catch (err) {
       if (gate.isCurrent(ticket)) setError(err instanceof Error ? err.message : '取消失败');
     } finally {
-      if (gate.finishMutation(ticket)) setPending(false);
+      if (gate.finishMutation(ticket)) {
+        setPending(false);
+        // Restart polling even when React batches pending=true and false.
+        setPollRevision(value => value + 1);
+      }
     }
   }
 
