@@ -134,7 +134,7 @@ export interface QueryRun {
   } | null;
 }
 
-export async function createQueryRun(knowledgeBaseId: string, question: string, key: string, snapshotId: string, chatId?: string): Promise<QueryRun> {
+export async function createQueryRun(knowledgeBaseId: string, question: string, key: string, snapshotId: string, chatId: string): Promise<QueryRun> {
   const response = await fetch('/api/v1/runs', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -143,12 +143,6 @@ export async function createQueryRun(knowledgeBaseId: string, question: string, 
       knowledge_base_id: knowledgeBaseId, operation: 'query', input: { question, snapshot_id: snapshotId, chat_id: chatId },
     }),
   });
-  if (!response.ok) throw await readApiError(response);
-  return await response.json() as QueryRun;
-}
-
-export async function fetchQueryRun(runId: string, signal?: AbortSignal): Promise<QueryRun> {
-  const response = await fetch('/api/v1/runs/' + encodeURIComponent(runId), { signal });
   if (!response.ok) throw await readApiError(response);
   return await response.json() as QueryRun;
 }

@@ -8,7 +8,6 @@ import os
 import re
 import shutil
 import stat
-import tempfile
 import time
 import uuid
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -26,7 +25,8 @@ INDEX_FILE = ".wiki-query-index.json"
 
 
 class QueryHost(Protocol):
-    def execute(self, workspace: Path, prompt: str, checkpoint: Callable[[], None]) -> dict: ...
+    def execute_chat(self, workspace: Path, prompt: str, checkpoint: Callable[[], None],
+                     expected_session: str | None, on_preview: Callable[[str], None]) -> tuple[dict, str]: ...
 
 
 def build_acp_command(executable: str) -> list[str]:
@@ -43,16 +43,10 @@ class TraeAcpHost:
         self.command = build_acp_command(executable)
         self.timeout = timeout
 
-    def execute(self, workspace: Path, prompt: str, checkpoint: Callable[[], None]) -> dict:
-        output = asyncio.run(run_turn(self.command, workspace=str(workspace),
-                                      env=os.environ.copy(), prompt=prompt,
-                                      checkpoint=checkpoint, timeout=self.timeout))
-        return json.loads(output)
-
     def execute_chat(self, workspace, prompt, checkpoint, expected_session, on_preview):
         output, session_id = asyncio.run(run_turn(
             self.command, workspace=str(workspace), env=os.environ.copy(), prompt=prompt,
-            checkpoint=checkpoint, timeout=self.timeout, chat=True,
+            checkpoint=checkpoint, timeout=self.timeout,
             expected_session=expected_session, on_preview=on_preview))
         return json.loads(output), session_id
 
@@ -183,33 +177,29 @@ class QueryWorker:
         stopped = True
         session_id = None
         try:
-            request, config = self.store.workspace_inputs(run_id, self.worker_id)
+            request, config = self.store.turn_inputs(run_id, self.worker_id)
             chat = self.store.chat_context(run_id, self.worker_id)
             kb = KnowledgeBase.model_validate(config)
             snapshot = load_snapshot_data(kb, self.root)
             control.checkpoint()
-            expected = request["input"].get("snapshot_id")
-            if expected is not None and expected != snapshot["snapshot_id"]:
+            expected = request["input"]["snapshot_id"]
+            if expected != snapshot["snapshot_id"]:
                 raise ValueError("Wiki 快照已变化，请刷新后重新提问")
-            self.store.bind_query_snapshot(run_id, self.worker_id, snapshot)
             if not snapshot["page_details"]:
                 answer = HostAnswer(outcome="BLOCKED", answer="当前 Wiki 没有可供问答的页面。")
                 self.store.mark_running(run_id, self.worker_id)
             else:
-                view = chat_view(self.store, chat) if chat else Path(tempfile.mkdtemp(prefix="engineer-wiki-acp-")).resolve()
+                view = chat_view(self.store, chat)
                 prepare_view(view, snapshot, control.checkpoint)
                 self.store.mark_running(run_id, self.worker_id)
                 control.progress("querying", "TRAE ACP 正在读取 Wiki 并回答问题。")
                 prompt = make_prompt(request["input"]["question"])
-                if chat:
-                    raw, session_id = self.host.execute_chat(
-                        view, prompt, control.checkpoint, chat["expected_session"],
-                        lambda preview: self.store.update_chat_preview(run_id, self.worker_id, preview))
-                    if (not isinstance(session_id, str) or not session_id
-                            or (chat["expected_session"] and session_id != chat["expected_session"])):
-                        raise ValueError("ACP Session ID 不一致")
-                else:
-                    raw = self.host.execute(view, prompt, control.checkpoint)
+                raw, session_id = self.host.execute_chat(
+                    view, prompt, control.checkpoint, chat["expected_session"],
+                    lambda preview: self.store.update_chat_preview(run_id, self.worker_id, preview))
+                if (not isinstance(session_id, str) or not session_id
+                        or (chat["expected_session"] and session_id != chat["expected_session"])):
+                    raise ValueError("ACP Session ID 不一致")
                 answer = HostAnswer.model_validate(raw)
             bound = bind_answer(answer.model_dump(), snapshot)
             control.progress("validating", "正在核对答案引用及 Wiki 快照。")
