@@ -5,7 +5,8 @@ import sys
 
 import pytest
 
-from engineer_wiki_web.acp_client import QueryCancelled, run_turn
+from engineer_wiki_web.acp_client import AcpFailure, QueryCancelled, StderrDiagnostics, run_turn
+from engineer_wiki_web.acp_process import SessionPersistenceError
 
 
 AGENT = r'''
@@ -28,6 +29,10 @@ for line in sys.stdin:
     msg = json.loads(line)
     method = msg.get("method")
     if method == "initialize":
+        if mode == "startup-error":
+            print("unexpected argument --sandbox; token=SECRET", file=sys.stderr, flush=True)
+            time.sleep(0.5)
+            sys.exit(2)
         send({"id": msg["id"], "result": {"protocolVersion": 1, "agentCapabilities": {"loadSession": True}}})
     elif method == "session/new":
         send({"id": msg["id"], "result": {"sessionId": "test-session"}})
@@ -46,6 +51,8 @@ for line in sys.stdin:
         update(sid, '{"outcome":"BLOCKED",')
         update(sid, '"answer":"test","citations":[]}')
         send({"id": msg["id"], "result": {"stopReason": "max_tokens" if mode == "truncated" else "end_turn"}})
+if mode == "nonzero-close":
+    sys.exit(2)
 '''
 
 
@@ -114,3 +121,24 @@ def test_acp_chat_refuses_missing_load_capability(tmp_path):
             env=os.environ.copy(), prompt="test", checkpoint=lambda: None,
             timeout=10,
         ))
+
+
+def test_nonzero_graceful_exit_is_not_unconfirmed_stop(tmp_path):
+    with pytest.raises(SessionPersistenceError):
+        _run(tmp_path, "nonzero-close")
+
+
+def test_startup_failure_reports_safe_diagnostic(tmp_path):
+    with pytest.raises(AcpFailure, match="initialize") as error:
+        _run(tmp_path, "startup-error")
+    assert "启动参数" in str(error.value)
+    assert "SECRET" not in str(error.value)
+
+
+def test_stderr_diagnostics_are_bounded_and_do_not_disclose_raw_data():
+    diag = StderrDiagnostics()
+    diag.feed(b"token=SECRET " + b"x" * 20000 + b"authenti")
+    diag.feed(b"cation failed")
+    assert len(diag.tail) <= 128
+    assert "认证" in diag.summary()
+    assert "SECRET" not in diag.summary()

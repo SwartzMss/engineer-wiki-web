@@ -111,3 +111,29 @@ def test_preview_decodes_only_answer_and_complete_escapes():
     assert answer_preview('{"outcome":"PASS","answer":"a\\ud83d\\ude00') == "a😀"
     assert answer_preview('{"outcome":"PASS","answer":"done","citations":[]}') == "done"
     assert answer_preview('thinking... {"outcome":"PASS","answer":"secret') == ""
+
+
+def test_web_poll_interrupts_expired_worker_without_new_worker(tmp_path, monkeypatch):
+    import sqlite3
+    from test_directory_reader import _client, _kb, _write
+
+    _write(tmp_path / _kb().path, "index.md", "# Wiki")
+    client = _client(tmp_path, monkeypatch)
+    base = "/api/v1/knowledge-bases/demo"
+    snap = client.get(base + "/snapshot").json()["snapshot_id"]
+    chat = client.post(base + "/chats", json={"snapshot_id": snap}).json()
+    payload = {"contract_version": "1", "idempotency_key": "expired",
+               "knowledge_base_id": "demo", "operation": "query",
+               "input": {"question": "test", "snapshot_id": snap, "chat_id": chat["chat_id"]}}
+    run = client.post("/api/v1/runs", json=payload).json()
+    store = RunStore.for_workspace(tmp_path)
+    store.claim_next_run("dead-worker")
+    store.mark_running(run["run_id"], "dead-worker")
+    with sqlite3.connect(store.database_path) as db:
+        db.execute("UPDATE runs SET lease_expires_at='2000-01-01T00:00:00.000Z' WHERE run_id=?", (run["run_id"],))
+    status = client.get("/api/v1/chats/" + chat["chat_id"]).json()
+    assert not status["active"]
+    assert not status["can_continue"]
+    assert status["turns"][0]["execution_status"] == "interrupted"
+    assert "租约过期" in status["turns"][0]["failure_message"]
+    assert client.get("/api/v1/runs/" + run["run_id"]).json()["execution_status"] == "interrupted"
