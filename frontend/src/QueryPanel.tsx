@@ -17,7 +17,7 @@ export default function QueryPanel({ knowledgeBaseId, snapshotId, onNavigate }: 
   const [run, setRun] = useState<QueryRun | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const retry = useRef<{ question: string; key: string } | null>(null);
+  const retry = useRef<{ question: string; snapshotId: string; key: string } | null>(null);
   const active = run !== null && !terminal.has(run.execution_status);
   const runId = run?.run_id;
   useEffect(() => {
@@ -47,8 +47,8 @@ export default function QueryPanel({ knowledgeBaseId, snapshotId, onNavigate }: 
     setPending(true);
     setError(null);
     try {
-      if (retry.current?.question !== value) retry.current = { question: value, key: crypto.randomUUID() };
-      const next = await createQueryRun(knowledgeBaseId, value, retry.current.key);
+      if (retry.current?.question !== value || retry.current?.snapshotId !== snapshotId) retry.current = { question: value, snapshotId, key: crypto.randomUUID() };
+      const next = await createQueryRun(knowledgeBaseId, value, retry.current.key, snapshotId);
       retry.current = null;
       setRun(next);
     } catch (err) {

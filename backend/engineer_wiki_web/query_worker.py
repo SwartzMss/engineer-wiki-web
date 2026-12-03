@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 import shutil
+import stat
 import tempfile
 import time
 import uuid
@@ -54,6 +55,7 @@ def _view_path(root: Path, relative: str) -> Path:
             or PureWindowsPath(relative).drive or any(
                 not part or part in {".", ".."} or part.startswith(".")
                 or part.lower() in {"_meta", "agents.md", "claude.md", "gemini.md"}
+                or ':' in part or part.endswith((' ', '.')) or PureWindowsPath(part).is_reserved()
                 or any(ord(ch) < 32 or ord(ch) == 127 for ch in part)
                 for part in parts)
             or not relative.lower().endswith(".md")):
@@ -151,6 +153,9 @@ class QueryWorker:
             kb = model.model_validate(config)
             snapshot = load_published_snapshot_data(kb, self.root)
             control.checkpoint()
+            expected = request["input"].get("snapshot_id")
+            if expected is not None and expected != snapshot["snapshot_id"]:
+                raise ValueError("Wiki 快照已变化，请刷新后重新提问")
             self.store.bind_query_snapshot(run_id, self.worker_id, snapshot)
             if not snapshot["page_details"]:
                 answer = HostAnswer(outcome="BLOCKED", answer="当前 Wiki 没有可供问答的页面。")
@@ -186,9 +191,13 @@ class QueryWorker:
         finally:
             if view is not None and stopped:
                 # Windows read-only files need a writable attribute for deletion.
-                for path in view.rglob("*"):
-                    if path.is_file() and not path.is_symlink():
-                        path.chmod(0o600)
+                if os.name == "nt":
+                    for path in view.rglob("*"):
+                        info = path.lstat()
+                        if (stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+                                and not getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+                                and path.resolve().is_relative_to(view)):
+                            path.chmod(0o600)
                 shutil.rmtree(view)
         self.store.interrupt_expired_leases()
         return self.store.get_run(run_id)

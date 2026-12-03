@@ -135,13 +135,13 @@ export interface QueryRun {
   } | null;
 }
 
-export async function createQueryRun(knowledgeBaseId: string, question: string, key: string): Promise<QueryRun> {
+export async function createQueryRun(knowledgeBaseId: string, question: string, key: string, snapshotId: string): Promise<QueryRun> {
   const response = await fetch('/api/v1/runs', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       contract_version: '1', idempotency_key: key,
-      knowledge_base_id: knowledgeBaseId, operation: 'query', input: { question },
+      knowledge_base_id: knowledgeBaseId, operation: 'query', input: { question, snapshot_id: snapshotId },
     }),
   });
   if (!response.ok) throw await readApiError(response);
