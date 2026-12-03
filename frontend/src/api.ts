@@ -68,7 +68,7 @@ export interface SearchRequest {
   limit?: number;
   offset?: number;
   pageType?: string;
-  contentStatus?: 'accepted' | 'stale';
+  contentStatus?: 'accepted' | 'stale' | 'unreviewed';
   sourceId?: string;
 }
 

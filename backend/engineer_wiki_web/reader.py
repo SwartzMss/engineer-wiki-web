@@ -1200,7 +1200,7 @@ def load_published_snapshot_data(knowledge_base: KnowledgeBase | DirectoryKnowle
     }
 
 
-def read_published_snapshot(knowledge_base: KnowledgeBase, workspace_root: Path) -> dict[str, Any]:
+def read_published_snapshot(knowledge_base: KnowledgeBase | DirectoryKnowledgeBase, workspace_root: Path) -> dict[str, Any]:
     result = load_published_snapshot_data(knowledge_base, workspace_root)
     result.pop("page_details", None)
     return result

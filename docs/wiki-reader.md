@@ -1,5 +1,7 @@
 # Wiki Reader
 
+本文描述迁移阶段保留的 Git 发布模式。默认普通目录模式见 [目录 Reader](directory-reader.md)。
+
 Reader 从 Knowledge Base 绑定的 Wiki 和 Records Registry 读取已发布知识。Search、Graph、Query 均使用同一套可见性规则。
 
 ## 快照与全局门禁

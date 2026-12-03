@@ -1,5 +1,7 @@
 # 架构与职责
 
+默认接入普通 Markdown 目录，Reader、Search、Graph 共用目录快照；详见 [目录模式](directory-reader.md)。以下 Git 发布架构为 ACP 迁移前暂时保留的旧模式，不是新知识库的前置条件。
+
 Web 是已发布工程知识的消费端。知识生产、审核和发布由 Engineer LLM Wiki Skills 在 Web 外执行。Wiki 和 Records Registry 是权威数据；Web 不维护第二套知识模型或生产状态。
 
 ## 组件关系

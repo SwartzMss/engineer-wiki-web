@@ -1,5 +1,7 @@
 # Query Worker
 
+本文仅适用于 ACP 迁移前保留的 Git 发布模式。普通目录知识库暂不使用旧 Query Worker，见 [目录 Reader](directory-reader.md)。
+
 Query 是 Web 唯一的运行类型，只对已发布 Wiki 提问。执行链路：Web → Run Store → Query Worker → External JSON Adapter → 引用校验 → Web。
 
 ## 启用

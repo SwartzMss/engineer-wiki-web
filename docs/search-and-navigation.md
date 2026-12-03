@@ -1,5 +1,7 @@
 # Search 与 Graph
 
+Search / Graph 同时消费普通目录快照和现有 Git 发布快照。目录模式不要求 Git commit；API 的 wiki_commit_sha 为 null，使用 snapshot_id 进行一致性检查。目录模式支持 unreviewed 状态，详见 [目录 Reader](directory-reader.md)。
+
 Search 和 Graph 均通过 `load_published_snapshot_data` 获取 Reader 已验证可见页面。它们不独立扫描工作区、不读取候选、原始 Source 或重新实现发布验证。
 
 ## 快照一致性

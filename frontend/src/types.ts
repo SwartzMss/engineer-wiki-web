@@ -31,16 +31,17 @@ export interface SourceBinding {
 export interface KnowledgeBase {
   knowledge_base_id: string;
   display_name: string;
-  wiki: {
+  path?: string;
+  wiki?: {
     repository: string;
     target_branch: string;
     registry: string;
   };
-  skill: {
+  skill?: {
     repository: string;
     commit_sha: string;
   };
-  sources: SourceBinding[];
+  sources?: SourceBinding[];
   validation: KnowledgeBaseValidation;
 }
 
@@ -56,7 +57,7 @@ export interface WikiPageSummary {
   title: string;
   page_type: string;
   path: string;
-  content_status: 'accepted' | 'stale';
+  content_status: 'accepted' | 'stale' | 'unreviewed';
   change_id: string;
   claim_count: number;
   source_count: number;
@@ -69,13 +70,14 @@ export interface ReaderWarning {
 }
 
 export interface PublishedSnapshot {
+  mode?: 'directory' | 'published';
   knowledge_base_id: string;
   display_name: string;
   snapshot_id: string;
   wiki_repository_id: string;
-  target_branch: string;
-  wiki_commit_sha: string;
-  repository_head_sha: string;
+  target_branch: string | null;
+  wiki_commit_sha: string | null;
+  repository_head_sha: string | null;
   page_count: number;
   hidden_page_count: number;
   warning_count: number;
@@ -116,7 +118,7 @@ export interface ClaimView {
 export interface WikiPage extends WikiPageSummary {
   knowledge_base_id: string;
   snapshot_id: string;
-  wiki_commit_sha: string;
+  wiki_commit_sha: string | null;
   markdown: string;
   claims: ClaimView[];
   evidence: EvidenceView[];
@@ -129,7 +131,7 @@ export interface SearchResult {
   title: string;
   page_type: string;
   path: string;
-  content_status: 'accepted' | 'stale';
+  content_status: 'accepted' | 'stale' | 'unreviewed';
   change_id: string;
   snippet: string;
   matched_fields: Array<'title' | 'claims' | 'body' | 'evidence'>;
@@ -139,7 +141,7 @@ export interface SearchResult {
 export interface SearchResponse {
   knowledge_base_id: string;
   snapshot_id: string;
-  wiki_commit_sha: string;
+  wiki_commit_sha: string | null;
   query: string;
   total: number;
   limit: number;
@@ -154,7 +156,7 @@ export interface GraphNode {
   page_id: string;
   title: string;
   page_type: string;
-  content_status: 'accepted' | 'stale';
+  content_status: 'accepted' | 'stale' | 'unreviewed';
 }
 
 export interface GraphEdge {
@@ -174,7 +176,7 @@ export interface GraphWarning {
 export interface GraphResponse {
   knowledge_base_id: string;
   snapshot_id: string;
-  wiki_commit_sha: string;
+  wiki_commit_sha: string | null;
   nodes: GraphNode[];
   edges: GraphEdge[];
   warnings: GraphWarning[];
