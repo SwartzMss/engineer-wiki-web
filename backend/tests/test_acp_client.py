@@ -142,3 +142,116 @@ def test_stderr_diagnostics_are_bounded_and_do_not_disclose_raw_data():
     assert len(diag.tail) <= 128
     assert "认证" in diag.summary()
     assert "SECRET" not in diag.summary()
+
+
+@pytest.mark.parametrize("text", [
+    '{"outcome":"PASS","answer":"ok","citations":[{"page_id":"p"}]}',
+    '正在检查\n{"outcome":"PASS","answer":"ok","citations":[{"page_id":"p"}]}',
+    '\x60\x60\x60json\n{"outcome":"PASS","answer":"ok","citations":[{"page_id":"p"}]}\n\x60\x60\x60',
+    '正在检查\n\x60\x60\x60JSON\n{"outcome":"PASS","answer":"ok","citations":[{"page_id":"p"}]}\n\x60\x60\x60',
+])
+def test_bounded_final_answer_formats(text):
+    from engineer_wiki_web.acp_client import parse_final_answer, answer_preview
+
+    assert parse_final_answer(text) == {
+        "outcome": "PASS", "answer": "ok", "citations": [{"page_id": "p"}],
+    }
+    assert answer_preview(text) == "ok"
+
+
+@pytest.mark.parametrize("text", [
+    '{"answer":"one"}\n{"answer":"two"}',
+    '{"answer":"one","answer":"two"}',
+    '{"citations":[{"page_id":"a","page_id":"b"}]}',
+    '{"answer":NaN}',
+    '{"answer":"ok"}\n解释',
+    '{"answer":"ok"}\n\x60\x60\x60',
+    '\x60\x60\x60json\n{"answer":"ok"}',
+    '\x60\x60\x60json\n{"answer":"ok"}\n\x60\x60\x60\nother',
+    'prefix {"answer":"ok"}',
+    'progress [1]\n{"answer":"ok"}',
+    'x' * 513 + '\n{"answer":"ok"}',
+    'one\ntwo\nthree\nfour\nfive\n{"answer":"ok"}',
+    '[{"answer":"ok"}]',
+])
+def test_final_answer_rejects_ambiguous_or_invalid_json(text):
+    from engineer_wiki_web.acp_client import parse_final_answer
+
+    with pytest.raises(ValueError):
+        parse_final_answer(text)
+
+
+CANCEL_AGENT = r'''
+import json
+import pathlib
+import subprocess
+import sys
+import time
+
+root = pathlib.Path.cwd()
+mode = sys.argv[1]
+
+def send(obj):
+    print(json.dumps({"jsonrpc": "2.0", **obj}), flush=True)
+
+for line in sys.stdin:
+    msg = json.loads(line)
+    method = msg.get("method")
+    if method == "initialize":
+        send({"id": msg["id"], "result": {"protocolVersion": 1, "agentCapabilities": {"loadSession": True}}})
+    elif method == "session/new":
+        send({"id": msg["id"], "result": {"sessionId": "cancel-session"}})
+    elif method == "session/prompt":
+        if mode == "ignore":
+            # Child lives for at most 12s even if the test uncovers a process leak.
+            code = """import time, pathlib
+p = pathlib.Path('heartbeat')
+deadline = time.monotonic() + 12
+while time.monotonic() < deadline:
+    with p.open('ab') as f:
+        f.write(b'x')
+    time.sleep(.1)
+"""
+            subprocess.Popen([sys.executable, "-c", code], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            until = time.monotonic() + 5
+            while not (root / "heartbeat").exists() and time.monotonic() < until:
+                time.sleep(.05)
+        (root / "prompt-started").touch()
+        # Wait for the actual protocol cancel notification, not a local mock.
+        cancel = json.loads(sys.stdin.readline())
+        if cancel.get("method") != "session/cancel" or cancel["params"]["sessionId"] != "cancel-session":
+            sys.exit(3)
+        (root / "cancel-received").touch()
+        if mode == "ignore":
+            time.sleep(12)
+        else:
+            send({"id": msg["id"], "result": {"stopReason": "cancelled"}})
+'''
+
+
+@pytest.mark.parametrize("mode", ["cooperate", "ignore"])
+def test_cancel_during_prompt_sends_notification_and_reaps_descendants(tmp_path, mode):
+    import time
+
+    script = tmp_path / "cancel_agent.py"
+    script.write_text(CANCEL_AGENT, encoding="utf-8")
+
+    def checkpoint():
+        if (tmp_path / "prompt-started").exists():
+            raise QueryCancelled()
+
+    with pytest.raises(QueryCancelled):
+        asyncio.run(run_turn(
+            [sys.executable, str(script), mode], workspace=str(tmp_path),
+            env=os.environ.copy(), prompt="test", checkpoint=checkpoint, timeout=20,
+        ))
+    assert (tmp_path / "cancel-received").exists()
+    if mode == "ignore":
+        heartbeat = tmp_path / "heartbeat"
+        assert heartbeat.exists()
+        # The child writes independently of the parent and holds no ACP pipes.
+        # If only the parent were killed, heartbeat would continue growing.
+        size = heartbeat.stat().st_size
+        time.sleep(.6)
+        assert heartbeat.stat().st_size == size

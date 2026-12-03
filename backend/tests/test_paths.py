@@ -89,3 +89,10 @@ def test_mount_detection_falls_back_on_python311_windows(tmp_path, monkeypatch):
     monkeypatch.setattr(os.path, "ismount", lambda path: path == tmp_path)
     assert is_mount_point(tmp_path)
     assert not is_mount_point(tmp_path / "other")
+
+
+def test_root_management_log_not_materializable():
+    from engineer_wiki_web.paths import wiki_page_parts
+    with pytest.raises(PathPolicyError):
+        wiki_page_parts("log.md")
+    assert wiki_page_parts("modules/log.md") == ("modules", "log.md")

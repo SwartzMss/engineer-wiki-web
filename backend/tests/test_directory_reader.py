@@ -337,3 +337,19 @@ def test_read_page_compares_current_path_identity(tmp_path):
     page.write_text("# Changed content", encoding="utf-8")
     with pytest.raises(ValueError, match="变化"):
         reader._read_page(root, page, expected)
+
+
+def test_root_maintenance_log_is_excluded_from_all_consumers(tmp_path, monkeypatch):
+    root = tmp_path / _kb().path
+    _write(root, "index.md", "# Index\n\n[Core](modules/core.md)")
+    _write(root, "modules/core.md", "# Core")
+    _write(root, "log.md", "# Internal maintenance marker secretlog")
+    _write(root, "modules/log.md", "# Component logging documentation")
+    client = _client(tmp_path, monkeypatch)
+    base = "/api/v1/knowledge-bases/demo"
+    snap = client.get(base + "/snapshot").json()
+    assert {p["path"] for p in snap["pages"]} == {"index.md", "modules/core.md", "modules/log.md"}
+    result = client.get(base + "/search", params={"q": "secretlog", "snapshot_id": snap["snapshot_id"]})
+    assert result.status_code == 200 and result.json()["total"] == 0
+    _write(root, "log.md", "# Changed maintenance log")
+    assert client.get(base + "/snapshot").json()["snapshot_id"] == snap["snapshot_id"]
