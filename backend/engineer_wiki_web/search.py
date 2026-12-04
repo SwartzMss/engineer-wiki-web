@@ -10,13 +10,13 @@ from typing import Any
 from .models import KnowledgeBase
 from .paths import is_mount_point
 
-INDEX_VERSION = 4
+INDEX_VERSION = 5
 MAX_QUERY_LENGTH = 200
 DEFAULT_LIMIT = 20
 MAX_LIMIT = 100
 _SNIPPET_LENGTH = 180
 _INDEX_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
-_FIELDS = ("title", "body")
+_FIELDS = ("title", "claim", "evidence", "body")
 
 
 class SearchError(ValueError):
@@ -116,13 +116,55 @@ def _is_recoverable_database_error(error: sqlite3.Error) -> bool:
             "no such table: page_fts",
             "no such table: search_documents",
             "no such table: page_sources",
+            "no such column:",
             "file is encrypted",
         )
     )
 
 
+def _text_values(values: list[Any]) -> str:
+    return "\n".join(value.strip() for value in values if isinstance(value, str) and value.strip())
+
+
 def _page_fields(page: dict[str, Any]) -> dict[str, str]:
-    return {"title": str(page.get("title") or ""), "body": str(page.get("markdown") or "")}
+    knowledge = page.get("knowledge")
+    claims = knowledge.get("claims", []) if isinstance(knowledge, dict) else []
+    evidence = knowledge.get("evidence", []) if isinstance(knowledge, dict) else []
+
+    claim_values: list[Any] = []
+    for claim in claims if isinstance(claims, list) else []:
+        if not isinstance(claim, dict):
+            continue
+        claim_values.extend([
+            claim.get("claim_id"),
+            claim.get("statement"),
+            claim.get("scope_type"),
+            claim.get("scope_id"),
+            claim.get("reasoning"),
+            claim.get("limitations"),
+        ])
+        assumptions = claim.get("assumptions")
+        if isinstance(assumptions, list):
+            claim_values.extend(assumptions)
+
+    evidence_values: list[Any] = []
+    for record in evidence if isinstance(evidence, list) else []:
+        if not isinstance(record, dict):
+            continue
+        evidence_values.extend([
+            record.get("evidence_id"),
+            record.get("source_id"),
+            record.get("source_name"),
+            record.get("evidence_type"),
+            record.get("excerpt"),
+        ])
+
+    return {
+        "title": str(page.get("title") or ""),
+        "claim": _text_values(claim_values),
+        "evidence": _text_values(evidence_values),
+        "body": str(page.get("markdown") or ""),
+    }
 
 
 def _build_index_once(
@@ -162,6 +204,17 @@ def _build_index_once(
                 required_tables.add("page_fts")
             if not required_tables.issubset(table_names):
                 return False
+            document_columns = {
+                row["name"] for row in connection.execute("PRAGMA table_info(search_documents)")
+            }
+            if not {"claim", "evidence", "claim_norm", "evidence_norm"}.issubset(document_columns):
+                return False
+            if fts_available:
+                fts_columns = {
+                    row["name"] for row in connection.execute("PRAGMA table_info(page_fts)")
+                }
+                if not {"claim", "evidence"}.issubset(fts_columns):
+                    return False
             existing = dict(connection.execute("SELECT key, value FROM index_meta").fetchall())
             document_count = connection.execute(
                 "SELECT COUNT(*) FROM search_documents"
@@ -188,12 +241,16 @@ def _build_index_once(
             CREATE TABLE IF NOT EXISTS search_documents (
                 page_id TEXT PRIMARY KEY,
                 title TEXT NOT NULL,
+                claim TEXT NOT NULL,
+                evidence TEXT NOT NULL,
                 body TEXT NOT NULL,
                 page_type TEXT NOT NULL,
                 path TEXT NOT NULL,
                 content_status TEXT NOT NULL,
                 change_id TEXT NOT NULL,
                 title_norm TEXT NOT NULL,
+                claim_norm TEXT NOT NULL,
+                evidence_norm TEXT NOT NULL,
                 body_norm TEXT NOT NULL
             )
             """
@@ -222,12 +279,16 @@ def _build_index_once(
             CREATE TABLE search_documents (
                 page_id TEXT PRIMARY KEY,
                 title TEXT NOT NULL,
+                claim TEXT NOT NULL,
+                evidence TEXT NOT NULL,
                 body TEXT NOT NULL,
                 page_type TEXT NOT NULL,
                 path TEXT NOT NULL,
                 content_status TEXT NOT NULL,
                 change_id TEXT NOT NULL,
                 title_norm TEXT NOT NULL,
+                claim_norm TEXT NOT NULL,
+                evidence_norm TEXT NOT NULL,
                 body_norm TEXT NOT NULL
             )
             """
@@ -238,6 +299,8 @@ def _build_index_once(
                 CREATE VIRTUAL TABLE page_fts USING fts5(
                     page_id UNINDEXED,
                     title,
+                    claim,
+                    evidence,
                     body,
                     tokenize='trigram'
                 )
@@ -249,7 +312,7 @@ def _build_index_once(
 
         documents: list[tuple[Any, ...]] = []
         sources: list[tuple[str, str, str]] = []
-        fts_rows: list[tuple[str, str, str]] = []
+        fts_rows: list[tuple[str, str, str, str, str]] = []
         for page_id, page in sorted(pages.items()):
             if not isinstance(page, dict) or page.get("page_id") != page_id:
                 raise SearchError("Reader Snapshot 页面数据无效")
@@ -263,12 +326,16 @@ def _build_index_once(
                 (
                     page_id,
                     fields["title"],
+                    fields["claim"],
+                    fields["evidence"],
                     fields["body"],
                     page_type,
                     str(page.get("path") or ""),
                     content_status,
                     str(page.get("change_id") or ""),
                     normalized["title"],
+                    normalized["claim"],
+                    normalized["evidence"],
                     normalized["body"],
                 )
             )
@@ -276,6 +343,8 @@ def _build_index_once(
                 (
                     page_id,
                     normalized["title"],
+                    normalized["claim"],
+                    normalized["evidence"],
                     normalized["body"],
                 )
             )
@@ -290,9 +359,9 @@ def _build_index_once(
         connection.executemany(
             """
             INSERT INTO search_documents (
-                page_id, title, body, page_type, path,
-                content_status, change_id, title_norm, body_norm
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                page_id, title, claim, evidence, body, page_type, path,
+                content_status, change_id, title_norm, claim_norm, evidence_norm, body_norm
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             documents,
         )
@@ -302,7 +371,7 @@ def _build_index_once(
         )
         if fts_available:
             connection.executemany(
-                "INSERT INTO page_fts (page_id, title, body) VALUES (?, ?, ?)",
+                "INSERT INTO page_fts (page_id, title, claim, evidence, body) VALUES (?, ?, ?, ?, ?)",
                 fts_rows,
             )
 
@@ -386,24 +455,95 @@ def _matched_fields(row: sqlite3.Row, query: str) -> list[str]:
     ]
 
 
-def _make_snippet(row: sqlite3.Row, matched_fields: list[str], query: str) -> str:
-    if not matched_fields:
-        return ""
-    raw = str(row[matched_fields[0]] or "")
+def _make_text_snippet(raw: str, query: str) -> str:
     text = " ".join(raw.split())
     if len(text) <= _SNIPPET_LENGTH:
         return text
-    normalized = unicodedata.normalize("NFKC", text)
-    position = normalized.casefold().find(query)
-    if position < 0:
-        start = 0
-    else:
-        start = max(0, position - 60)
+    normalized = normalize_text(text)
+    position = normalized.find(query)
+    start = max(0, position - 60) if position >= 0 else 0
     end = min(len(text), start + _SNIPPET_LENGTH)
     snippet = text[start:end].strip()
     prefix = "…" if start else ""
     suffix = "…" if end < len(text) else ""
     return (prefix + snippet + suffix)[:_SNIPPET_LENGTH]
+
+
+def _knowledge_matches(page: dict[str, Any], query: str) -> dict[str, list[dict[str, Any]]]:
+    knowledge = page.get("knowledge")
+    if not isinstance(knowledge, dict):
+        return {"claims": [], "evidence": []}
+
+    claim_matches: list[dict[str, Any]] = []
+    claims = knowledge.get("claims", [])
+    for claim in claims if isinstance(claims, list) else []:
+        if not isinstance(claim, dict):
+            continue
+        fields: list[tuple[str, str]] = []
+        for key in ("claim_id", "statement", "scope_type", "scope_id", "reasoning", "limitations"):
+            value = claim.get(key)
+            if isinstance(value, str) and value.strip():
+                fields.append((key, value))
+        assumptions = claim.get("assumptions")
+        if isinstance(assumptions, list):
+            fields.extend(
+                ("assumptions", value)
+                for value in assumptions
+                if isinstance(value, str) and value.strip()
+            )
+        matched = [(name, value) for name, value in fields if query in normalize_text(value)]
+        if matched:
+            claim_matches.append({
+                "claim_id": str(claim.get("claim_id") or ""),
+                "statement": str(claim.get("statement") or ""),
+                "status": str(claim.get("status") or ""),
+                "evidence_integrity": str(claim.get("evidence_integrity") or "complete"),
+                "matched_fields": list(dict.fromkeys(name for name, _ in matched)),
+                "matched_text": _make_text_snippet(matched[0][1], query),
+            })
+        if len(claim_matches) >= 5:
+            break
+
+    evidence_matches: list[dict[str, Any]] = []
+    evidence = knowledge.get("evidence", [])
+    for record in evidence if isinstance(evidence, list) else []:
+        if not isinstance(record, dict):
+            continue
+        fields = []
+        for key in ("evidence_id", "source_id", "source_name", "evidence_type", "excerpt"):
+            value = record.get(key)
+            if isinstance(value, str) and value.strip():
+                fields.append((key, value))
+        matched = [(name, value) for name, value in fields if query in normalize_text(value)]
+        if matched:
+            evidence_matches.append({
+                "evidence_id": str(record.get("evidence_id") or ""),
+                "source_id": str(record.get("source_id") or ""),
+                "source_name": str(record.get("source_name") or ""),
+                "evidence_type": str(record.get("evidence_type") or ""),
+                "status": str(record.get("status") or ""),
+                "revision_status": str(record.get("revision_status") or ""),
+                "matched_fields": list(dict.fromkeys(name for name, _ in matched)),
+                "matched_text": _make_text_snippet(matched[0][1], query),
+            })
+        if len(evidence_matches) >= 5:
+            break
+    return {"claims": claim_matches, "evidence": evidence_matches}
+
+
+def _make_snippet(
+    row: sqlite3.Row,
+    matched_fields: list[str],
+    query: str,
+    knowledge_matches: dict[str, list[dict[str, Any]]],
+) -> str:
+    if not matched_fields:
+        return ""
+    if matched_fields[0] == "claim" and knowledge_matches["claims"]:
+        return knowledge_matches["claims"][0]["matched_text"]
+    if matched_fields[0] == "evidence" and knowledge_matches["evidence"]:
+        return knowledge_matches["evidence"][0]["matched_text"]
+    return _make_text_snippet(str(row[matched_fields[0]] or ""), query)
 
 
 def _source_ids(connection: sqlite3.Connection, page_ids: list[str]) -> dict[str, list[str]]:
@@ -425,12 +565,15 @@ def _format_results(
     connection: sqlite3.Connection,
     rows: list[sqlite3.Row],
     query: str,
+    page_details: dict[str, dict[str, Any]],
 ) -> list[dict[str, Any]]:
     page_ids = [row["page_id"] for row in rows]
     sources = _source_ids(connection, page_ids)
     results = []
     for row in rows:
         matched = _matched_fields(row, query)
+        page = page_details.get(row["page_id"], {})
+        knowledge_matches = _knowledge_matches(page, query)
         results.append(
             {
                 "page_id": row["page_id"],
@@ -439,8 +582,9 @@ def _format_results(
                 "path": row["path"],
                 "content_status": row["content_status"],
                 "change_id": row["change_id"],
-                "snippet": _make_snippet(row, matched, query),
+                "snippet": _make_snippet(row, matched, query, knowledge_matches),
                 "matched_fields": matched,
+                "knowledge_matches": knowledge_matches,
                 "source_ids": sources.get(row["page_id"], []),
             }
         )
@@ -479,14 +623,22 @@ def _search_fts(
     rows = connection.execute(
         f"""
         SELECT d.*,
-               bm25(page_fts, 0.0, 10.0, 2.0) AS rank
+               bm25(page_fts, 0.0, 12.0, 8.0, 5.0, 2.0) AS rank
         FROM page_fts
         JOIN search_documents d ON d.page_id = page_fts.page_id
         WHERE {where}
-        ORDER BY rank ASC, d.page_id ASC
+        ORDER BY
+            CASE
+                WHEN instr(d.title_norm, ?) > 0 THEN 0
+                WHEN instr(d.claim_norm, ?) > 0 THEN 1
+                WHEN instr(d.evidence_norm, ?) > 0 THEN 2
+                ELSE 3
+            END ASC,
+            rank ASC,
+            d.page_id ASC
         LIMIT ? OFFSET ?
         """,
-        [fts_query, *filter_params, limit, offset],
+        [fts_query, *filter_params, query, query, query, limit, offset],
     ).fetchall()
     return int(total), rows
 
@@ -623,7 +775,7 @@ def search_snapshot(
             "total": total,
             "limit": limit,
             "offset": offset,
-            "results": _format_results(connection, rows, normalized_query),
+            "results": _format_results(connection, rows, normalized_query, snapshot["page_details"]),
         }
     finally:
         connection.close()

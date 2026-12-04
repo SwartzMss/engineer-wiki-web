@@ -31,8 +31,9 @@ def _page(
     page_type: str = "process",
     content_status: str = "accepted",
     source_id: str = "source-demo",
+    knowledge: dict | None = None,
 ) -> dict:
-    return {
+    page = {
         "page_id": page_id,
         "title": title or page_id,
         "page_type": page_type,
@@ -42,6 +43,9 @@ def _page(
         "markdown": body,
         "source_revisions": [{"source_id": source_id, "revision_id": "r" * 40}],
     }
+    if knowledge is not None:
+        page["knowledge"] = knowledge
+    return page
 
 
 def _snapshot(pages: list[dict], snapshot_id: str = "snapshot-001") -> dict:
@@ -169,6 +173,34 @@ def test_fts_and_substring_modes_have_the_same_matching_semantics(tmp_path: Path
             _page("english", title="startup sequence"),
             _page("chinese", body="系统启动时序"),
             _page("punctuation", body="path/to/startup.hpp"),
+            _page(
+                "claim",
+                knowledge={
+                    "claims": [{
+                        "claim_id": "claim.queue",
+                        "statement": "指标通过异步队列上报",
+                        "scope_type": "page",
+                        "scope_id": "telemetry",
+                        "status": "verified",
+                        "evidence_refs": [{"evidence_id": "ev.queue", "relation": "supports"}],
+                    }],
+                    "evidence": [],
+                },
+            ),
+            _page(
+                "evidence",
+                knowledge={
+                    "claims": [],
+                    "evidence": [{
+                        "evidence_id": "ev.queue",
+                        "source_id": "source-collector",
+                        "source_name": "Collector",
+                        "evidence_type": "implementation",
+                        "status": "valid",
+                        "excerpt": "queue.push(metric)",
+                    }],
+                },
+            ),
         ]
     )
     connection = sqlite3.connect(":memory:")
@@ -178,7 +210,7 @@ def test_fts_and_substring_modes_have_the_same_matching_semantics(tmp_path: Path
         pytest.skip("当前 SQLite 构建不支持 FTS5 trigram")
 
     fts_probe = search_module._supports_fts5_trigram
-    for query in ("startup", "系统启动", "startup.hpp"):
+    for query in ("startup", "系统启动", "startup.hpp", "异步队列", "queue.push"):
         monkeypatch.setattr(search_module, "_supports_fts5_trigram", fts_probe)
         fts_result = _search(tmp_path, snapshot, query)
         monkeypatch.setattr(search_module, "_supports_fts5_trigram", lambda connection: False)
@@ -266,3 +298,232 @@ def test_search_rebuilds_when_the_fts_table_is_missing(tmp_path: Path):
 
     assert first["total"] == second["total"] == 1
     assert second["results"][0]["page_id"] == "page-a"
+
+
+
+def test_search_matches_claim_statement_and_reasoning(tmp_path: Path):
+    page = _page(
+        "telemetry",
+        body="页面正文没有描述上报机制。",
+        knowledge={
+            "claims": [
+                {
+                    "claim_id": "claim.telemetry.queue",
+                    "statement": "指标通过异步队列上报。",
+                    "scope_type": "page",
+                    "scope_id": "telemetry",
+                    "status": "verified",
+                    "evidence_integrity": "complete",
+                    "reasoning": "采集线程不直接执行网络发送。",
+                    "evidence_refs": [{"evidence_id": "ev.queue", "relation": "supports"}],
+                }
+            ],
+            "evidence": [],
+        },
+    )
+    snapshot = _snapshot([page])
+
+    statement_result = _search(tmp_path, snapshot, "异步队列")
+    reasoning_result = _search(tmp_path, snapshot, "网络发送")
+
+    assert statement_result["total"] == 1
+    statement_hit = statement_result["results"][0]
+    assert statement_hit["matched_fields"] == ["claim"]
+    assert statement_hit["snippet"] == "指标通过异步队列上报。"
+    assert statement_hit["knowledge_matches"]["claims"][0]["claim_id"] == "claim.telemetry.queue"
+    assert statement_hit["knowledge_matches"]["claims"][0]["matched_fields"] == ["statement"]
+
+    assert reasoning_result["total"] == 1
+    reasoning_hit = reasoning_result["results"][0]
+    assert reasoning_hit["matched_fields"] == ["claim"]
+    assert "网络发送" in reasoning_hit["snippet"]
+    assert reasoning_hit["knowledge_matches"]["claims"][0]["matched_fields"] == ["reasoning"]
+
+
+def test_search_matches_evidence_excerpt_and_returns_source_status(tmp_path: Path):
+    page = _page(
+        "telemetry",
+        body="页面正文没有实现细节。",
+        knowledge={
+            "claims": [],
+            "evidence": [
+                {
+                    "evidence_id": "ev.queue.push",
+                    "source_id": "source-collector",
+                    "source_name": "Telemetry Collector",
+                    "revision_id": "a" * 40,
+                    "revision_status": "selected",
+                    "evidence_type": "implementation",
+                    "status": "valid",
+                    "excerpt": "queue.push(metric) 将采集指标写入异步队列。",
+                    "locator": {"type": "git.line_range", "value": {"path": "src/collector.cpp"}},
+                }
+            ],
+        },
+    )
+    result = _search(tmp_path, _snapshot([page]), "queue.push(metric)")
+
+    assert result["total"] == 1
+    hit = result["results"][0]
+    assert hit["matched_fields"] == ["evidence"]
+    assert "queue.push(metric)" in hit["snippet"]
+    assert hit["knowledge_matches"]["claims"] == []
+    evidence_hit = hit["knowledge_matches"]["evidence"][0]
+    assert evidence_hit["evidence_id"] == "ev.queue.push"
+    assert evidence_hit["source_name"] == "Telemetry Collector"
+    assert evidence_hit["status"] == "valid"
+    assert evidence_hit["revision_status"] == "selected"
+
+
+def test_search_indexes_claim_evidence_ids_and_source_names(tmp_path: Path):
+    page = _page(
+        "telemetry",
+        knowledge={
+            "claims": [
+                {
+                    "claim_id": "claim.telemetry.queue",
+                    "statement": "指标异步上报。",
+                    "scope_type": "page",
+                    "scope_id": "telemetry",
+                    "status": "verified",
+                    "evidence_refs": [{"evidence_id": "ev.queue", "relation": "supports"}],
+                }
+            ],
+            "evidence": [
+                {
+                    "evidence_id": "ev.queue",
+                    "source_id": "source-collector",
+                    "source_name": "Telemetry Collector",
+                    "evidence_type": "implementation",
+                    "status": "valid",
+                    "excerpt": "queue.push(metric)",
+                }
+            ],
+        },
+    )
+    snapshot = _snapshot([page])
+
+    claim_id_result = _search(tmp_path, snapshot, "claim.telemetry.queue")
+    source_name_result = _search(tmp_path, snapshot, "Telemetry Collector")
+
+    assert claim_id_result["results"][0]["matched_fields"] == ["claim"]
+    assert source_name_result["results"][0]["matched_fields"] == ["evidence"]
+    assert source_name_result["results"][0]["knowledge_matches"]["evidence"][0]["source_id"] == "source-collector"
+
+
+def test_search_keeps_markdown_only_wikis_compatible(tmp_path: Path):
+    snapshot = _snapshot([_page("page-a", title="startup", body="ordinary markdown")])
+
+    result = _search(tmp_path, snapshot, "ordinary markdown")
+
+    assert result["total"] == 1
+    assert result["results"][0]["matched_fields"] == ["body"]
+    assert result["results"][0]["knowledge_matches"] == {"claims": [], "evidence": []}
+
+
+
+def test_search_orders_title_claim_evidence_and_body_matches(tmp_path: Path):
+    snapshot = _snapshot(
+        [
+            _page("d-body", body="startup"),
+            _page(
+                "c-evidence",
+                knowledge={
+                    "claims": [],
+                    "evidence": [{
+                        "evidence_id": "ev.startup",
+                        "source_id": "source-demo",
+                        "source_name": "startup source",
+                        "evidence_type": "implementation",
+                        "status": "valid",
+                        "excerpt": "startup evidence",
+                    }],
+                },
+            ),
+            _page(
+                "b-claim",
+                knowledge={
+                    "claims": [{
+                        "claim_id": "claim.startup",
+                        "statement": "startup claim",
+                        "scope_type": "page",
+                        "scope_id": "startup",
+                        "status": "verified",
+                        "evidence_refs": [{"evidence_id": "ev.startup", "relation": "supports"}],
+                    }],
+                    "evidence": [],
+                },
+            ),
+            _page("a-title", title="startup"),
+        ]
+    )
+
+    result = _search(tmp_path, snapshot, "startup")
+
+    assert [item["page_id"] for item in result["results"]] == [
+        "a-title",
+        "b-claim",
+        "c-evidence",
+        "d-body",
+    ]
+
+
+
+def test_search_rebuilds_v4_index_for_structured_knowledge(tmp_path: Path):
+    database_path = tmp_path / "runtime/search-index/demo.sqlite3"
+    database_path.parent.mkdir(parents=True)
+    connection = sqlite3.connect(database_path)
+    connection.execute("CREATE TABLE index_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+    connection.executemany(
+        "INSERT INTO index_meta (key, value) VALUES (?, ?)",
+        [
+            ("index_version", "4"),
+            ("knowledge_base_id", "demo"),
+            ("snapshot_id", "snapshot-001"),
+            ("index_mode", "substring"),
+            ("document_count", "0"),
+        ],
+    )
+    connection.execute(
+        """CREATE TABLE search_documents (
+            page_id TEXT PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL,
+            page_type TEXT NOT NULL, path TEXT NOT NULL, content_status TEXT NOT NULL,
+            change_id TEXT NOT NULL, title_norm TEXT NOT NULL, body_norm TEXT NOT NULL
+        )"""
+    )
+    connection.execute(
+        """CREATE TABLE page_sources (
+            page_id TEXT NOT NULL, source_id TEXT NOT NULL, revision_id TEXT NOT NULL,
+            PRIMARY KEY (page_id, source_id, revision_id)
+        )"""
+    )
+    connection.commit()
+    connection.close()
+
+    snapshot = _snapshot([
+        _page(
+            "telemetry",
+            knowledge={
+                "claims": [{
+                    "claim_id": "claim.queue",
+                    "statement": "指标通过异步队列上报",
+                    "scope_type": "page",
+                    "scope_id": "telemetry",
+                    "status": "verified",
+                    "evidence_refs": [{"evidence_id": "ev.queue", "relation": "supports"}],
+                }],
+                "evidence": [],
+            },
+        )
+    ])
+
+    result = _search(tmp_path, snapshot, "异步队列")
+
+    assert result["total"] == 1
+    assert result["results"][0]["matched_fields"] == ["claim"]
+    connection = sqlite3.connect(database_path)
+    metadata = dict(connection.execute("SELECT key, value FROM index_meta").fetchall())
+    columns = {row[1] for row in connection.execute("PRAGMA table_info(search_documents)")}
+    connection.close()
+    assert metadata["index_version"] == "5"
+    assert {"claim", "evidence", "claim_norm", "evidence_norm"}.issubset(columns)

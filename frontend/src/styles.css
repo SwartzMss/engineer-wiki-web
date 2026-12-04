@@ -471,3 +471,27 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .reader-knowledge-status.is-complete { color: var(--accent); border-color: #396452; }
 .reader-knowledge-status.is-partial { color: var(--warning); border-color: #66533a; }
 .reader-knowledge-status.is-invalid { color: var(--danger); border-color: #754b47; }
+
+.reader-search-result-fields,
+.reader-search-result-records {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .25rem .4rem;
+}
+.reader-search-match {
+  display: inline-flex;
+  align-items: center;
+  padding: .08rem .42rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: .72rem;
+  line-height: 1.45;
+}
+.reader-search-match--claim { color: #9bc8b0; border-color: #416b57; }
+.reader-search-match--evidence { color: #a9c6df; border-color: #48647b; }
+.reader-search-result-records { color: var(--muted); font-size: .74rem; }
+.reader-search-result-records > span {
+  overflow-wrap: anywhere;
+}

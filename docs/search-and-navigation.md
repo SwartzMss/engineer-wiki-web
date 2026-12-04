@@ -1,6 +1,6 @@
 # Search 与 Graph
 
-Search / Graph 共用 Reader 的统一 Wiki 快照，支持 unreviewed 状态，详见 [Reader](directory-reader.md)。当前搜索索引仍只覆盖 Markdown 标题和正文；Claim / Evidence 已由 Reader 解析并在页面详情展示，但尚未进入全文检索。Graph 仍只展示 Markdown 页面链接，不把 Claim / Evidence 关系混入页面关系图。
+Search / Graph 共用 Reader 的统一 Wiki 快照，支持 unreviewed 状态，详见 [Reader](directory-reader.md)。Search 检索 Markdown 标题 / 正文及已校验的 Claim / Evidence；Graph 目前仍只展示 Markdown 页面链接，不把 Claim / Evidence 关系混入页面关系图。
 
 Search 和 Graph 均通过 `load_snapshot_data` 获取 Reader 可见页面。它们不独立扫描工作区、不读取候选、原始 Source 或重新实现发布验证。
 
@@ -14,11 +14,13 @@ Search 和 Graph 均通过 `load_snapshot_data` 获取 Reader 可见页面。它
 
 实现：`search.py`。每个知识库使用 `runtime/search-index/<knowledge_base_id>.sqlite3`。
 
-- FTS5 trigram 加速字面子串匹配；不支持时回退到 SQLite 子串扫描，1～2 字符的查询也采用扫描。
+- FTS5 trigram 加速字面子串匹配；SQLite 不支持 trigram 时回退到子串扫描。
 - 文本按 Unicode NFKC、case-fold 规范化；查询不解释为 FTS 语法，SQL 参数化。
-- 检索标题和 Markdown 正文（FTS 权重 10 / 2）；以 page_id 稳定排序消除并列结果。
+- 检索标题、Claim、Evidence 和 Markdown 正文。Claim 覆盖陈述、范围、Reasoning、Limitations、Assumptions；Evidence 覆盖 ID、Source ID / 名称、Evidence 类型和安全摘录，不索引 Adapter Locator 载荷、Manifest reference 或 Adapter 私有元数据。
+- 匹配字段优先级为标题 > Claim > Evidence > 正文；同一字段内使用 FTS5 trigram 的 BM25 相关度排序，SQLite 不支持 trigram 时使用相同字段优先级的子串扫描。1～2 字符查询也使用扫描。
+- 结果的 `matched_fields` 标记命中字段；`knowledge_matches` 返回最多 5 条匹配 Claim 和 5 条匹配 Evidence 的 ID、状态及匹配文本，点击结果仍打开对应 Wiki 页面。
 - 结果包含纯文本摘要（最多 180 字符）、命中字段、页面状态及来源 ID；不索引隐藏页面。
-- SQLite 文件包含 index_meta、search_documents、page_sources 和可选 page_fts。路径受授权工作区限制，损坏索引可重建。
+- SQLite 文件包含 index_meta、search_documents、page_sources 和可选 page_fts；结构化字段加入后索引版本为 5，旧版本自动事务化重建。路径受授权工作区限制，损坏索引可重建。
 
 ### HTTP API
 
@@ -34,7 +36,7 @@ Search 和 Graph 均通过 `load_snapshot_data` 获取 Reader 可见页面。它
 | source_id | 可选，精确匹配 Source ID |
 | snapshot_id | 可选，绑定当前快照 |
 
-响应包含 knowledge_base_id、snapshot_id、query、total、limit、offset 和 results。每条 result 包含 page_id、title、page_type、path、content_status、change_id、snippet、matched_fields、source_ids。
+响应包含 knowledge_base_id、snapshot_id、query、total、limit、offset 和 results。每条 result 包含 page_id、title、page_type、path、content_status、change_id、snippet、matched_fields、source_ids、knowledge_matches。`knowledge_matches.claims` 和 `knowledge_matches.evidence` 仅包含本次查询实际命中的结构化记录；普通 Markdown Wiki 返回空数组，不改变原有行为。
 
 点击结果后通过 Reader 页面接口加载正文，并验证 snapshot_id 一致。前端以文本节点高亮摘要，不插入原始 HTML。
 

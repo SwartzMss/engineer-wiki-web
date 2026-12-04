@@ -41,7 +41,32 @@ async function fixture(page) {
     }
     if (path === base + '/search') return send({
       knowledge_base_id: kb, snapshot_id: state.snapshot, query: url.searchParams.get('q'),
-      total: 1, limit: 20, offset: 0, results: [{ ...core, snippet: '启动流程：初始化', matched_fields: ['body'], source_ids: [] }],
+      total: 1, limit: 20, offset: 0, results: [{
+        ...core,
+        snippet: '启动流程由初始化阶段驱动',
+        matched_fields: ['claim', 'evidence'],
+        source_ids: ['source-core'],
+        knowledge_matches: {
+          claims: [{
+            claim_id: 'claim.core.startup',
+            statement: '启动流程由初始化阶段驱动',
+            status: 'verified',
+            evidence_integrity: 'complete',
+            matched_fields: ['statement'],
+            matched_text: '启动流程由初始化阶段驱动',
+          }],
+          evidence: [{
+            evidence_id: 'ev.core.startup',
+            source_id: 'source-core',
+            source_name: 'Core Source',
+            evidence_type: 'implementation',
+            status: 'valid',
+            revision_status: 'selected',
+            matched_fields: ['excerpt'],
+            matched_text: 'startup.initialize()',
+          }],
+        },
+      }],
     });
     if (path === base + '/graph') return send({
       knowledge_base_id: kb, snapshot_id: state.snapshot, nodes: pages,
@@ -112,7 +137,11 @@ test('Workspace opens on the graph, with articles available from nodes and searc
   await page.getByRole('button', { name: '关闭正文' }).click();
   await expect(page.locator('.reader-graph-node.is-selected')).toHaveCount(1);
   await page.getByLabel('搜索知识').fill('启动流程');
-  await page.locator('.reader-search-result').click();
+  const searchResult = page.locator('.reader-search-result');
+  await expect(searchResult.locator('.reader-search-match')).toHaveText(['观点', '证据']);
+  await expect(searchResult).toContainText('Claim · claim.core.startup · 已验证');
+  await expect(searchResult).toContainText('Evidence · ev.core.startup · Core Source · 有效');
+  await searchResult.click();
   await expect(page.locator('.reader-article h1')).toHaveText('核心模块');
 });
 

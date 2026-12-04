@@ -420,3 +420,72 @@ def test_query_worker_heartbeat_controls_query_availability(tmp_path, monkeypatc
     assert client.get(f"/api/v1/runs/{query['run_id']}").json()["runner_available"] is True
     store.withdraw_query_worker("test-worker")
     assert client.get(f"/api/v1/runs/{query['run_id']}").json()["runner_available"] is False
+
+
+
+def test_search_endpoint_returns_structured_knowledge_matches(tmp_path, monkeypatch):
+    import engineer_wiki_web.main as main_module
+
+    _write_search_config(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        main_module,
+        "load_snapshot_data",
+        lambda knowledge_base, workspace_root: {
+            "knowledge_base_id": "demo",
+            "snapshot_id": "snapshot-with-knowledge",
+            "page_details": {
+                "telemetry": {
+                    "page_id": "telemetry",
+                    "title": "指标采集",
+                    "page_type": "module",
+                    "path": "wiki/modules/telemetry.md",
+                    "content_status": "accepted",
+                    "change_id": "change-001",
+                    "markdown": "正文没有提到队列机制。",
+                    "source_revisions": [
+                        {"source_id": "source-collector", "revision_id": "a" * 40}
+                    ],
+                    "knowledge": {
+                        "claims": [
+                            {
+                                "claim_id": "claim.telemetry.queue",
+                                "statement": "指标通过异步队列上报。",
+                                "scope_type": "page",
+                                "scope_id": "telemetry",
+                                "status": "verified",
+                                "evidence_integrity": "complete",
+                                "evidence_refs": [
+                                    {"evidence_id": "ev.queue", "relation": "supports"}
+                                ],
+                            }
+                        ],
+                        "evidence": [
+                            {
+                                "evidence_id": "ev.queue",
+                                "source_id": "source-collector",
+                                "source_name": "Telemetry Collector",
+                                "revision_id": "a" * 40,
+                                "revision_status": "selected",
+                                "evidence_type": "implementation",
+                                "status": "valid",
+                                "excerpt": "queue.push(metric)",
+                            }
+                        ],
+                    },
+                }
+            },
+        },
+    )
+
+    response = TestClient(app).get(
+        "/api/v1/knowledge-bases/demo/search",
+        params={"q": "异步队列", "snapshot_id": "snapshot-with-knowledge"},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["total"] == 1
+    result = body["results"][0]
+    assert result["matched_fields"] == ["claim"]
+    assert result["knowledge_matches"]["claims"][0]["claim_id"] == "claim.telemetry.queue"
+    assert result["knowledge_matches"]["evidence"] == []
