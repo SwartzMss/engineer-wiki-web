@@ -17,7 +17,7 @@ path 相对于配置文件中的 workspace_root。若工程 Wiki 产物的 Markd
 
 ## 接入示例
 
-内置演示：从 README 的工作区根目录复制配置即可读取 `engineer-wiki-web/examples/wiki`，包含两个可见页面、候选页及管理记录，适合验证过滤和导航。
+内置演示：项目根目录的默认 `config.yaml` 已指向 `engineer-wiki-web/examples/wiki`，包含两个可见页面、候选页及管理记录，适合验证过滤和导航。
 
 真实 Engineer LLM Wiki 产物（以下为路径示例，非实际业务内容）：
 
