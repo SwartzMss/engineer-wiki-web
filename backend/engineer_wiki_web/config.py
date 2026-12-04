@@ -85,4 +85,22 @@ def load_config(settings: Settings) -> ConfigLoadResult:
     except (TypeError, ValueError) as error:
         return ConfigLoadResult(status="invalid", config=None, errors=[str(error)])
 
+    try:
+        configured_root = Path(config.workspace_root).expanduser()
+        if not configured_root.is_absolute():
+            configured_root = path.parent / configured_root
+        configured_root = configured_root.resolve()
+        if configured_root != settings.workspace_root.resolve():
+            return ConfigLoadResult(
+                status="invalid",
+                config=None,
+                errors=["workspace_root 与当前运行配置不一致，请重新加载配置。"],
+            )
+    except (OSError, RuntimeError, ValueError) as error:
+        return ConfigLoadResult(
+            status="invalid",
+            config=None,
+            errors=[f"workspace_root 无法解析：{error}"],
+        )
+
     return ConfigLoadResult(status="loaded", config=config, errors=[])
