@@ -54,6 +54,28 @@ py -3.11 -m venv .venv
 npm --prefix frontend ci
 ```
 
+#### 内网离线安装前端 npm 依赖
+
+仓库中的 `frontend/offline/npm-cache.tar.gz` 是由当前 `frontend/package-lock.json` 生成的 npm 离线缓存，包含锁定的前端 npm 包，以及 Linux x64 / Windows x64 所需的可选原生依赖。其他操作系统或 CPU 架构不在当前离线包覆盖范围内。内网机器无需访问 npm registry：
+
+Linux / Windows（在仓库根目录执行）：
+
+```bash
+node frontend/scripts/install-offline.mjs
+```
+
+要求 Node.js 22，且 npm 主版本与 `frontend/offline/manifest.json` 中记录的一致。安装脚本会校验锁文件和压缩包摘要，再通过 `npm ci --offline` 安装到 `frontend/node_modules`；安装完成后会清理临时缓存。
+
+离线包只包含前端 npm 依赖，不包含 Python wheels。Python 后端仍按上面的 pip 安装方式准备。Playwright 的 npm 包已包含在缓存中，但 Chromium 浏览器本体不属于 npm 依赖；如需在完全离线环境运行 E2E 测试，需要另行准备浏览器文件。
+
+修改 `frontend/package.json` 或 `frontend/package-lock.json` 后，在可访问 npm registry 的环境运行：
+
+```bash
+node frontend/scripts/create-offline-cache.mjs
+```
+
+将更新后的 `frontend/offline/npm-cache.tar.gz` 和 `frontend/offline/manifest.json` 一并提交。仓库内 PR 的 CI 也会在锁文件变化时重新生成并提交离线缓存。
+
 ### 3. 启动知识图谱与对话
 
 安装并登录 TRAE CLI，再运行以下命令。Windows 启动器会在当前 PATH 及 TRAE CLI 的常见安装位置查找可执行文件。请仅在可信本机工作区使用问答，权限边界见 [TRAE ACP 问答](docs/query-worker.md)。
@@ -100,7 +122,7 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-CI 在 Ubuntu 和 Windows 上执行后端测试，在 Ubuntu 上执行前端单元测试、构建及 Chromium 浏览器交互测试。模拟 API / ACP 测试不代替真实 TRAE 实机验收。
+CI 在 Ubuntu 和 Windows 上执行后端测试，在 Ubuntu 上执行前端单元测试、构建及 Chromium 浏览器交互测试，并在 Ubuntu / Windows 上验证 npm 离线安装。模拟 API / ACP 测试不代替真实 TRAE 实机验收。
 
 - [架构与职责](docs/architecture.md)
 - [Wiki 目录接入](docs/directory-reader.md)
