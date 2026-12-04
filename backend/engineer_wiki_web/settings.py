@@ -35,7 +35,7 @@ class Settings:
                 if not configured_root.is_absolute():
                     configured_root = PROJECT_ROOT / configured_root
                 workspace_root = configured_root.resolve()
-        except (OSError, UnicodeError, yaml.YAMLError, ValueError):
+        except (OSError, RuntimeError, UnicodeError, yaml.YAMLError, ValueError):
             pass
 
         return cls(
