@@ -41,6 +41,8 @@ Windows PowerShell：
 Copy-Item engineer-wiki-web/config/knowledge-bases.example.yaml engineer-wiki-web/config/knowledge-bases.yaml
 ```
 
+如果之前使用 `runtime/config/knowledge-bases.yaml`，将原文件移动到 `engineer-wiki-web/config/knowledge-bases.yaml` 即可迁移。
+
 编辑 `engineer-wiki-web/config/knowledge-bases.yaml`，将 path 改为自己的 Wiki 目录即可接入实际知识库。path 相对于授权工作区根目录。接入 [Engineer LLM Wiki](https://github.com/SwartzMss/engineer-llm-wiki) 产物时，指向其 wiki/ 子目录，不需要复制源码、Skill 或生产端管理记录。详见[目录接入规则](docs/directory-reader.md#接入示例)。
 
 ### 2. 安装依赖（首次运行）
