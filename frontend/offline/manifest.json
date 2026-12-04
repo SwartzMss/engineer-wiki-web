@@ -1,0 +1,15 @@
+{
+  "format_version": 1,
+  "package_lock_sha256": "8ed9b1324685d71b7136316ada0bb07d5d3eb07cf7142171c743b4f0264c6f9f",
+  "package_count": 222,
+  "platform_package_count": 6,
+  "supported_platforms": [
+    "linux-x64",
+    "windows-x64"
+  ],
+  "node_major": 22,
+  "npm_major": 10,
+  "archive": "npm-cache.tar.gz",
+  "archive_sha256": "13d99d2de18af1b8bd184d4408aa6bed64f9aee970fbfec39a881be5f95f97d6",
+  "archive_size_bytes": 30415625
+}
