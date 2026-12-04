@@ -190,6 +190,7 @@ def test_structured_knowledge_is_materialized_without_locators_and_bound_to_answ
     assert citation["claims"][0]["statement"] == "指标通过异步队列上报"
     assert citation["evidence_ids"] == ["ev.demo"]
     assert citation["evidence"][0]["source_name"] == "Demo Source"
+    assert citation["evidence"][0]["source_access_status"] == "accessible"
     assert citation["evidence"][0]["revision_status"] == "selected"
     assert "locator" not in json.dumps(citation, ensure_ascii=False)
     assert not host.views[0].exists()

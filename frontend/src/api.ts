@@ -137,6 +137,7 @@ export interface QueryEvidenceCitation {
   status: string;
   source_id: string;
   source_name?: string | null;
+  source_access_status?: string | null;
   revision_id: string;
   revision_status: string;
   excerpt?: string | null;

@@ -64,6 +64,7 @@ class EvidenceCitation(BaseModel):
     status: str
     source_id: str
     source_name: str | None = None
+    source_access_status: str | None = None
     revision_id: str
     revision_status: str
     excerpt: str | None = None
@@ -102,6 +103,10 @@ def bind_answer(raw: dict, snapshot: dict) -> QueryResult:
         evidence_by_id = {
             item["evidence_id"]: item for item in knowledge.get("evidence", [])
             if isinstance(item, dict) and isinstance(item.get("evidence_id"), str)
+        }
+        sources_by_id = {
+            item["source_id"]: item for item in knowledge.get("sources", [])
+            if isinstance(item, dict) and isinstance(item.get("source_id"), str)
         }
         if any(claim_id not in claims_by_id for claim_id in citation.claim_ids):
             raise ValueError("引用的 Claim 不属于该页面的固定快照")
@@ -143,6 +148,7 @@ def bind_answer(raw: dict, snapshot: dict) -> QueryResult:
                 status=item["status"],
                 source_id=item["source_id"],
                 source_name=item.get("source_name"),
+                source_access_status=sources_by_id.get(item["source_id"], {}).get("access_status"),
                 revision_id=item["revision_id"],
                 revision_status=item.get("revision_status", "unknown"),
                 excerpt=item.get("excerpt"),

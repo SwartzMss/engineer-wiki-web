@@ -222,7 +222,7 @@ test('Chat renders Markdown, retains history, cancels follow-up and rejects stal
   Object.assign(state.runs[0], {
     execution_status: 'completed', stage: 'completed', outcome: 'PASS',
     query_result: {
-      outcome: 'PASS', answer: '## 模块职责\\n\\n**初始化**', snapshot_id: original,
+      outcome: 'PASS', answer: '## 模块职责\n\n**初始化**', snapshot_id: original,
       citations: [{
         page_id: 'core',
         claim_ids: ['claim.core.startup'],
@@ -236,8 +236,9 @@ test('Chat renders Markdown, retains history, cancels follow-up and rejects stal
         }],
         evidence: [{
           evidence_id: 'ev.core.startup', evidence_type: 'implementation', status: 'valid',
-          source_id: 'source-core', source_name: 'Core Source', revision_id: 'abc123',
-          revision_status: 'selected', excerpt: 'startup.initialize() precedes service.start().',
+          source_id: 'source-core', source_name: 'Core Source', source_access_status: 'accessible',
+          revision_id: 'abc123', revision_status: 'selected',
+          excerpt: 'startup.initialize() precedes service.start().',
         }],
       }],
     },
@@ -246,6 +247,7 @@ test('Chat renders Markdown, retains history, cancels follow-up and rejects stal
   await expect(page.locator('.chat-knowledge-citation')).toContainText('claim.core.startup');
   await expect(page.locator('.chat-knowledge-citation')).toContainText('ev.core.startup');
   await expect(page.locator('.chat-knowledge-citation')).toContainText('Core Source');
+  await expect(page.locator('.chat-knowledge-citation')).toContainText('Source 可访问');
   await expect(page.locator('.chat-knowledge-citation')).toContainText('startup.initialize() precedes service.start().');
   await page.locator('.reader-query-citations').getByRole('button', { name: '核心模块' }).click();
   await expect(page.locator('.reader-article h1')).toHaveText('核心模块');

@@ -303,6 +303,9 @@ export default function QueryPanel({ knowledgeBaseId, snapshotId, pages, onNavig
                                   {' · '}{evidence.evidence_type}
                                   {' · Revision '}{evidence.revision_id}
                                   {' · '}{knowledgeStatusLabels[evidence.status] ?? evidence.status}
+                                  {evidence.source_access_status && (
+                                    ' · Source ' + (knowledgeStatusLabels[evidence.source_access_status] ?? evidence.source_access_status)
+                                  )}
                                   {' · '}{knowledgeStatusLabels[evidence.revision_status] ?? evidence.revision_status}
                                 </small>
                               </article>
