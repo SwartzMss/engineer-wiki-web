@@ -35,7 +35,15 @@ class KnowledgeBase(StrictModel):
 
 class KnowledgeBaseConfig(StrictModel):
     schema_version: Literal[1]
+    workspace_root: str = ".."
     knowledge_bases: list[KnowledgeBase]
+
+    @field_validator("workspace_root")
+    @classmethod
+    def validate_workspace_root(cls, value: str) -> str:
+        if not value or "\x00" in value:
+            raise ValueError("workspace_root 必须是非空目录路径")
+        return value
 
     @field_validator("schema_version", mode="before")
     @classmethod

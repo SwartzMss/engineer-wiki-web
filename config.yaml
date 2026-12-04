@@ -1,5 +1,10 @@
 schema_version: 1
+
+# 相对于 engineer-wiki-web 项目根目录；也可以填写绝对路径。
+workspace_root: ..
+
 knowledge_bases:
   - knowledge_base_id: demo
     display_name: 演示工程知识库
+    # 相对于 workspace_root。
     path: engineer-wiki-web/examples/wiki

@@ -8,15 +8,16 @@ from engineer_wiki_web.run_store import RunStore
 
 
 def test_full_launch_probes_before_starting_and_waits_for_its_own_worker(monkeypatch, tmp_path):
-    args = Namespace(
-        web_only=False, workspace=tmp_path,
-        api_port=18000, frontend_port=15173,
+    args = Namespace(web_only=False, frontend_port=15173)
+    settings = launch.Settings(
+        workspace_root=tmp_path.resolve(),
+        config_path=tmp_path / "config.yaml",
+        config_display_path="config.yaml",
     )
     events = []
     store = RunStore.for_workspace(tmp_path)
     store.announce_query_worker("unrelated-worker")
-    monkeypatch.setenv("ENGINEER_WIKI_WORKSPACE_ROOT", str(tmp_path))
-    monkeypatch.setenv("ENGINEER_WIKI_API_ORIGIN", "")
+    monkeypatch.setattr(launch.Settings, "from_project", classmethod(lambda cls: settings))
     monkeypatch.setattr(launch, "_find_trae", lambda: None)
     monkeypatch.setattr(launch.shutil, "which", lambda _: "node")
     monkeypatch.setattr(launch.Path, "is_file", lambda _: True)

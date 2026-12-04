@@ -303,7 +303,7 @@ def main():
         host = TraeAcpHost(args.timeout)
     except ValueError as error:
         parser.error(str(error))
-    settings = Settings.from_env()
+    settings = Settings.from_project()
     store = RunStore.for_workspace(settings.workspace_root)
     worker = QueryWorker(settings.workspace_root, store, host, args.worker_id or "acp-" + uuid.uuid4().hex, settings=settings)
     try:

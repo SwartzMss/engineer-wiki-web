@@ -47,7 +47,7 @@ def health() -> dict[str, str]:
 
 
 def _load_catalog():
-    settings = Settings.from_env()
+    settings = Settings.from_project()
     result = load_config(settings)
     if result.config is None:
         return settings, result, []
@@ -100,7 +100,7 @@ def get_knowledge_base(knowledge_base_id: str) -> dict:
 
 
 def _load_reader_knowledge_base(knowledge_base_id: str):
-    settings = Settings.from_env()
+    settings = Settings.from_project()
     result = load_config(settings)
     if result.config is None:
         raise HTTPException(
@@ -318,7 +318,7 @@ def create_chat(knowledge_base_id: str, request: ChatCreateRequest) -> dict:
 
 @app.get("/api/v1/chats/{chat_id}")
 def get_chat(chat_id: str, after_turn: int = Query(default=0, ge=0, le=100)) -> dict:
-    store = _load_run_store(Settings.from_env())
+    store = _load_run_store(Settings.from_project())
     try:
         store.interrupt_expired_leases()
         return {**store.get_chat(chat_id, after_turn=after_turn), "runner_available": store.query_worker_available()}
@@ -359,7 +359,7 @@ def create_run(request: RunCreateRequest) -> dict:
 
 @app.get("/api/v1/runs/{run_id}")
 def get_run(run_id: str) -> dict:
-    settings = Settings.from_env()
+    settings = Settings.from_project()
     store = _load_run_store(settings)
     try:
         store.interrupt_expired_leases()
@@ -379,7 +379,7 @@ def get_run_events(
     cursor: int = Query(0, ge=0),
     limit: int = Query(100, ge=1, le=500),
 ) -> dict:
-    settings = Settings.from_env()
+    settings = Settings.from_project()
     store = _load_run_store(settings)
     try:
         store.interrupt_expired_leases()
@@ -393,7 +393,7 @@ def get_run_events(
 
 @app.post("/api/v1/runs/{run_id}/cancel")
 def cancel_run(run_id: str) -> dict:
-    settings = Settings.from_env()
+    settings = Settings.from_project()
     store = _load_run_store(settings)
     try:
         store.interrupt_expired_leases()

@@ -20,30 +20,19 @@ Web 只消费知识，不负责生成、修改或发布知识。不依赖 Git、
 ```text
 engineering-wiki/
 ├── engineer-wiki-web/
-│   ├── config/
-│   │   ├── knowledge-bases.example.yaml
-│   │   └── knowledge-bases.yaml  # 本地配置
+│   ├── config.yaml              # 唯一配置文件
 │   └── examples/wiki/           # 仓库内自带的演示 Wiki
 └── knowledge/                   # 可选：自己的知识目录
 ```
 
-从 engineering-wiki/ 目录执行，复制配置示例即可读取内置演示 Wiki。
+直接编辑项目根目录的 `config.yaml`，无需复制模板或设置环境变量：
 
-Linux：
+- `workspace_root`：相对于项目根目录解析，也可以填写绝对路径；这是 Web 允许读取的工作区边界。
+- `knowledge_bases[].path`：相对于 `workspace_root`，填写 Wiki 的最终 Markdown 目录。
 
-```bash
-cp engineer-wiki-web/config/knowledge-bases.example.yaml engineer-wiki-web/config/knowledge-bases.yaml
-```
+默认配置即可读取内置演示 Wiki。接入 [Engineer LLM Wiki](https://github.com/SwartzMss/engineer-llm-wiki) 产物时，将 path 指向其 wiki/ 子目录，不需要复制源码、Skill 或生产端管理记录。详见[目录接入规则](docs/directory-reader.md#接入示例)。
 
-Windows PowerShell：
-
-```powershell
-Copy-Item engineer-wiki-web/config/knowledge-bases.example.yaml engineer-wiki-web/config/knowledge-bases.yaml
-```
-
-如果之前使用 `runtime/config/knowledge-bases.yaml`，将原文件移动到 `engineer-wiki-web/config/knowledge-bases.yaml` 即可迁移。
-
-编辑 `engineer-wiki-web/config/knowledge-bases.yaml`，将 path 改为自己的 Wiki 目录即可接入实际知识库。path 相对于授权工作区根目录。接入 [Engineer LLM Wiki](https://github.com/SwartzMss/engineer-llm-wiki) 产物时，指向其 wiki/ 子目录，不需要复制源码、Skill 或生产端管理记录。详见[目录接入规则](docs/directory-reader.md#接入示例)。
+如果之前使用旧版 runtime/config 或 config/knowledge-bases.yaml 配置，将其中的 `knowledge_bases` 内容合并到项目根目录的 `config.yaml`，并按实际目录结构设置 `workspace_root`。
 
 ### 2. 安装依赖（首次运行）
 
@@ -84,8 +73,8 @@ Windows PowerShell：
 启动器先用合成 Wiki 运行两轮 ACP 诊断，再启动 Web API、前端和问答 Worker。它在检测到该 Worker 的心跳后报告就绪。打开 [Web 工作台](http://127.0.0.1:5173)，在启动终端按 Ctrl+C 可停止。诊断未通过时命令退出并显示原因。
 
 - 仅浏览图谱时，传入 `--web-only`。此模式跳过 TRAE 诊断和 Worker。
-- 端口被占用时，可传入 `--api-port 18765` 或 `--frontend-port 15173`。
-- 工作区默认为 Web 仓库的父目录，可用 `--workspace` 或 `ENGINEER_WIKI_WORKSPACE_ROOT` 指定。知识库配置固定读取 Web 仓库内的 `config/knowledge-bases.yaml`，不需要配置文件路径环境变量。
+- API 固定监听 `127.0.0.1:8000`；前端默认监听 `127.0.0.1:5173`，前端端口冲突时可传入 `--frontend-port 15173`。
+- 工作区根目录及知识库路径统一在项目根目录的 `config.yaml` 中配置，不使用应用环境变量或 `--workspace` 覆盖。
 
 ## 运行边界与数据
 

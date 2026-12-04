@@ -20,17 +20,17 @@ def _setup(tmp_path):
     (root / "draft.md").write_text("---\ncontent_status: candidate\n---\nHidden", encoding="utf-8")
     (root / "_meta").mkdir()
     (root / "_meta" / "private.md").write_text("Hidden metadata", encoding="utf-8")
-    config = tmp_path / "config/knowledge-bases.yaml"
+    config = tmp_path / "config.yaml"
     config.parent.mkdir(parents=True)
-    config.write_text(json.dumps({"schema_version": 1, "knowledge_bases": [kb.model_dump()]}), encoding="utf-8")
+    config.write_text(json.dumps({"schema_version": 1, "workspace_root": ".", "knowledge_bases": [kb.model_dump()]}), encoding="utf-8")
     return kb, RunStore.for_workspace(tmp_path)
 
 
 def _worker(tmp_path, store, host, worker_id):
     settings = Settings(
         workspace_root=tmp_path.resolve(),
-        config_path=tmp_path / "config/knowledge-bases.yaml",
-        config_display_path="config/knowledge-bases.yaml",
+        config_path=tmp_path / "config.yaml",
+        config_display_path="config.yaml",
     )
     return QueryWorker(tmp_path, store, host, worker_id, settings=settings)
 
@@ -205,11 +205,11 @@ def test_session_persistence_failure_does_not_stop_worker(tmp_path):
 def test_queued_turn_revalidates_current_config(tmp_path, change):
     kb, store = _setup(tmp_path)
     run = _enqueue(store, kb)
-    config = tmp_path / "config/knowledge-bases.yaml"
+    config = tmp_path / "config.yaml"
     if change == "deleted":
-        config.write_text('{"schema_version":1,"knowledge_bases":[]}', encoding="utf-8")
+        config.write_text('{"schema_version":1,"workspace_root":".","knowledge_bases":[]}', encoding="utf-8")
     elif change == "moved":
-        config.write_text(json.dumps({"schema_version": 1, "knowledge_bases": [
+        config.write_text(json.dumps({"schema_version": 1, "workspace_root": ".", "knowledge_bases": [
             {**kb.model_dump(), "path": "knowledge/other"}]}), encoding="utf-8")
     else:
         config.write_text("invalid: [", encoding="utf-8")
@@ -222,7 +222,7 @@ def test_queued_turn_revalidates_current_config(tmp_path, change):
 def test_config_revoked_during_turn_does_not_publish_answer(tmp_path):
     kb, store = _setup(tmp_path)
     run = _enqueue(store, kb)
-    config = tmp_path / "config/knowledge-bases.yaml"
+    config = tmp_path / "config.yaml"
     host = Host(action=lambda: config.unlink())
     result = _worker(tmp_path, store, host, "worker").run_once()
     assert result["execution_status"] == "failed"

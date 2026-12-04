@@ -8,7 +8,6 @@ def _use_test_workspace(tmp_path, monkeypatch):
     import engineer_wiki_web.settings as settings_module
 
     monkeypatch.setattr(settings_module, "PROJECT_ROOT", tmp_path)
-    monkeypatch.setenv("ENGINEER_WIKI_WORKSPACE_ROOT", str(tmp_path))
 
 
 def test_health_endpoint():
@@ -29,13 +28,13 @@ def test_missing_config_does_not_crash(tmp_path, monkeypatch):
     assert response.status_code == 200
     assert body["config_status"] == "missing"
     assert body["knowledge_bases"] == []
-    assert "config/knowledge-bases.yaml" in body["config_file"]
+    assert "config.yaml" in body["config_file"]
 
 
 def test_invalid_config_is_reported_without_crashing(tmp_path, monkeypatch):
-    config_path = tmp_path / "config/knowledge-bases.yaml"
-    config_path.parent.mkdir(parents=True)
-    config_path.write_text("schema_version: 99\nknowledge_bases: []\n", encoding="utf-8")
+    config_path = tmp_path / "config.yaml"
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    config_path.write_text("schema_version: 99\nworkspace_root: .\nknowledge_bases: []\n", encoding="utf-8")
     _use_test_workspace(tmp_path, monkeypatch)
     client = TestClient(app)
 
@@ -53,12 +52,13 @@ def _write_search_config(tmp_path, monkeypatch):
 
     _use_test_workspace(tmp_path, monkeypatch)
 
-    config_path = tmp_path / "config/knowledge-bases.yaml"
+    config_path = tmp_path / "config.yaml"
     config_path.parent.mkdir(parents=True, exist_ok=True)
     config_path.write_text(
         yaml.safe_dump(
             {
                 "schema_version": 1,
+                "workspace_root": ".",
                 "knowledge_bases": [
                     {
                         "knowledge_base_id": "demo",
@@ -394,7 +394,7 @@ def test_idempotent_retry_uses_original_run_after_kb_config_changes(tmp_path, mo
     client = _prepare_run_api(tmp_path, monkeypatch)
     payload = _query_run_payload(client)
     first = client.post("/api/v1/runs", json=payload)
-    config_path = tmp_path / "config/knowledge-bases.yaml"
+    config_path = tmp_path / "config.yaml"
     config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
     config["knowledge_bases"][0]["display_name"] = "Renamed Wiki"
     config_path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")

@@ -1,18 +1,19 @@
 # 普通 Wiki 目录模式
 
-知识库配置固定放在 Web 仓库的 `config/knowledge-bases.yaml`，可从 `config/knowledge-bases.example.yaml` 复制。配置中的 `path` 仍相对于 `ENGINEER_WIKI_WORKSPACE_ROOT`，用于限定允许读取的目录范围。
+所有配置集中在 Web 仓库根目录的 `config.yaml`。其中 `workspace_root` 相对于项目根目录解析（也可使用绝对路径），用于限定允许读取的目录范围；每个知识库的 `path` 相对于该工作区根目录。
 
-知识库只需要三个字段（无需 Git、Skill、Registry 或 Source）：
+知识库只需要三个知识库字段（无需 Git、Skill、Registry 或 Source）：
 
 ```yaml
 schema_version: 1
+workspace_root: ..
 knowledge_bases:
   - knowledge_base_id: qnx
     display_name: QNX 知识库
     path: knowledge/qnx-wiki
 ```
 
-path 相对于 ENGINEER_WIKI_WORKSPACE_ROOT。若工程 Wiki 产物的 Markdown 位于仓库内的 wiki/ 子目录，可直接指定 knowledge/qnx-wiki/wiki。管理员负责选择允许用户读取的最终知识目录；目录模式不执行发布审核，不证明来源元数据有效，也不自动识别任意未标注的草稿。不要直接接入含有保密内容或未授权候选的生产工作区。index.md 原样保留以供导航，不解析生产端表格或过滤其中候选摘要；管理员应提供不含未授权摘要的最终索引。
+path 相对于配置文件中的 workspace_root。若工程 Wiki 产物的 Markdown 位于仓库内的 wiki/ 子目录，可直接指定 knowledge/qnx-wiki/wiki。管理员负责选择允许用户读取的最终知识目录；目录模式不执行发布审核，不证明来源元数据有效，也不自动识别任意未标注的草稿。不要直接接入含有保密内容或未授权候选的生产工作区。index.md 原样保留以供导航，不解析生产端表格或过滤其中候选摘要；管理员应提供不含未授权摘要的最终索引。
 
 ## 接入示例
 
@@ -32,6 +33,7 @@ knowledge/project-wiki/
 
 ```yaml
 schema_version: 1
+workspace_root: ..
 knowledge_bases:
   - knowledge_base_id: project
     display_name: 项目工程知识库

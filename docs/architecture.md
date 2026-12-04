@@ -39,7 +39,7 @@ flowchart LR
 
 | 路径 | 用途 |
 |---|---|
-| `config/knowledge-bases.yaml`（相对于 Web 仓库） | 知识库目录配置 |
+| `config.yaml`（Web 仓库根目录） | 工作区边界及知识库目录配置 |
 | `runtime/search-index/`（相对于授权工作区） | 可重建搜索索引 |
 | `runtime/state/runs.sqlite3`（相对于授权工作区） | Chat、轮次、状态、事件、回答 |
 | `runtime/state/chat-views/`（相对于授权工作区） | 每轮重建的受控查询视图，正常结束后清理 |
