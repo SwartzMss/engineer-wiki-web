@@ -56,7 +56,7 @@ npm --prefix frontend ci
 
 #### 内网离线安装前端 npm 依赖
 
-仓库中的 `frontend/offline/npm-cache.tar.gz` 是由当前 `frontend/package-lock.json` 生成的 npm 离线缓存，包含锁定的全部前端 npm 包及跨平台可选依赖。内网机器无需访问 npm registry：
+仓库中的 `frontend/offline/npm-cache.tar.gz` 是由当前 `frontend/package-lock.json` 生成的 npm 离线缓存，包含锁定的前端 npm 包，以及 Linux x64 / Windows x64 所需的可选原生依赖。其他操作系统或 CPU 架构不在当前离线包覆盖范围内。内网机器无需访问 npm registry：
 
 Linux / Windows（在仓库根目录执行）：
 
