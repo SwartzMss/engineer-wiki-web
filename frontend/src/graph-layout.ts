@@ -375,6 +375,13 @@ function createUnifiedEdgePath(
   hasReverse: boolean,
   relationType: string,
 ): string {
+  if (sourceId === targetId) {
+    const right = source.x + UNIFIED_GRAPH_NODE_WIDTH / 2 - 12;
+    return 'M ' + format(right) + ' ' + format(source.y - 18)
+      + ' C ' + format(right + 105) + ' ' + format(source.y - 105)
+      + ' ' + format(right + 105) + ' ' + format(source.y + 105)
+      + ' ' + format(right) + ' ' + format(source.y + 18);
+  }
   const dx = target.x - source.x;
   const dy = target.y - source.y;
   if (Math.abs(dx) < 20 && sourceId !== targetId) {
@@ -577,7 +584,7 @@ export function buildUnifiedGraphLayout(
     .map((edge) => {
       const source = positions.get(edge.source_id);
       const target = positions.get(edge.target_id);
-      const reverseExists = directedPairs.has(edge.target_id + '\\u0000' + edge.source_id);
+      const reverseExists = directedPairs.has(edge.target_id + '\u0000' + edge.source_id);
       return {
         id: edge.id,
         sourceId: edge.source_id,

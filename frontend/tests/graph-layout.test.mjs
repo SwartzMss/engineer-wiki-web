@@ -151,3 +151,41 @@ testRunner('produces deterministic finite positions for a mixed knowledge graph'
     assert.ok(Number.isFinite(point.y));
   }
 });
+
+
+
+testRunner('renders self-referential page links as visible loops in the unified graph', () => {
+  const nodes = [
+    { id: 'page:self', node_type: 'page', label: 'Self', subtitle: 'page' },
+  ];
+  const edges = [
+    { id: 'self', source_id: 'page:self', target_id: 'page:self', relation_type: 'page_link', label: '本页' },
+  ];
+  const layout = buildUnifiedGraphLayout(nodes, edges, 'page:self');
+
+  assert.ok(layout);
+  assert.equal(layout.edges.length, 1);
+  assert.match(layout.edges[0].path, / C /);
+  assert.equal(/NaN|Infinity/.test(layout.edges[0].path), false);
+});
+
+
+
+testRunner('separates reciprocal knowledge graph relations into distinct curves', () => {
+  const nodes = [
+    { id: 'page:a', node_type: 'page', label: 'A', subtitle: 'page' },
+    { id: 'page:b', node_type: 'page', label: 'B', subtitle: 'page' },
+  ];
+  const edges = [
+    { id: 'forward', source_id: 'page:a', target_id: 'page:b', relation_type: 'page_link', label: 'A to B' },
+    { id: 'reverse', source_id: 'page:b', target_id: 'page:a', relation_type: 'page_link', label: 'B to A' },
+  ];
+  const layout = buildUnifiedGraphLayout(nodes, edges, 'page:a');
+
+  assert.ok(layout);
+  const forward = layout.edges.find((edge) => edge.sourceId === 'page:a');
+  const reverse = layout.edges.find((edge) => edge.sourceId === 'page:b');
+  assert.ok(forward);
+  assert.ok(reverse);
+  assert.notEqual(forward.path, reverse.path);
+});
