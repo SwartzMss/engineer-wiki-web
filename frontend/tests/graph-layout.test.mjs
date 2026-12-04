@@ -29,6 +29,15 @@ testRunner('aggregates repeated page links without changing the underlying link 
   assert.equal(layout.linkCount, 4);
   assert.equal(layout.edges.length, 3);
   assert.equal(layout.edges.find((edge) => edge.sourcePageId === 'overview')?.count, 2);
+  const forwardPath = layout.edges.find((edge) =>
+    edge.sourcePageId === 'overview' && edge.targetPageId === 'core')?.path;
+  const reversePath = layout.edges.find((edge) =>
+    edge.sourcePageId === 'core' && edge.targetPageId === 'overview')?.path;
+  assert.ok(forwardPath);
+  assert.ok(reversePath);
+  const forwardControlY = Number(forwardPath.match(/ Q [-\d.]+ ([-\d.]+)/)?.[1]);
+  const reverseControlY = Number(reversePath.match(/ Q [-\d.]+ ([-\d.]+)/)?.[1]);
+  assert.notEqual(forwardControlY, reverseControlY);
   assert.deepEqual(layout.metrics.get('core'), {
     incomingLinks: 2,
     outgoingLinks: 2,
