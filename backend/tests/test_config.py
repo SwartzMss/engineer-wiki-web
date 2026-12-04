@@ -85,3 +85,17 @@ def test_settings_do_not_accept_duplicate_workspace_root(tmp_path: Path, monkeyp
     settings = Settings.from_project()
 
     assert settings.workspace_root == tmp_path.parent.resolve()
+
+
+def test_config_rejects_workspace_root_changed_after_settings_load(tmp_path: Path):
+    path = tmp_path / "config.yaml"
+    path.write_text(
+        "schema_version: 1\\nworkspace_root: other\\nknowledge_bases: []\\n",
+        encoding="utf-8",
+    )
+
+    result = load_config(_settings(tmp_path, path))
+
+    assert result.status == "invalid"
+    assert result.config is None
+    assert any("workspace_root" in error for error in result.errors)
