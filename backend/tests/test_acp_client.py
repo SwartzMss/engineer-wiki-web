@@ -39,18 +39,36 @@ for line in sys.stdin:
     elif method == "session/prompt":
         if mode == "timeout":
             time.sleep(60)
-        elif mode == "permission":
+        elif mode in {"permission-reject", "permission-reject-always", "permission-cancel"}:
+            options = [{"optionId": "allow", "name": "Allow", "kind": "allow_once"}]
+            expected_outcome = {"outcome": "cancelled"}
+            if mode == "permission-reject":
+                options.extend([
+                    {"optionId": "reject-always", "name": "Reject always", "kind": "reject_always"},
+                    {"optionId": "reject-once", "name": "Reject once", "kind": "reject_once"},
+                ])
+                expected_outcome = {"outcome": "selected", "optionId": "reject-once"}
+            elif mode == "permission-reject-always":
+                options.append({
+                    "optionId": "reject-always",
+                    "name": "Reject always",
+                    "kind": "reject_always",
+                })
+                expected_outcome = {"outcome": "selected", "optionId": "reject-always"}
             send({"id": 10000, "method": "session/request_permission", "params": {
                 "sessionId": "test-session", "toolCall": {"toolCallId": "t1", "title": "Write"},
-                "options": [{"optionId": "allow", "name": "Allow", "kind": "allow_once"}]
+                "options": options
             }})
             reply = json.loads(sys.stdin.readline())
-            if reply.get("result", {}).get("outcome", {}).get("outcome") != "cancelled":
+            if reply.get("result", {}).get("outcome", {}) != expected_outcome:
                 sys.exit(3)
         sid = "other-session" if mode == "wrong-session" else "test-session"
         update(sid, '{"outcome":"BLOCKED",')
         update(sid, '"answer":"test","citations":[]}')
-        send({"id": msg["id"], "result": {"stopReason": "max_tokens" if mode == "truncated" else "end_turn"}})
+        stop_reason = "cancelled" if mode == "permission-cancel" else (
+            "max_tokens" if mode == "truncated" else "end_turn"
+        )
+        send({"id": msg["id"], "result": {"stopReason": stop_reason}})
 if mode == "nonzero-close":
     sys.exit(2)
 '''
@@ -69,8 +87,21 @@ def test_acp_handshake_and_message_chunks(tmp_path):
     assert _run(tmp_path, "ok") == ('{"outcome":"BLOCKED","answer":"test","citations":[]}', "test-session")
 
 
-@pytest.mark.parametrize("mode", ["permission", "wrong-session", "truncated"])
-def test_acp_rejects_permission_and_invalid_turns(tmp_path, mode):
+@pytest.mark.parametrize("mode", ["permission-reject", "permission-reject-always"])
+def test_acp_rejects_permission_and_keeps_completed_turn(tmp_path, mode):
+    assert _run(tmp_path, mode) == (
+        '{"outcome":"BLOCKED","answer":"test","citations":[]}',
+        "test-session",
+    )
+
+
+def test_acp_falls_back_to_cancelled_when_no_reject_option_exists(tmp_path):
+    with pytest.raises(RuntimeError):
+        _run(tmp_path, "permission-cancel")
+
+
+@pytest.mark.parametrize("mode", ["wrong-session", "truncated"])
+def test_acp_rejects_invalid_turns(tmp_path, mode):
     with pytest.raises(RuntimeError):
         _run(tmp_path, mode)
 
