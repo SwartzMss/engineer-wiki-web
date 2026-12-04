@@ -1,6 +1,6 @@
 # Search 与 Graph
 
-Search / Graph 共用 Reader 的统一 Wiki 快照，支持 unreviewed 状态，详见 [Reader](directory-reader.md)。Search 检索 Markdown 标题 / 正文及已校验的 Claim / Evidence；Graph 目前仍只展示 Markdown 页面链接，不把 Claim / Evidence 关系混入页面关系图。
+Search / Graph 共用 Reader 的统一 Wiki 快照，支持 unreviewed 状态，详见 [Reader](directory-reader.md)。Search 检索 Markdown 标题 / 正文及已校验的 Claim / Evidence；Graph 联合展示 Markdown 页面链接与 Reader 已校验的 Page、Claim、Evidence、Revision、Source 关系。
 
 Search 和 Graph 均通过 `load_snapshot_data` 获取 Reader 可见页面。它们不独立扫描工作区、不读取候选、原始 Source 或重新实现发布验证。
 
@@ -42,12 +42,15 @@ Search 和 Graph 均通过 `load_snapshot_data` 获取 Reader 可见页面。它
 
 ## Graph
 
-实现：`graph.py`。使用 markdown-it-py CommonMark AST 解析 inline / reference link，不启用原始 HTML。
+实现：`graph.py`。Markdown 页面链接使用 markdown-it-py CommonMark AST 解析 inline / reference link，不启用原始 HTML；结构化关系只从 Reader 已校验的 `page_details[].knowledge` 构建。
 
-- 节点为可见 Wiki 页面，边为页面之间真实存在的 Markdown 链接，可包含锚点。
+- 页面节点来自当前可见 Wiki 页面；页面链接边只表示 Markdown 中真实存在的链接，可包含锚点。
+- 结构化节点包括 Claim、Evidence、Revision 和 Source；关系包括 Page → Claim / Evidence / Revision / Source、Claim → Evidence（supports / contradicts / qualifies）、Evidence → Revision、Revision → Source。共享 Claim、Evidence、Revision 和 Source 按稳定 ID 去重。
 - 外部 URL、图片、隐藏页面、断链和无法安全解析的路径不生成边；异常内部链接返回 warning。
 - 支持入链、出链和双向有界遍历。无中心节点时按 page_id 稳定选取节点；只返回两端均可见于结果集的边。
-- 不推断代码调用、依赖或其他语义关系。节点、链接和边均有数量上限；截断通过 truncated 和 warnings 提示。
+- API 的 `page_id` / `direction` / `depth` 控制 Markdown 页面链接的邻接页面选择；结构化知识关系随选中页面集合构建，不把 Claim / Evidence 的引用链误当成 Markdown 页面遍历深度。
+- 不从 Markdown 文本推断代码调用、依赖或其他语义关系；只展示 Reader 校验通过的映射和引用。Locator payload、Manifest reference 和 Adapter 私有元数据不进入图谱响应。
+- 结构化节点与关系有独立数量上限；无结构化元数据时退化为原有 Markdown 页面链接图，partial / invalid 状态只展示有效记录并提供警告。截断通过 truncated 和 warnings 提示。
 
 ### HTTP API
 
@@ -61,20 +64,20 @@ Search 和 Graph 均通过 `load_snapshot_data` 获取 Reader 可见页面。它
 | limit | 默认 100，范围 1～200 |
 | snapshot_id | 可选，绑定当前快照 |
 
-响应包含 knowledge_base_id、snapshot_id、nodes、edges、warnings、truncated。
+响应保留原有 `nodes` / `edges`（Markdown 页面节点与链接），并增加 `knowledge_graph`：包含元数据状态、统计、Claim / Evidence / Revision / Source 节点、语义关系边、元数据警告和独立截断状态。
 
-node：page_id、title、page_type、content_status。edge：source_page_id、target_page_id、link_text、target_path、anchor。点击节点使用 Reader 页面接口导航。
+页面 node：page_id、title、page_type、content_status、path。页面 edge：source_page_id、target_page_id、link_text、target_path、anchor。`knowledge_graph.nodes` 使用 `id`、`node_type`、`label`、`subtitle`、`status` 和相应结构化字段；`knowledge_graph.edges` 使用 `source_id`、`target_id`、`relation_type`、`label`。页面节点点击后打开 Reader 正文；Claim / Evidence / Revision / Source 节点点击后展示详情。
 
 
 ### 图谱交互
 
-前端在原有「页面关系图」入口使用确定性力导向布局：关联页面自然聚集，选中的页面置于画布中心。相同起点和终点之间的多条 Markdown 链接在画布中合并为一条有向关系边，边宽和悬停提示保留链接数量及部分链接文本；API 返回的原始边不合并，也不丢失锚点信息。
+前端在现有知识图谱入口使用确定性力导向布局，将页面、观点、证据、版本和来源放在同一张图中；不新增独立图谱页面。节点按类型区分，关系边按语义区分颜色和样式。
 
-- 节点展示页面标题、页面类型、内容状态，以及入链 / 出链数量。
-- 选中页面后突出显示其直接关联节点和关系边，弱化无关节点；关闭正文后仍保留当前图谱焦点。
-- 可按页面类型筛选节点；筛选仅影响画布，不改变 Wiki、搜索结果或底层快照。
-- 图谱统计区分别展示当前显示的页面数、去重后的有向页面关系数和原始 Markdown 链接数。
-- 图谱只呈现来源中明确存在的 Markdown 页面链接，不推断 Claim、Evidence、代码调用或运行时依赖。
+- 统计区展示当前画布中的页面、Claim、Evidence、Revision、Source 和关系数量。
+- 页面节点点击后打开 Markdown 正文；Claim、Evidence、Revision、Source 节点点击后在图下方展示状态、范围、摘录或来源版本详情。
+- 选中节点后高亮其直接关联节点和边，弱化无关节点；页面类型筛选只影响画布，不改变 Wiki、搜索结果或底层快照。
+- Markdown 页面之间的重复链接在画布中合并为一条边，悬停提示保留链接数量和部分链接文本；API 仍返回原始链接及锚点。
+- 普通 Markdown Wiki 仍展示页面链接图；缺少结构化元数据时不虚构 Claim / Evidence 节点。
 
 ## 错误与验证
 

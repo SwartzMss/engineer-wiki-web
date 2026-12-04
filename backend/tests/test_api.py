@@ -215,6 +215,8 @@ def test_graph_endpoint_returns_reader_snapshot_relationships(tmp_path, monkeypa
     assert response.status_code == 200
     body = response.json()
     assert body["snapshot_id"] == "snapshot-current"
+    assert body["knowledge_graph"]["status"] == "not_present"
+    assert body["knowledge_graph"]["nodes"] == []
     assert [node["page_id"] for node in body["nodes"]] == [
         "runtime.power",
         "runtime.startup",
@@ -489,3 +491,70 @@ def test_search_endpoint_returns_structured_knowledge_matches(tmp_path, monkeypa
     assert result["matched_fields"] == ["claim"]
     assert result["knowledge_matches"]["claims"][0]["claim_id"] == "claim.telemetry.queue"
     assert result["knowledge_matches"]["evidence"] == []
+
+
+
+def test_graph_endpoint_returns_structured_claim_evidence_and_source_nodes(tmp_path, monkeypatch):
+    import engineer_wiki_web.main as main_module
+
+    _write_search_config(tmp_path, monkeypatch)
+    snapshot = _graph_snapshot()
+    page = snapshot["page_details"]["runtime.startup"]
+    revision_id = "b" * 40
+    page["knowledge"] = {
+        "claims": [{
+            "claim_id": "claim.startup.order",
+            "statement": "先初始化配置，再启动服务。",
+            "scope_type": "process",
+            "scope_id": "startup",
+            "status": "verified",
+            "evidence_integrity": "complete",
+            "evidence_refs": [{"evidence_id": "ev.startup", "relation": "supports"}],
+        }],
+        "evidence": [{
+            "evidence_id": "ev.startup",
+            "source_id": "source.repo",
+            "source_name": "工程源码",
+            "revision_id": revision_id,
+            "revision_status": "selected",
+            "evidence_type": "implementation",
+            "status": "valid",
+            "excerpt": "initialize_config(); start_service();",
+            "locator": {"type": "git.line_range", "value": {"path": "src/startup.cpp"}},
+        }],
+        "sources": [{
+            "source_id": "source.repo",
+            "name": "工程源码",
+            "adapter": "git",
+            "access_status": "accessible",
+        }],
+        "source_revisions": [{"source_id": "source.repo", "revision_id": revision_id}],
+    }
+    snapshot["knowledge_summary"] = {
+        "status": "complete",
+        "source_count": 1,
+        "claim_count": 1,
+        "evidence_count": 1,
+        "mapped_page_count": 1,
+        "warning_count": 0,
+    }
+    snapshot["knowledge_warnings"] = []
+    monkeypatch.setattr(main_module, "load_snapshot_data", lambda knowledge_base, workspace_root: snapshot)
+
+    response = TestClient(app).get(
+        "/api/v1/knowledge-bases/demo/graph",
+        params={"snapshot_id": "snapshot-current"},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    graph = body["knowledge_graph"]
+    assert graph["status"] == "complete"
+    assert {node["node_type"] for node in graph["nodes"]} == {
+        "claim", "evidence", "revision", "source",
+    }
+    assert {edge["relation_type"] for edge in graph["edges"]} >= {
+        "has_claim", "has_evidence", "supports", "from_revision",
+        "belongs_to_source", "references_source", "references_revision",
+    }
+    assert "locator" not in str(graph)

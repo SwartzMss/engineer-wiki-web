@@ -176,6 +176,66 @@ export interface GraphNode {
   title: string;
   page_type: string;
   content_status: 'accepted' | 'stale' | 'unreviewed';
+  path?: string;
+}
+
+export type GraphKnowledgeNodeType = 'claim' | 'evidence' | 'revision' | 'source';
+
+export interface GraphKnowledgeNode {
+  id: string;
+  node_type: GraphKnowledgeNodeType;
+  label: string;
+  subtitle: string;
+  status: string;
+  claim_id?: string;
+  statement?: string;
+  scope_type?: string;
+  scope_id?: string;
+  evidence_integrity?: 'complete' | 'incomplete' | string;
+  reasoning?: string;
+  limitations?: string;
+  assumptions?: string[];
+  evidence_id?: string;
+  evidence_type?: string;
+  excerpt?: string;
+  source_id?: string;
+  source_name?: string;
+  revision_id?: string;
+  revision_status?: string;
+  adapter?: string;
+  access_status?: string;
+}
+
+export interface GraphKnowledgeEdge {
+  id: string;
+  source_id: string;
+  target_id: string;
+  relation_type: string;
+  label: string;
+}
+
+export interface GraphKnowledgeSummary {
+  status: 'not_present' | 'complete' | 'partial' | 'invalid';
+  source_count: number;
+  claim_count: number;
+  evidence_count: number;
+  mapped_page_count: number;
+  warning_count: number;
+  visible_page_count: number;
+  visible_claim_count: number;
+  visible_evidence_count: number;
+  visible_revision_count: number;
+  visible_source_count: number;
+  relation_count: number;
+}
+
+export interface GraphKnowledgeGraph {
+  status: 'not_present' | 'complete' | 'partial' | 'invalid';
+  summary: GraphKnowledgeSummary;
+  nodes: GraphKnowledgeNode[];
+  edges: GraphKnowledgeEdge[];
+  warnings: Array<{ path: string; message: string }>;
+  truncated: boolean;
 }
 
 export interface GraphEdge {
@@ -199,6 +259,7 @@ export interface GraphResponse {
   edges: GraphEdge[];
   warnings: GraphWarning[];
   truncated: boolean;
+  knowledge_graph: GraphKnowledgeGraph;
 }
 
 export interface GraphRequest {

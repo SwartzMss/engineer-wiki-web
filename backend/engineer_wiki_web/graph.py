@@ -264,6 +264,317 @@ def _build_links(snapshot: dict[str, Any]) -> tuple[list[dict[str, Any]], list[d
     return edges, warnings, truncated
 
 
+
+_MAX_KNOWLEDGE_GRAPH_NODES = 600
+_MAX_KNOWLEDGE_GRAPH_EDGES = 2500
+_KNOWLEDGE_NODE_LIMITS = {"claim": 200, "evidence": 250, "revision": 100, "source": 50}
+_KNOWLEDGE_RELATION_LABELS = {
+    "supports": "支持",
+    "contradicts": "反驳",
+    "qualifies": "限定",
+}
+
+
+def _knowledge_node_id(kind: str, value: str, secondary: str | None = None) -> str:
+    encoded = quote(value, safe="")
+    if secondary is not None:
+        return f"{kind}:{encoded}:{quote(secondary, safe='')}"
+    return f"{kind}:{encoded}"
+
+
+def _graph_text(value: Any, limit: int = 2000) -> str:
+    if not isinstance(value, str):
+        return ""
+    return value.strip()[:limit]
+
+
+def _build_knowledge_graph(
+    snapshot: dict[str, Any],
+    selected_page_ids: list[str],
+) -> dict[str, Any]:
+    pages = snapshot["page_details"]
+    nodes_by_id: dict[str, dict[str, Any]] = {}
+    edges_by_id: dict[str, dict[str, Any]] = {}
+    source_details: dict[str, dict[str, Any]] = {}
+    revision_details: dict[tuple[str, str], dict[str, Any]] = {}
+    page_ids_with_knowledge: set[str] = set()
+
+    def add_node(node: dict[str, Any]) -> None:
+        nodes_by_id.setdefault(node["id"], node)
+
+    def add_edge(source_id: str, target_id: str, relation_type: str, label: str) -> None:
+        edge_id = f"{source_id}|{relation_type}|{target_id}"
+        edges_by_id.setdefault(edge_id, {
+            "id": edge_id,
+            "source_id": source_id,
+            "target_id": target_id,
+            "relation_type": relation_type,
+            "label": label,
+        })
+
+    def add_source(source_id: str, source: dict[str, Any] | None = None) -> str:
+        source = source if isinstance(source, dict) else {}
+        current = source_details.setdefault(source_id, {
+            "name": _graph_text(source.get("name"), 512) or source_id,
+            "adapter": _graph_text(source.get("adapter"), 128),
+            "access_status": _graph_text(source.get("access_status"), 32) or "unknown",
+        })
+        incoming_name = _graph_text(source.get("name"), 512)
+        incoming_adapter = _graph_text(source.get("adapter"), 128)
+        incoming_access = _graph_text(source.get("access_status"), 32)
+        if incoming_name and current["name"] == source_id:
+            current["name"] = incoming_name
+        if incoming_adapter and not current["adapter"]:
+            current["adapter"] = incoming_adapter
+        if incoming_access and current["access_status"] == "unknown":
+            current["access_status"] = incoming_access
+        node_id = _knowledge_node_id("source", source_id)
+        nodes_by_id[node_id] = {
+            "id": node_id,
+            "node_type": "source",
+            "label": current["name"],
+            "subtitle": source_id,
+            "status": current["access_status"],
+            "source_id": source_id,
+            "adapter": current["adapter"],
+            "access_status": current["access_status"],
+        }
+        return node_id
+
+    def add_revision(
+        source_id: str,
+        revision_id: str,
+        revision_status: str = "unknown",
+    ) -> str:
+        key = (source_id, revision_id)
+        current = revision_details.setdefault(key, {
+            "revision_status": revision_status or "unknown",
+        })
+        if current["revision_status"] == "unknown" and revision_status:
+            current["revision_status"] = revision_status
+        node_id = _knowledge_node_id("revision", source_id, revision_id)
+        nodes_by_id[node_id] = {
+            "id": node_id,
+            "node_type": "revision",
+            "label": revision_id,
+            "subtitle": f"{source_id} · {current['revision_status']}",
+            "status": current["revision_status"],
+            "source_id": source_id,
+            "revision_id": revision_id,
+            "revision_status": current["revision_status"],
+        }
+        return node_id
+
+    for page_id in selected_page_ids:
+        page = pages[page_id]
+        knowledge = page.get("knowledge")
+        if not isinstance(knowledge, dict):
+            continue
+
+        page_ids_with_knowledge.add(page_id)
+        page_node_id = _knowledge_node_id("page", page_id)
+        source_map: dict[str, dict[str, Any]] = {}
+        for source in knowledge.get("sources", []) if isinstance(knowledge.get("sources"), list) else []:
+            if not isinstance(source, dict):
+                continue
+            source_id = source.get("source_id")
+            if not isinstance(source_id, str) or not source_id:
+                continue
+            source_map[source_id] = source
+            source_node_id = add_source(source_id, source)
+            add_edge(page_node_id, source_node_id, "references_source", "引用来源")
+
+        evidence_records = [
+            item for item in knowledge.get("evidence", [])
+            if isinstance(item, dict)
+        ] if isinstance(knowledge.get("evidence"), list) else []
+        evidence_by_id = {
+            item["evidence_id"]: item
+            for item in evidence_records
+            if isinstance(item.get("evidence_id"), str) and item["evidence_id"]
+        }
+
+        for revision in knowledge.get("source_revisions", []) if isinstance(knowledge.get("source_revisions"), list) else []:
+            if not isinstance(revision, dict):
+                continue
+            source_id = revision.get("source_id")
+            revision_id = revision.get("revision_id")
+            if not isinstance(source_id, str) or not source_id or not isinstance(revision_id, str) or not revision_id:
+                continue
+            revision_status = _graph_text(revision.get("revision_status"), 32)
+            if not revision_status:
+                revision_status = next((
+                    item.get("revision_status", "unknown")
+                    for item in evidence_records
+                    if item.get("source_id") == source_id and item.get("revision_id") == revision_id
+                ), "unknown")
+            revision_node_id = add_revision(source_id, revision_id, revision_status)
+            source_node_id = add_source(source_id, source_map.get(source_id))
+            add_edge(page_node_id, revision_node_id, "references_revision", "引用版本")
+            add_edge(revision_node_id, source_node_id, "belongs_to_source", "属于来源")
+
+        claims = [
+            item for item in knowledge.get("claims", [])
+            if isinstance(item, dict)
+        ] if isinstance(knowledge.get("claims"), list) else []
+        for claim in claims:
+            claim_id = claim.get("claim_id")
+            statement = _graph_text(claim.get("statement"), 3000)
+            if not isinstance(claim_id, str) or not claim_id or not statement:
+                continue
+            claim_node_id = _knowledge_node_id("claim", claim_id)
+            add_node({
+                "id": claim_node_id,
+                "node_type": "claim",
+                "label": statement[:100],
+                "subtitle": claim_id,
+                "status": _graph_text(claim.get("status"), 32) or "unknown",
+                "claim_id": claim_id,
+                "statement": statement,
+                "scope_type": _graph_text(claim.get("scope_type"), 128),
+                "scope_id": _graph_text(claim.get("scope_id"), 512),
+                "evidence_integrity": _graph_text(claim.get("evidence_integrity"), 32) or "complete",
+                "reasoning": _graph_text(claim.get("reasoning"), 2000),
+                "limitations": _graph_text(claim.get("limitations"), 2000),
+                "assumptions": [
+                    _graph_text(value, 500)
+                    for value in claim.get("assumptions", [])[:20]
+                    if isinstance(value, str) and value.strip()
+                ] if isinstance(claim.get("assumptions"), list) else [],
+            })
+            add_edge(page_node_id, claim_node_id, "has_claim", "包含观点")
+
+        for evidence in evidence_records:
+            evidence_id = evidence.get("evidence_id")
+            source_id = evidence.get("source_id")
+            revision_id = evidence.get("revision_id")
+            if (
+                not isinstance(evidence_id, str) or not evidence_id
+                or not isinstance(source_id, str) or not source_id
+                or not isinstance(revision_id, str) or not revision_id
+            ):
+                continue
+            evidence_node_id = _knowledge_node_id("evidence", evidence_id)
+            source_name = _graph_text(evidence.get("source_name"), 512) or source_id
+            excerpt = _graph_text(evidence.get("excerpt"), 1200)
+            evidence_type = _graph_text(evidence.get("evidence_type"), 128)
+            evidence_status = _graph_text(evidence.get("status"), 32) or "unknown"
+            revision_status = _graph_text(evidence.get("revision_status"), 32) or "unknown"
+            add_node({
+                "id": evidence_node_id,
+                "node_type": "evidence",
+                "label": excerpt[:100] if excerpt else evidence_id,
+                "subtitle": f"{evidence_type} · {evidence_id}",
+                "status": evidence_status,
+                "evidence_id": evidence_id,
+                "evidence_type": evidence_type,
+                "source_id": source_id,
+                "source_name": source_name,
+                "revision_id": revision_id,
+                "revision_status": revision_status,
+                "excerpt": excerpt,
+            })
+            add_edge(page_node_id, evidence_node_id, "has_evidence", "关联证据")
+            revision_node_id = add_revision(source_id, revision_id, revision_status)
+            source_node_id = add_source(source_id, source_map.get(source_id) or {
+                "name": source_name,
+            })
+            add_edge(evidence_node_id, revision_node_id, "from_revision", "来自版本")
+            add_edge(revision_node_id, source_node_id, "belongs_to_source", "属于来源")
+
+        for claim in claims:
+            claim_id = claim.get("claim_id")
+            if not isinstance(claim_id, str) or not claim_id:
+                continue
+            claim_node_id = _knowledge_node_id("claim", claim_id)
+            if claim_node_id not in nodes_by_id:
+                continue
+            refs = claim.get("evidence_refs")
+            for ref in refs if isinstance(refs, list) else []:
+                if not isinstance(ref, dict):
+                    continue
+                evidence_id = ref.get("evidence_id")
+                relation = ref.get("relation")
+                if (
+                    not isinstance(evidence_id, str) or evidence_id not in evidence_by_id
+                    or relation not in _KNOWLEDGE_RELATION_LABELS
+                ):
+                    continue
+                evidence_node_id = _knowledge_node_id("evidence", evidence_id)
+                if evidence_node_id in nodes_by_id:
+                    add_edge(
+                        claim_node_id,
+                        evidence_node_id,
+                        relation,
+                        _KNOWLEDGE_RELATION_LABELS[relation],
+                    )
+
+    limits = _KNOWLEDGE_NODE_LIMITS
+    kept_nodes: list[dict[str, Any]] = []
+    node_truncated = False
+    for node_type in ("claim", "evidence", "revision", "source"):
+        candidates = sorted(
+            (node for node in nodes_by_id.values() if node["node_type"] == node_type),
+            key=lambda node: node["id"],
+        )
+        kept_nodes.extend(candidates[:limits[node_type]])
+        if len(candidates) > limits[node_type]:
+            node_truncated = True
+    kept_ids = {node["id"] for node in kept_nodes}
+    page_node_ids = {
+        _knowledge_node_id("page", page_id)
+        for page_id in page_ids_with_knowledge
+    }
+    valid_endpoint_ids = kept_ids | page_node_ids
+    candidate_edges = sorted(
+        (
+            edge for edge in edges_by_id.values()
+            if edge["source_id"] in valid_endpoint_ids and edge["target_id"] in valid_endpoint_ids
+        ),
+        key=lambda edge: (edge["source_id"], edge["target_id"], edge["relation_type"]),
+    )
+    edge_truncated = len(candidate_edges) > _MAX_KNOWLEDGE_GRAPH_EDGES
+    kept_edges = candidate_edges[:_MAX_KNOWLEDGE_GRAPH_EDGES]
+    truncated = node_truncated or edge_truncated
+    warnings = snapshot.get("knowledge_warnings", [])
+    warnings = [
+        {"path": _graph_text(item.get("path"), 2048), "message": _graph_text(item.get("message"), 1000)}
+        for item in warnings[:100]
+        if isinstance(item, dict)
+    ] if isinstance(warnings, list) else []
+    if truncated:
+        warnings.append({
+            "path": "_meta",
+            "message": "知识关系图达到节点或关系数量上限，部分结构化关系未返回",
+        })
+
+    metadata_summary = snapshot.get("knowledge_summary")
+    if not isinstance(metadata_summary, dict):
+        metadata_summary = {}
+    summary = {
+        "status": metadata_summary.get("status", "not_present"),
+        "source_count": metadata_summary.get("source_count", 0),
+        "claim_count": metadata_summary.get("claim_count", 0),
+        "evidence_count": metadata_summary.get("evidence_count", 0),
+        "mapped_page_count": metadata_summary.get("mapped_page_count", 0),
+        "warning_count": metadata_summary.get("warning_count", len(warnings)),
+        "visible_page_count": len(page_ids_with_knowledge),
+        "visible_claim_count": sum(node["node_type"] == "claim" for node in kept_nodes),
+        "visible_evidence_count": sum(node["node_type"] == "evidence" for node in kept_nodes),
+        "visible_revision_count": sum(node["node_type"] == "revision" for node in kept_nodes),
+        "visible_source_count": sum(node["node_type"] == "source" for node in kept_nodes),
+        "relation_count": len(kept_edges),
+    }
+    return {
+        "status": summary["status"],
+        "summary": summary,
+        "nodes": kept_nodes,
+        "edges": kept_edges,
+        "warnings": warnings,
+        "truncated": truncated,
+    }
+
+
 def build_graph(
     knowledge_base: KnowledgeBase,
     snapshot: dict[str, Any],
@@ -333,6 +644,7 @@ def build_graph(
             "title": pages[current_id]["title"],
             "page_type": pages[current_id]["page_type"],
             "content_status": pages[current_id]["content_status"],
+            "path": pages[current_id]["path"],
         }
         for current_id in selected_ids
     ]
@@ -375,4 +687,5 @@ def build_graph(
         "edges": edges,
         "warnings": warnings,
         "truncated": truncated,
+        "knowledge_graph": _build_knowledge_graph(snapshot, selected_ids),
     }
