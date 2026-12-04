@@ -49,7 +49,7 @@ const nodeMajor = Number(process.versions.node.split(".")[0]);
 const npmCommand = process.platform === "win32" ? "npm.cmd" : "npm";
 const npmMajor = Number(commandOutput(npmCommand, ["--version"]).split(".")[0]);
 
-if (manifest.package_lock_sha256 !== sha256(lockBytes)) {
+if (manifest.package_lock_sha256 !== sha256(lockBytes.toString("utf8").replace(/\r\n/g, "\n"))) {
   throw new Error(
     "离线 npm 包与当前 package-lock.json 不匹配。请在可联网环境运行 node scripts/create-offline-cache.mjs，并同步提交 frontend/offline/。",
   );
