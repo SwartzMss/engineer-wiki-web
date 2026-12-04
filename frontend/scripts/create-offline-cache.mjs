@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { access, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -61,6 +61,9 @@ if (unsupported.length > 0) {
 }
 
 const packageUrls = [...new Set(packages.map(([, item]) => item.resolved))];
+const platformUrls = [...new Set(
+  packages.filter(([, item]) => item.os || item.cpu).map(([, item]) => item.resolved),
+)];
 if (packageUrls.length === 0) {
   throw new Error("package-lock.json 中没有可打包的 npm 依赖。");
 }
@@ -103,13 +106,22 @@ await rm(cacheDir, { recursive: true, force: true });
 await mkdir(cacheDir, { recursive: true });
 await mkdir(offlineDir, { recursive: true });
 
-for (let offset = 0; offset < packageUrls.length; offset += 25) {
-  const batch = packageUrls.slice(offset, offset + 25);
-  console.log(`缓存依赖 ${offset + 1}-${offset + batch.length}/${packageUrls.length}`);
+console.log("先缓存当前平台的完整依赖树……");
+run(npmCommand, [
+  "ci",
+  "--ignore-scripts",
+  "--cache",
+  cacheDir,
+  "--no-audit",
+  "--no-fund",
+]);
+
+for (let index = 0; index < platformUrls.length; index += 1) {
+  console.log(`缓存跨平台可选依赖 ${index + 1}/${platformUrls.length}`);
   run(npmCommand, [
     "cache",
     "add",
-    ...batch,
+    platformUrls[index],
     "--cache",
     cacheDir,
     "--no-audit",
@@ -134,6 +146,7 @@ const manifest = {
   format_version: 1,
   package_lock_sha256: packageLockSha256,
   package_count: packageUrls.length,
+  platform_package_count: platformUrls.length,
   node_major: nodeMajor,
   npm_major: npmMajor,
   archive: "npm-cache.tar.gz",
