@@ -8,6 +8,7 @@ from engineer_wiki_web.query_worker import HostStopUnconfirmed, QueryWorker, bui
 from engineer_wiki_web.reader import load_snapshot_data
 from engineer_wiki_web.run_models import RunCreateRequest
 from engineer_wiki_web.run_store import RunStore
+from engineer_wiki_web.settings import Settings
 
 
 def _setup(tmp_path):
@@ -19,10 +20,19 @@ def _setup(tmp_path):
     (root / "draft.md").write_text("---\ncontent_status: candidate\n---\nHidden", encoding="utf-8")
     (root / "_meta").mkdir()
     (root / "_meta" / "private.md").write_text("Hidden metadata", encoding="utf-8")
-    config = tmp_path / "runtime/config/knowledge-bases.yaml"
+    config = tmp_path / "config/knowledge-bases.yaml"
     config.parent.mkdir(parents=True)
     config.write_text(json.dumps({"schema_version": 1, "knowledge_bases": [kb.model_dump()]}), encoding="utf-8")
     return kb, RunStore.for_workspace(tmp_path)
+
+
+def _worker(tmp_path, store, host, worker_id):
+    settings = Settings(
+        workspace_root=tmp_path.resolve(),
+        config_path=tmp_path / "config/knowledge-bases.yaml",
+        config_display_path="config/knowledge-bases.yaml",
+    )
+    return QueryWorker(tmp_path, store, host, worker_id, settings=settings)
 
 
 def _enqueue(store, kb, key="query", snapshot_id=None):
@@ -64,7 +74,7 @@ def test_directory_query_uses_only_reader_visible_view_and_binds_answer(tmp_path
     snap = load_snapshot_data(kb, tmp_path)
     run = _enqueue(store, kb, snapshot_id=snap["snapshot_id"])
     host = Host()
-    result = QueryWorker(tmp_path, store, host, "worker").run_once()
+    result = _worker(tmp_path, store, host, "worker").run_once()
     assert result["run_id"] == run["run_id"]
     assert result["execution_status"] == "completed"
     assert result["query_result"]["answer"] == "测试答案"
@@ -81,7 +91,7 @@ def test_query_rejects_unknown_citations(tmp_path, citation):
     kb, store = _setup(tmp_path)
     _enqueue(store, kb)
     host = Host({"outcome": "PASS", "answer": "invalid", "citations": [citation]})
-    result = QueryWorker(tmp_path, store, host, "worker").run_once()
+    result = _worker(tmp_path, store, host, "worker").run_once()
     assert result["execution_status"] == "failed"
     assert result["query_result"] is None
     assert not host.views[0].exists()
@@ -91,7 +101,7 @@ def test_cancel_does_not_publish_answer(tmp_path):
     kb, store = _setup(tmp_path)
     run = _enqueue(store, kb)
     host = Host(action=lambda: store.request_cancel(run["run_id"]))
-    result = QueryWorker(tmp_path, store, host, "worker").run_once()
+    result = _worker(tmp_path, store, host, "worker").run_once()
     assert result["execution_status"] == "cancelled"
     assert result["query_result"] is None
     assert not host.views[0].exists()
@@ -103,7 +113,7 @@ def test_changed_snapshot_fails_before_agent(tmp_path):
     _enqueue(store, kb, snapshot_id=snap["snapshot_id"])
     (tmp_path / kb.path / "index.md").write_text("changed", encoding="utf-8")
     host = Host()
-    result = QueryWorker(tmp_path, store, host, "worker").run_once()
+    result = _worker(tmp_path, store, host, "worker").run_once()
     assert result["execution_status"] == "failed"
     assert not host.views
 
@@ -113,7 +123,7 @@ def test_empty_view_blocks_without_agent(tmp_path):
     (tmp_path / kb.path / "index.md").unlink()
     _enqueue(store, kb)
     host = Host()
-    result = QueryWorker(tmp_path, store, host, "worker").run_once()
+    result = _worker(tmp_path, store, host, "worker").run_once()
     assert result["execution_status"] == "completed"
     assert result["query_result"]["outcome"] == "BLOCKED"
     assert not host.views
@@ -133,7 +143,7 @@ def test_unconfirmed_stop_does_not_ack_cancel(tmp_path):
 
     try:
         with pytest.raises(HostStopUnconfirmed):
-            QueryWorker(tmp_path, store, UncertainHost(), "worker").run_once()
+            _worker(tmp_path, store, UncertainHost(), "worker").run_once()
         assert store.get_run(run["run_id"])["execution_status"] == "cancel_requested"
         assert store.get_run(run["run_id"])["query_result"] is None
         assert view.exists()
@@ -180,7 +190,7 @@ def test_session_persistence_failure_does_not_stop_worker(tmp_path):
             return super().execute_chat(workspace, prompt, checkpoint, expected_session, on_preview)
 
     host = FailingOnce()
-    worker = QueryWorker(tmp_path, store, host, "worker")
+    worker = _worker(tmp_path, store, host, "worker")
     assert worker.run_once()["execution_status"] == "failed"
     assert not host.views[0].exists()
     chat = store.get_chat(first["request"]["input"]["chat_id"])
@@ -195,7 +205,7 @@ def test_session_persistence_failure_does_not_stop_worker(tmp_path):
 def test_queued_turn_revalidates_current_config(tmp_path, change):
     kb, store = _setup(tmp_path)
     run = _enqueue(store, kb)
-    config = tmp_path / "runtime/config/knowledge-bases.yaml"
+    config = tmp_path / "config/knowledge-bases.yaml"
     if change == "deleted":
         config.write_text('{"schema_version":1,"knowledge_bases":[]}', encoding="utf-8")
     elif change == "moved":
@@ -204,7 +214,7 @@ def test_queued_turn_revalidates_current_config(tmp_path, change):
     else:
         config.write_text("invalid: [", encoding="utf-8")
     host = Host()
-    assert QueryWorker(tmp_path, store, host, "worker").run_once()["execution_status"] == "failed"
+    assert _worker(tmp_path, store, host, "worker").run_once()["execution_status"] == "failed"
     assert not host.views
     assert "知识库" in store.get_chat(run["request"]["input"]["chat_id"])["turns"][0]["failure_message"]
 
@@ -212,25 +222,12 @@ def test_queued_turn_revalidates_current_config(tmp_path, change):
 def test_config_revoked_during_turn_does_not_publish_answer(tmp_path):
     kb, store = _setup(tmp_path)
     run = _enqueue(store, kb)
-    config = tmp_path / "runtime/config/knowledge-bases.yaml"
+    config = tmp_path / "config/knowledge-bases.yaml"
     host = Host(action=lambda: config.unlink())
-    result = QueryWorker(tmp_path, store, host, "worker").run_once()
+    result = _worker(tmp_path, store, host, "worker").run_once()
     assert result["execution_status"] == "failed"
     assert result["query_result"] is None
     assert not host.views[0].exists()
-
-
-def test_config_override_is_respected(tmp_path):
-    from engineer_wiki_web.settings import Settings
-
-    kb, store = _setup(tmp_path)
-    _enqueue(store, kb)
-    default = tmp_path / "runtime/config/knowledge-bases.yaml"
-    override = tmp_path / "override.yaml"
-    default.rename(override)
-    worker = QueryWorker(tmp_path, store, Host(), "worker",
-                         settings=Settings(tmp_path, override, "override.yaml"))
-    assert worker.run_once()["execution_status"] == "completed"
 
 
 def test_cleanup_failure_does_not_stop_worker(tmp_path, monkeypatch):
@@ -240,7 +237,7 @@ def test_cleanup_failure_does_not_stop_worker(tmp_path, monkeypatch):
     _enqueue(store, kb, key="first")
     real_cleanup = module.cleanup_view
     host = Host()
-    worker = QueryWorker(tmp_path, store, host, "worker")
+    worker = _worker(tmp_path, store, host, "worker")
 
     def fail_cleanup(view):
         raise PermissionError("locked")
@@ -264,7 +261,7 @@ def test_keyboard_interrupt_retains_view_until_process_stop_can_be_checked(tmp_p
         raise KeyboardInterrupt()
 
     host = Host(action=interrupt)
-    worker = QueryWorker(tmp_path, store, host, "worker")
+    worker = _worker(tmp_path, store, host, "worker")
     try:
         with pytest.raises(KeyboardInterrupt):
             worker.run_once()

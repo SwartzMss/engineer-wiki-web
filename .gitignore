@@ -13,8 +13,9 @@ frontend/dist/
 frontend/test-results/
 frontend/playwright-report/
 
-# Local workspace configuration and runtime data
+# Local configuration and runtime data
 .env
+config/knowledge-bases.yaml
 runtime/
 
 # Editors / OS

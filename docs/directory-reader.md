@@ -1,5 +1,7 @@
 # 普通 Wiki 目录模式
 
+知识库配置固定放在 Web 仓库的 `config/knowledge-bases.yaml`，可从 `config/knowledge-bases.example.yaml` 复制。配置中的 `path` 仍相对于 `ENGINEER_WIKI_WORKSPACE_ROOT`，用于限定允许读取的目录范围。
+
 知识库只需要三个字段（无需 Git、Skill、Registry 或 Source）：
 
 ```yaml

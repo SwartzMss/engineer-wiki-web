@@ -8,7 +8,7 @@ def _settings(root: Path, config_path: Path) -> Settings:
     return Settings(
         workspace_root=root,
         config_path=config_path,
-        config_display_path="runtime/config/knowledge-bases.yaml",
+        config_display_path="config/knowledge-bases.yaml",
     )
 
 
@@ -52,3 +52,19 @@ def test_duplicate_yaml_keys_are_rejected(tmp_path: Path):
 
     assert result.status == "invalid"
     assert any("duplicate key" in error for error in result.errors)
+
+
+
+def test_settings_use_web_local_config_independent_of_workspace(monkeypatch, tmp_path: Path):
+    import engineer_wiki_web.settings as settings_module
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    monkeypatch.setattr(settings_module, "PROJECT_ROOT", tmp_path)
+    monkeypatch.setenv("ENGINEER_WIKI_WORKSPACE_ROOT", str(workspace))
+
+    settings = Settings.from_env()
+
+    assert settings.workspace_root == workspace.resolve()
+    assert settings.config_path == tmp_path / "config/knowledge-bases.yaml"
+    assert settings.config_display_path == "config/knowledge-bases.yaml"

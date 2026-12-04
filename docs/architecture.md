@@ -37,12 +37,12 @@ flowchart LR
 
 ## 本地数据
 
-| 路径（相对于授权工作区） | 用途 |
+| 路径 | 用途 |
 |---|---|
-| runtime/config/knowledge-bases.yaml | 知识库配置 |
-| runtime/search-index/ | 可重建搜索索引 |
-| runtime/state/runs.sqlite3 | Chat、轮次、状态、事件、回答 |
-| runtime/state/chat-views/ | 每轮重建的受控查询视图，正常结束后清理 |
+| `config/knowledge-bases.yaml`（相对于 Web 仓库） | 知识库目录配置 |
+| `runtime/search-index/`（相对于授权工作区） | 可重建搜索索引 |
+| `runtime/state/runs.sqlite3`（相对于授权工作区） | Chat、轮次、状态、事件、回答 |
+| `runtime/state/chat-views/`（相对于授权工作区） | 每轮重建的受控查询视图，正常结束后清理 |
 
 接口见 FastAPI /docs；阅读规则见 [Reader](directory-reader.md)，索引和图谱见 [Search / Graph](search-and-navigation.md)。
 

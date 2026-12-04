@@ -20,10 +20,11 @@ Web 只消费知识，不负责生成、修改或发布知识。不依赖 Git、
 ```text
 engineering-wiki/
 ├── engineer-wiki-web/
-│   └── examples/wiki/       # 仓库内自带的演示 Wiki
-├── knowledge/              # 可选：自己的知识目录
-└── runtime/
-    └── config/knowledge-bases.yaml
+│   ├── config/
+│   │   ├── knowledge-bases.example.yaml
+│   │   └── knowledge-bases.yaml  # 本地配置
+│   └── examples/wiki/           # 仓库内自带的演示 Wiki
+└── knowledge/                   # 可选：自己的知识目录
 ```
 
 从 engineering-wiki/ 目录执行，复制配置示例即可读取内置演示 Wiki。
@@ -31,18 +32,16 @@ engineering-wiki/
 Linux：
 
 ```bash
-mkdir -p runtime/config
-cp engineer-wiki-web/config/knowledge-bases.example.yaml runtime/config/knowledge-bases.yaml
+cp engineer-wiki-web/config/knowledge-bases.example.yaml engineer-wiki-web/config/knowledge-bases.yaml
 ```
 
 Windows PowerShell：
 
 ```powershell
-New-Item -ItemType Directory -Force runtime/config | Out-Null
-Copy-Item engineer-wiki-web/config/knowledge-bases.example.yaml runtime/config/knowledge-bases.yaml
+Copy-Item engineer-wiki-web/config/knowledge-bases.example.yaml engineer-wiki-web/config/knowledge-bases.yaml
 ```
 
-将 path 改为自己的 Wiki 目录即可接入实际知识库。接入 [Engineer LLM Wiki](https://github.com/SwartzMss/engineer-llm-wiki) 产物时，指向其 wiki/ 子目录，不需要复制源码、Skill 或生产端管理记录。详见[目录接入规则](docs/directory-reader.md#接入示例)。
+编辑 `engineer-wiki-web/config/knowledge-bases.yaml`，将 path 改为自己的 Wiki 目录即可接入实际知识库。path 相对于授权工作区根目录。接入 [Engineer LLM Wiki](https://github.com/SwartzMss/engineer-llm-wiki) 产物时，指向其 wiki/ 子目录，不需要复制源码、Skill 或生产端管理记录。详见[目录接入规则](docs/directory-reader.md#接入示例)。
 
 ### 2. 安装依赖（首次运行）
 
@@ -84,7 +83,7 @@ Windows PowerShell：
 
 - 仅浏览图谱时，传入 `--web-only`。此模式跳过 TRAE 诊断和 Worker。
 - 端口被占用时，可传入 `--api-port 18765` 或 `--frontend-port 15173`。
-- 工作区默认为 Web 仓库的父目录，可用 `--workspace` 或 `ENGINEER_WIKI_WORKSPACE_ROOT` 指定。配置默认读取工作区下的 `runtime/config/knowledge-bases.yaml`，可用 `ENGINEER_WIKI_CONFIG` 覆盖。
+- 工作区默认为 Web 仓库的父目录，可用 `--workspace` 或 `ENGINEER_WIKI_WORKSPACE_ROOT` 指定。知识库配置固定读取 Web 仓库内的 `config/knowledge-bases.yaml`，不需要配置文件路径环境变量。
 
 ## 运行边界与数据
 

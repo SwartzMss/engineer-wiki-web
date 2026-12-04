@@ -5,6 +5,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+CONFIG_RELATIVE_PATH = Path("config") / "knowledge-bases.yaml"
+
+
 @dataclass(frozen=True)
 class Settings:
     workspace_root: Path
@@ -15,23 +19,10 @@ class Settings:
     def from_env(cls) -> "Settings":
         root_value = os.environ.get("ENGINEER_WIKI_WORKSPACE_ROOT", ".")
         workspace_root = Path(root_value).expanduser().resolve()
-
-        config_value = os.environ.get("ENGINEER_WIKI_CONFIG")
-        if config_value:
-            config_path = Path(config_value).expanduser()
-            if not config_path.is_absolute():
-                config_path = workspace_root / config_path
-            config_path = config_path.resolve()
-        else:
-            config_path = (workspace_root / "runtime/config/knowledge-bases.yaml").resolve()
-
-        try:
-            display_path = config_path.relative_to(workspace_root).as_posix()
-        except ValueError:
-            display_path = f"<external-config>/{config_path.name}"
+        config_path = (PROJECT_ROOT / CONFIG_RELATIVE_PATH).resolve()
 
         return cls(
             workspace_root=workspace_root,
             config_path=config_path,
-            config_display_path=display_path,
+            config_display_path=CONFIG_RELATIVE_PATH.as_posix(),
         )

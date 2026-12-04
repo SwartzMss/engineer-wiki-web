@@ -26,7 +26,7 @@ async function fixture(page) {
     const send = json => route.fulfill({ json });
     const base = '/api/v1/knowledge-bases/demo';
     if (path === '/api/v1/knowledge-bases') return send({
-      config_status: 'loaded', config_file: 'runtime/config/knowledge-bases.yaml', errors: [],
+      config_status: 'loaded', config_file: 'config/knowledge-bases.yaml', errors: [],
       knowledge_bases: [{ knowledge_base_id: kb, display_name: '演示知识库', path: 'examples/wiki',
         validation: { status: 'ready', checks: [], error_count: 0, warning_count: 0 } }],
     });

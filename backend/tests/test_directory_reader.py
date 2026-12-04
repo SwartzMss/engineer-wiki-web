@@ -23,9 +23,11 @@ def _write(root: Path, relative: str, text: str):
 
 
 def _client(tmp_path, monkeypatch):
+    import engineer_wiki_web.settings as settings_module
+
+    monkeypatch.setattr(settings_module, "PROJECT_ROOT", tmp_path)
     monkeypatch.setenv("ENGINEER_WIKI_WORKSPACE_ROOT", str(tmp_path))
-    monkeypatch.delenv("ENGINEER_WIKI_CONFIG", raising=False)
-    _write(tmp_path, "runtime/config/knowledge-bases.yaml", yaml.safe_dump({
+    _write(tmp_path, "config/knowledge-bases.yaml", yaml.safe_dump({
         "schema_version": 1,
         "knowledge_bases": [_kb().model_dump()],
     }))
