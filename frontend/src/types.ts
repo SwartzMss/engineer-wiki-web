@@ -47,6 +47,59 @@ export interface ReaderWarning {
   message: string;
 }
 
+export interface KnowledgeSummary {
+  status: 'not_present' | 'complete' | 'partial' | 'invalid';
+  source_count: number;
+  claim_count: number;
+  evidence_count: number;
+  mapped_page_count: number;
+  warning_count: number;
+}
+
+export interface KnowledgeEvidenceRef {
+  evidence_id: string;
+  relation: 'supports' | 'contradicts' | 'qualifies';
+}
+
+export interface WikiClaim {
+  claim_id: string;
+  statement: string;
+  scope_type: string;
+  scope_id: string;
+  status: 'verified' | 'inferred' | 'unknown' | 'stale' | 'contradicted';
+  evidence_refs: KnowledgeEvidenceRef[];
+  evidence_integrity?: 'complete' | 'incomplete';
+  reasoning?: string;
+  limitations?: string;
+  last_verified_at?: string;
+  assumptions?: string[];
+}
+
+export interface WikiEvidence {
+  evidence_id: string;
+  source_id: string;
+  source_name?: string;
+  revision_id: string;
+  revision_status?: 'selected' | 'historical' | 'inaccessible' | 'mismatch';
+  locator: { type: string; value: unknown };
+  evidence_type: string;
+  status: 'valid' | 'unverified' | 'stale' | 'inaccessible' | 'conflicting' | 'redacted';
+  checked_at?: string;
+  excerpt?: string;
+}
+
+export interface PageKnowledge {
+  claims: WikiClaim[];
+  evidence: WikiEvidence[];
+  sources: Array<{
+    source_id: string;
+    name: string;
+    adapter: string;
+    access_status: 'accessible' | 'inaccessible' | 'unknown';
+  }>;
+  source_revisions: Array<{ source_id: string; revision_id: string }>;
+}
+
 export interface WikiSnapshot {
   knowledge_base_id: string;
   display_name: string;
@@ -54,6 +107,8 @@ export interface WikiSnapshot {
   page_count: number;
   hidden_page_count: number;
   warning_count: number;
+  knowledge_summary?: KnowledgeSummary;
+  knowledge_warnings?: Array<{ path: string; message: string }>;
   pages: WikiPageSummary[];
   warnings: ReaderWarning[];
 }
@@ -63,6 +118,7 @@ export interface WikiPage extends WikiPageSummary {
   snapshot_id: string;
   markdown: string;
   source_revisions: Array<{ source_id: string; revision_id: string }>;
+  knowledge?: PageKnowledge;
 }
 
 

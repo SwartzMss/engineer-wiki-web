@@ -1,6 +1,6 @@
 # Search 与 Graph
 
-Search / Graph 共用 Markdown 目录快照，支持 unreviewed 状态，详见 [Reader](directory-reader.md)。
+Search / Graph 共用 Reader 的统一 Wiki 快照，支持 unreviewed 状态，详见 [Reader](directory-reader.md)。当前搜索索引仍只覆盖 Markdown 标题和正文；Claim / Evidence 已由 Reader 解析并在页面详情展示，但尚未进入全文检索。Graph 仍只展示 Markdown 页面链接，不把 Claim / Evidence 关系混入页面关系图。
 
 Search 和 Graph 均通过 `load_snapshot_data` 获取 Reader 可见页面。它们不独立扫描工作区、不读取候选、原始 Source 或重新实现发布验证。
 

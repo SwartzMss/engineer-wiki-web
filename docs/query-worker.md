@@ -33,7 +33,7 @@ python -m engineer_wiki_web.acp_probe
 ## 运行流程
 
 1. 浏览器提交知识库 ID、chat_id、问题及当前 snapshot_id；Run Store 持久化请求。Worker 在读取、启动 Agent 和提交结果前核对当前知识库配置；删除或目录变更后拒绝继续。已在执行的 Agent 不会因配置变更立即终止；提交结果前再次检查。内容快照变化则失败，前端需刷新并新建会话。
-2. Reader 绕过 Web 增量缓存，重新读取字节计算可见快照；Worker 在 runtime/state/chat-views/<chat_id> 生成仅包含可见 Markdown 正文及页面索引的查询视图。不传递原始目录路径、隐藏页面、根级 log.md、Git 元数据、源仓库、Skill 或 Registry，也不把全量页面打包进 Prompt。
+2. Reader 绕过 Web 增量缓存，重新读取字节计算可见快照；Worker 在 runtime/state/chat-views/<chat_id> 生成仅包含可见 Markdown 正文及页面索引的查询视图。当前阶段不把 Claim / Evidence / Source Manifest / Page-Source Map 注入 Chat Context；这些结构化记录仅由 Reader 页面详情展示。不传递原始目录路径、隐藏页面、根级 log.md、Git 元数据、源仓库、Skill 或 Registry，也不把全量页面打包进 Prompt。
 3. ACP 初始化、新建会话、Prompt，Agent 按需读取视图；平台拒绝额外 permission 请求，不声明客户端文件写入或终端能力。
 4. 只接受 end_turn 且唯一最终业务 JSON 对象。容忍 JSON 代码围栏或最多四行、每行最多 512 字符且无括号/围栏的普通进度前缀；拒绝多个对象、重复键、非标准常量和尾随正文。业务字段、引用校验不放宽。答案包含 outcome、answer、citations；PASS 必须有页面引用，引用归属由 Web 对固定快照校验（不证明答案语义正确）。返回结果绑定 snapshot_id；引用仅包含实际页面 ID。
 5. 取消或超时先尝试 ACP cancel，再终止进程树；正常结束也关闭进程；多轮 Chat 要求正常退出以保证 Session 持久化。Windows 使用 Job Object，POSIX 使用进程组。不能确认进程停止时不确认取消，不发布答案，停止 Worker 并保留视图供管理员清理；若进程已停止但未正常退出，仅失败当前轮次，不停止 Worker。正常视图清理；Worker 被强制终止后可能遗留查询视图目录及 POSIX Agent 进程组，须由管理员先确认外部进程停止，再按部署保留策略清理；不得根据租约过期直接删除。

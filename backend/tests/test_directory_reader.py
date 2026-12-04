@@ -7,7 +7,7 @@ from pydantic import ValidationError
 
 from engineer_wiki_web.main import app
 from engineer_wiki_web.models import KnowledgeBase, KnowledgeBaseConfig
-from engineer_wiki_web.reader import ReaderError, load_snapshot_data
+from engineer_wiki_web.reader import ReaderError, load_snapshot_data, read_page
 from engineer_wiki_web.validation import validate_knowledge_base
 
 
@@ -48,6 +48,7 @@ def test_directory_without_git_supports_reader_search_graph(tmp_path, monkeypatc
     assert response.status_code == 200
     snap = response.json()
     assert snap["page_count"] == 2
+    assert snap["knowledge_summary"]["status"] == "not_present"
     assert "page_details" not in snap
     index, core = snap["pages"]
     assert index["path"] == "index.md"
@@ -355,3 +356,184 @@ def test_root_maintenance_log_is_excluded_from_all_consumers(tmp_path, monkeypat
     assert result.status_code == 200 and result.json()["total"] == 0
     _write(root, "log.md", "# Changed maintenance log")
     assert client.get(base + "/snapshot").json()["snapshot_id"] == snap["snapshot_id"]
+
+
+
+def test_reads_structured_claims_evidence_and_page_source_map(tmp_path):
+    root = tmp_path / _kb().path
+    _write(root, "index.md", "---\nid: overview\ntitle: Overview\ncontent_status: accepted\n---\n# Overview\n")
+    _write(root, "_meta/source-manifest.yaml", """schema_version: 1
+manifest_id: demo-manifest
+generated_at: 2026-12-04T00:00:00Z
+sources:
+  - id: demo-source
+    name: Demo Source
+    adapter: git
+    access_status: accessible
+    revisions:
+      - id: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        status: selected
+""")
+    _write(root, "_meta/claims/claim.demo.yaml", """claim_id: claim.demo
+statement: 指标通过异步队列上报
+scope_type: page
+scope_id: overview
+status: verified
+evidence_refs:
+  - evidence_id: ev.demo
+    relation: supports
+""")
+    _write(root, "_meta/evidence/ev.demo.yaml", """schema_version: 1
+evidence_id: ev.demo
+source_id: demo-source
+revision_id: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+locator:
+  type: git.line_range
+  value:
+    path: src/collector.cpp
+    start_line: 10
+    end_line: 18
+evidence_type: implementation
+status: valid
+excerpt: queue.push(metric)
+""")
+    _write(root, "_meta/page-source-map.yaml", """schema_version: 1
+pages:
+  - page_id: overview
+    path: knowledge/demo/index.md
+    page_type: overview
+    content_status: accepted
+    claim_ids:
+      - claim.demo
+    source_refs:
+      - source_id: demo-source
+        revision_id: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        evidence_ids:
+          - ev.demo
+""")
+
+    snapshot = load_snapshot_data(_kb(), tmp_path)
+    page = snapshot["page_details"]["overview"]
+
+    assert snapshot["knowledge_summary"] == {
+        "status": "complete",
+        "source_count": 1,
+        "claim_count": 1,
+        "evidence_count": 1,
+        "mapped_page_count": 1,
+        "warning_count": 0,
+    }
+    assert page["page_type"] == "overview"
+    assert page["knowledge"]["claims"][0]["claim_id"] == "claim.demo"
+    assert page["knowledge"]["claims"][0]["statement"] == "指标通过异步队列上报"
+    assert page["knowledge"]["evidence"][0]["evidence_id"] == "ev.demo"
+    assert page["knowledge"]["evidence"][0]["source_name"] == "Demo Source"
+    assert page["knowledge"]["evidence"][0]["locator"]["value"]["path"] == "src/collector.cpp"
+    assert page["source_revisions"] == [{
+        "source_id": "demo-source",
+        "revision_id": "a" * 40,
+    }]
+
+    detail = read_page(_kb(), tmp_path, "overview")
+    assert detail["knowledge"]["claims"][0]["claim_id"] == "claim.demo"
+    assert detail["knowledge"]["evidence"][0]["evidence_id"] == "ev.demo"
+
+
+def test_structured_metadata_changes_the_wiki_snapshot(tmp_path):
+    root = tmp_path / _kb().path
+    _write(root, "index.md", "---\nid: overview\ntype: overview\ncontent_status: accepted\n---\n# Overview")
+    _write(root, "_meta/source-manifest.yaml", """schema_version: 1
+manifest_id: demo-manifest
+generated_at: 2026-12-04T00:00:00Z
+sources: []
+""")
+    _write(root, "_meta/page-source-map.yaml", """schema_version: 1
+pages: []
+""")
+
+    first = load_snapshot_data(_kb(), tmp_path)
+    manifest = root / "_meta/source-manifest.yaml"
+    manifest.write_text(manifest.read_text(encoding="utf-8").replace("demo-manifest", "changed-manifest"), encoding="utf-8")
+    second = load_snapshot_data(_kb(), tmp_path)
+
+    assert first["snapshot_id"] != second["snapshot_id"]
+    assert first["knowledge_summary"]["status"] == "complete"
+    assert second["knowledge_summary"]["status"] == "complete"
+
+
+def test_invalid_structured_metadata_warns_without_hiding_markdown(tmp_path):
+    root = tmp_path / _kb().path
+    _write(root, "index.md", "# Still visible")
+    _write(root, "_meta/source-manifest.yaml", "schema_version: 4\nmanifest_id: old\nsources: []\n")
+    _write(root, "_meta/page-source-map.yaml", "schema_version: 1\npages: []\n")
+
+    snapshot = load_snapshot_data(_kb(), tmp_path)
+
+    assert snapshot["page_count"] == 1
+    assert snapshot["knowledge_summary"]["status"] == "partial"
+    assert snapshot["knowledge_summary"]["warning_count"] > 0
+    assert any("schema_version: 1" in warning["message"] for warning in snapshot["knowledge_warnings"])
+
+
+
+def test_unhashable_metadata_status_values_fail_closed_without_crashing(tmp_path):
+    root = tmp_path / _kb().path
+    _write(root, "index.md", "---\nid: overview\ntype: overview\ncontent_status: accepted\n---\n# Overview")
+    _write(root, "_meta/source-manifest.yaml", """schema_version: 1
+manifest_id: demo-manifest
+generated_at: 2026-12-04T00:00:00Z
+sources:
+  - id: demo-source
+    name: Demo Source
+    adapter: git
+    access_status: []
+    revisions: []
+""")
+    _write(root, "_meta/claims/claim.demo.yaml", """claim_id: claim.demo
+statement: A claim
+scope_type: page
+scope_id: overview
+status: []
+evidence_refs: []
+""")
+    _write(root, "_meta/evidence/ev.demo.yaml", """schema_version: 1
+evidence_id: ev.demo
+source_id: demo-source
+revision_id: revision-1
+locator:
+  type: git.file
+  value: src/demo.cpp
+evidence_type: implementation
+status: []
+""")
+    _write(root, "_meta/page-source-map.yaml", """schema_version: 1
+pages:
+  - page_id: overview
+    path: index.md
+    page_type: overview
+    content_status: []
+    claim_ids: []
+    source_refs: []
+""")
+
+    snapshot = load_snapshot_data(_kb(), tmp_path)
+
+    assert snapshot["page_count"] == 1
+    assert snapshot["knowledge_summary"]["status"] == "invalid"
+    assert snapshot["knowledge_summary"]["warning_count"] > 0
+
+
+
+def test_oversized_metadata_file_warns_without_hiding_markdown(tmp_path):
+    root = tmp_path / _kb().path
+    _write(root, "index.md", "# Still visible")
+    manifest = root / "_meta/source-manifest.yaml"
+    manifest.parent.mkdir(parents=True, exist_ok=True)
+    manifest.write_bytes(b" " * (1024 * 1024 + 1))
+    _write(root, "_meta/page-source-map.yaml", "schema_version: 1\npages: []\n")
+
+    snapshot = load_snapshot_data(_kb(), tmp_path)
+
+    assert snapshot["page_count"] == 1
+    assert snapshot["knowledge_summary"]["status"] == "partial"
+    assert any("不可安全读取" in warning["message"] for warning in snapshot["knowledge_warnings"])
