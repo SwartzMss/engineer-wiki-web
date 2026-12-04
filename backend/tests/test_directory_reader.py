@@ -342,6 +342,59 @@ def test_read_page_compares_current_path_identity(tmp_path):
         reader._read_page(root, page, expected)
 
 
+
+def test_windows_same_open_file_ignores_ctime_difference(monkeypatch):
+    import stat
+    from types import SimpleNamespace
+
+    import engineer_wiki_web.reader as reader
+
+    common = {
+        "st_dev": 1,
+        "st_ino": 2,
+        "st_mode": stat.S_IFREG | 0o600,
+        "st_size": 128,
+        "st_mtime_ns": 1_700_000_000_000_000_000,
+        "st_file_attributes": 0,
+    }
+    path_info = SimpleNamespace(**common, st_ctime_ns=1_700_000_000_000_000_000)
+    handle_info = SimpleNamespace(**common, st_ctime_ns=1_700_018_000_000_000_000)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(reader.os, "name", "nt")
+        assert reader._same_open_file(path_info, handle_info)
+
+        # ctime is ignored only across Windows path/descriptor stat calls;
+        # file identity and content metadata must still match.
+        changed_identity = SimpleNamespace(
+            **{**common, "st_ino": 3},
+            st_ctime_ns=handle_info.st_ctime_ns,
+        )
+        assert not reader._same_open_file(path_info, changed_identity)
+
+
+def test_non_windows_same_open_file_keeps_full_signature_comparison(monkeypatch):
+    from types import SimpleNamespace
+
+    import engineer_wiki_web.reader as reader
+
+    common = {
+        "st_dev": 1,
+        "st_ino": 2,
+        "st_mode": 0o100600,
+        "st_size": 128,
+        "st_mtime_ns": 1_700_000_000_000_000_000,
+        "st_uid": 1000,
+        "st_gid": 1000,
+        "st_file_attributes": 0,
+    }
+    path_info = SimpleNamespace(**common, st_ctime_ns=1_700_000_000_000_000_000)
+    handle_info = SimpleNamespace(**common, st_ctime_ns=1_700_000_000_000_000_001)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(reader.os, "name", "posix")
+        assert not reader._same_open_file(path_info, handle_info)
+
 def test_root_maintenance_log_is_excluded_from_all_consumers(tmp_path, monkeypatch):
     root = tmp_path / _kb().path
     _write(root, "index.md", "# Index\n\n[Core](modules/core.md)")
