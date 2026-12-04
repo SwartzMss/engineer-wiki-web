@@ -13,9 +13,14 @@ import {
   X,
 } from 'lucide-react';
 import { ApiError, fetchWikiGraph, fetchWikiPage, fetchWikiSearch, fetchWikiSnapshot } from './api';
-import { buildGraphLayout, GRAPH_NODE_HEIGHT, GRAPH_NODE_WIDTH } from './graph-layout';
+import {
+  buildUnifiedGraphLayout,
+  UNIFIED_GRAPH_NODE_HEIGHT,
+  UNIFIED_GRAPH_NODE_WIDTH,
+} from './graph-layout';
 import type {
   GraphResponse,
+  GraphKnowledgeNode,
   WikiSnapshot,
   SearchResponse,
   SearchResult,
@@ -31,7 +36,7 @@ interface ReaderProps {
 type WorkspaceView = 'graph' | 'chat';
 
 const views = [
-  { id: 'graph', label: '页面关系图', icon: Network },
+  { id: 'graph', label: '知识图谱', icon: Network },
   { id: 'chat', label: '对话', icon: MessageCircle },
 ] as const;
 
@@ -167,6 +172,41 @@ function MarkdownContent({
 }
 
 
+type GraphCanvasNode = Omit<GraphKnowledgeNode, 'node_type'> & {
+  node_type: GraphKnowledgeNode['node_type'] | 'page';
+  page_id?: string;
+  page_type?: string;
+  content_status?: 'accepted' | 'stale' | 'unreviewed';
+  path?: string;
+};
+
+const graphNodeTypeLabels: Record<GraphCanvasNode['node_type'], string> = {
+  page: '页面',
+  claim: '观点',
+  evidence: '证据',
+  revision: '版本',
+  source: '来源',
+};
+
+const graphNodeStatusLabels: Record<string, string> = {
+  accepted: '已接受',
+  stale: '待复核',
+  unreviewed: '未标注',
+  verified: '已验证',
+  inferred: '推断',
+  unknown: '未知',
+  contradicted: '存在矛盾',
+  valid: '有效',
+  unverified: '未验证',
+  inaccessible: '无法访问',
+  conflicting: '冲突',
+  redacted: '已脱敏',
+  selected: '当前版本',
+  historical: '历史版本',
+  mismatch: '版本不匹配',
+  accessible: '可访问',
+};
+
 function PageGraphPanel({
   graph,
   selectedPageId,
@@ -181,6 +221,11 @@ function PageGraphPanel({
   onNavigate: (pageId: string) => void;
 }) {
   const [pageTypeFilter, setPageTypeFilter] = useState('');
+  const [selectedKnowledgeNodeId, setSelectedKnowledgeNodeId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setSelectedKnowledgeNodeId(null);
+  }, [selectedPageId]);
 
   const pageTypes = useMemo(
     () => [...new Set((graph?.nodes ?? []).map((node) => node.page_type))].sort(),
@@ -191,48 +236,170 @@ function PageGraphPanel({
     if (pageTypeFilter && !pageTypes.includes(pageTypeFilter)) setPageTypeFilter('');
   }, [pageTypeFilter, pageTypes]);
 
-  const filteredGraph = useMemo(() => {
-    if (!graph) return null;
-    const nodes = pageTypeFilter
-      ? graph.nodes.filter((node) => node.page_type === pageTypeFilter)
-      : graph.nodes;
-    const visibleIds = new Set(nodes.map((node) => node.page_id));
-    return {
-      ...graph,
-      nodes,
-      edges: graph.edges.filter((edge) =>
-        visibleIds.has(edge.source_page_id) && visibleIds.has(edge.target_page_id),
-      ),
-    };
-  }, [graph, pageTypeFilter]);
+  const visiblePageNodes = useMemo(
+    () => (graph?.nodes ?? []).filter((node) => !pageTypeFilter || node.page_type === pageTypeFilter),
+    [graph?.nodes, pageTypeFilter],
+  );
+
+  const visiblePageIds = useMemo(
+    () => new Set(visiblePageNodes.map((node) => 'page:' + node.page_id)),
+    [visiblePageNodes],
+  );
+
+  const canvasNodes = useMemo<GraphCanvasNode[]>(() => {
+    if (!graph) return [];
+    const visibleIds = new Set(visiblePageIds);
+    const knowledgeEdges = graph.knowledge_graph?.edges ?? [];
+
+    // Keep the full knowledge chain attached to the selected page types, but do not
+    // pull filtered-out page nodes back into the canvas through shared Claims/Sources.
+    for (const edge of knowledgeEdges) {
+      if (visiblePageIds.has(edge.source_id) && !edge.target_id.startsWith('page:')) {
+        visibleIds.add(edge.target_id);
+      }
+      if (visiblePageIds.has(edge.target_id) && !edge.source_id.startsWith('page:')) {
+        visibleIds.add(edge.source_id);
+      }
+    }
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const edge of knowledgeEdges) {
+        if (edge.source_id.startsWith('page:') || edge.target_id.startsWith('page:')) continue;
+        if (visibleIds.has(edge.source_id) && !visibleIds.has(edge.target_id)) {
+          visibleIds.add(edge.target_id);
+          changed = true;
+        } else if (visibleIds.has(edge.target_id) && !visibleIds.has(edge.source_id)) {
+          visibleIds.add(edge.source_id);
+          changed = true;
+        }
+      }
+    }
+
+    const pages: GraphCanvasNode[] = visiblePageNodes.map((node) => ({
+      id: 'page:' + node.page_id,
+      node_type: 'page',
+      label: node.title,
+      subtitle: node.page_type + ' · ' + (graphNodeStatusLabels[node.content_status] ?? node.content_status),
+      status: node.content_status,
+      page_id: node.page_id,
+      page_type: node.page_type,
+      content_status: node.content_status,
+      path: node.path,
+    }));
+    const knowledgeNodes = (graph.knowledge_graph?.nodes ?? [])
+      .filter((node) => visibleIds.has(node.id));
+    return [...pages, ...knowledgeNodes];
+  }, [graph, visiblePageNodes, visiblePageIds]);
+
+  const canvasEdges = useMemo(() => {
+    if (!graph) return [];
+    const visibleIds = new Set(canvasNodes.map((node) => node.id));
+    const pageGroups = new Map<string, {
+      source_id: string;
+      target_id: string;
+      labels: string[];
+      count: number;
+    }>();
+    for (const edge of graph.edges) {
+      const sourceId = 'page:' + edge.source_page_id;
+      const targetId = 'page:' + edge.target_page_id;
+      if (!visibleIds.has(sourceId) || !visibleIds.has(targetId)) continue;
+      const key = sourceId + '\u0000' + targetId;
+      const group = pageGroups.get(key) ?? {
+        source_id: sourceId,
+        target_id: targetId,
+        labels: [],
+        count: 0,
+      };
+      group.count += 1;
+      if (edge.link_text && !group.labels.includes(edge.link_text) && group.labels.length < 3) {
+        group.labels.push(edge.link_text);
+      }
+      pageGroups.set(key, group);
+    }
+    const pageEdges = [...pageGroups.values()].map((group) => ({
+      id: 'page-link:' + group.source_id + ':' + group.target_id,
+      source_id: group.source_id,
+      target_id: group.target_id,
+      relation_type: 'page_link',
+      label: (group.labels.join('、') || 'Markdown 页面链接')
+        + (group.count > 1 ? '（' + group.count + ' 条）' : ''),
+    }));
+    const knowledgeEdges = (graph.knowledge_graph?.edges ?? [])
+      .filter((edge) => visibleIds.has(edge.source_id) && visibleIds.has(edge.target_id));
+    return [...pageEdges, ...knowledgeEdges];
+  }, [graph, canvasNodes]);
+
+  const selectedPageNodeId = selectedPageId ? 'page:' + selectedPageId : null;
+  const selectedPageVisible = !!selectedPageNodeId && visibleIdsHas(canvasNodes, selectedPageNodeId);
+  const activeSelectedNodeId = selectedKnowledgeNodeId && canvasNodes.some((node) => node.id === selectedKnowledgeNodeId)
+    ? selectedKnowledgeNodeId
+    : selectedPageVisible ? selectedPageNodeId : null;
+
+  useEffect(() => {
+    if (selectedKnowledgeNodeId && !canvasNodes.some((node) => node.id === selectedKnowledgeNodeId)) {
+      setSelectedKnowledgeNodeId(null);
+    }
+  }, [selectedKnowledgeNodeId, canvasNodes]);
 
   const layout = useMemo(
-    () => filteredGraph ? buildGraphLayout(filteredGraph, selectedPageId) : null,
-    [filteredGraph, selectedPageId],
+    () => buildUnifiedGraphLayout(canvasNodes, canvasEdges, activeSelectedNodeId),
+    [canvasNodes, canvasEdges, activeSelectedNodeId],
   );
-  const visibleNodeIds = useMemo(
-    () => new Set((filteredGraph?.nodes ?? []).map((node) => node.page_id)),
-    [filteredGraph?.nodes],
-  );
-  const selectedPageVisible = !!selectedPageId && visibleNodeIds.has(selectedPageId);
-  const selectedNode = graph?.nodes.find((node) => node.page_id === selectedPageId);
+  const selectedPage = graph?.nodes.find((node) => node.page_id === selectedPageId);
+  const selectedKnowledgeNode = canvasNodes.find((node) =>
+    node.id === activeSelectedNodeId && node.node_type !== 'page');
+
+  const nodeCounts = useMemo(() => ({
+    page: canvasNodes.filter((node) => node.node_type === 'page').length,
+    claim: canvasNodes.filter((node) => node.node_type === 'claim').length,
+    evidence: canvasNodes.filter((node) => node.node_type === 'evidence').length,
+    revision: canvasNodes.filter((node) => node.node_type === 'revision').length,
+    source: canvasNodes.filter((node) => node.node_type === 'source').length,
+  }), [canvasNodes]);
+
+  const graphWarnings = [
+    ...(graph?.warnings ?? []).map((warning) => ({
+      key: 'link:' + (warning.page_id ?? '') + ':' + (warning.target ?? '') + ':' + warning.reason,
+      location: warning.page_id ?? '图谱',
+      target: warning.target,
+      message: warning.reason,
+    })),
+    ...(graph?.knowledge_graph?.warnings ?? []).map((warning, index) => ({
+      key: 'knowledge:' + warning.path + ':' + index,
+      location: warning.path,
+      target: undefined,
+      message: warning.message,
+    })),
+  ];
+
+  function handleNodeActivate(node: GraphCanvasNode) {
+    if (node.node_type === 'page' && node.page_id) {
+      setSelectedKnowledgeNodeId(null);
+      onNavigate(node.page_id);
+      return;
+    }
+    setSelectedKnowledgeNodeId(node.id);
+  }
+
+  const graphHasNodes = canvasNodes.length > 0;
 
   return (
     <div className="reader-graph-panel">
-      {loading && <div className="reader-graph-message"><RefreshCw size={14} className="spin" /> 正在构建当前快照的页面关系…</div>}
+      {loading && <div className="reader-graph-message"><RefreshCw size={14} className="spin" /> 正在构建当前快照的知识关系…</div>}
       {error && <div className="reader-graph-error"><AlertCircle size={14} /> {error}</div>}
 
-      {graph && graph.nodes.length > 0 && (
+      {graph && (
         <>
           <div className="reader-graph-toolbar">
             <div className="reader-graph-stats" aria-live="polite">
-              <span><FileText size={15} aria-hidden="true" />
-                {filteredGraph?.nodes.length === graph.nodes.length
-                  ? graph.nodes.length
-                  : (filteredGraph?.nodes.length ?? 0) + ' / ' + graph.nodes.length} 个页面
-              </span>
-              <span><Network size={15} aria-hidden="true" /> {layout?.relationCount ?? 0} 组页面关系</span>
-              <span>{layout?.linkCount ?? 0} 条 Markdown 链接</span>
+              <span><FileText size={15} aria-hidden="true" /> {nodeCounts.page} 个页面</span>
+              <span><Network size={15} aria-hidden="true" /> {nodeCounts.claim} 个观点</span>
+              <span>{nodeCounts.evidence} 个证据</span>
+              <span>{nodeCounts.revision} 个版本</span>
+              <span>{nodeCounts.source} 个来源</span>
+              <span>{canvasEdges.length} 组关系</span>
             </div>
             <label className="reader-graph-filter">
               页面类型
@@ -244,32 +411,53 @@ function PageGraphPanel({
             </label>
           </div>
 
-          <div className="reader-graph-legend">
-            <span><i className="reader-graph-legend-dot is-accepted" />已接受</span>
-            <span><i className="reader-graph-legend-dot is-stale" />待复核</span>
-            <span><i className="reader-graph-legend-dot is-unreviewed" />未标注</span>
-            <span className="reader-graph-legend-note">箭头表示页面之间真实存在的 Markdown 链接</span>
+          <div className="reader-graph-legend" aria-label="图谱节点类型">
+            {(['page', 'claim', 'evidence', 'revision', 'source'] as const).map((type) => (
+              <span key={type}>
+                <i className={'reader-graph-legend-dot is-' + type} />
+                {graphNodeTypeLabels[type]}
+              </span>
+            ))}
+          </div>
+          <div className="reader-graph-relation-legend" aria-label="图谱关系类型">
+            <span><i className="is-page-link" />页面链接</span>
+            <span><i className="is-has-claim" />包含观点</span>
+            <span><i className="is-supports" />支持</span>
+            <span><i className="is-contradicts" />反驳</span>
+            <span><i className="is-qualifies" />限定</span>
+            <span><i className="is-provenance" />来源版本追溯</span>
           </div>
 
-          {selectedPageId && selectedNode && !selectedPageVisible && (
+          {graph.knowledge_graph?.status === 'not_present' && (
             <div className="reader-graph-focus-note" role="status">
-              当前类型筛选隐藏了已选页面「{selectedNode.title}」
+              当前 Wiki 未提供结构化知识元数据，暂时只展示 Markdown 页面链接
             </div>
           )}
-          {selectedPageVisible && selectedNode && (
+          {graph.knowledge_graph?.status === 'partial' || graph.knowledge_graph?.status === 'invalid' ? (
             <div className="reader-graph-focus-note" role="status">
-              已选中「{selectedNode.title}」，高亮显示其直接关联页面
+              结构化知识元数据状态：{graph.knowledge_graph.status === 'partial' ? '部分可用' : '无效'}；
+              图谱只展示通过 Reader 校验的记录
+            </div>
+          ) : null}
+          {selectedPageId && selectedPage && !selectedPageVisible && (
+            <div className="reader-graph-focus-note" role="status">
+              当前类型筛选隐藏了已选页面「{selectedPage.title}」
+            </div>
+          )}
+          {selectedPageVisible && selectedPage && !selectedKnowledgeNode && (
+            <div className="reader-graph-focus-note" role="status">
+              已选中「{selectedPage.title}」，高亮显示直接关联的观点、证据与页面
             </div>
           )}
 
-          {layout && filteredGraph && filteredGraph.nodes.length > 0 ? (
+          {layout && graphHasNodes ? (
             <div className="reader-graph-canvas">
               <svg
                 viewBox={'0 0 ' + layout.width + ' ' + layout.height}
                 width={layout.width}
                 height={layout.height}
                 role="group"
-                aria-label="页面之间的有向 Markdown 链接关系"
+                aria-label="页面、观点、证据、来源和版本之间的知识关系图"
               >
                 <defs>
                   <marker id="reader-graph-arrow" markerWidth="8" markerHeight="8"
@@ -277,87 +465,85 @@ function PageGraphPanel({
                     <path d="M0,0 L0,6 L7,3 z" />
                   </marker>
                   <clipPath id="reader-graph-title-clip">
-                    <rect x="52" y="8" width="146" height="30" />
+                    <rect x="52" y="8" width="172" height="30" />
                   </clipPath>
                   <clipPath id="reader-graph-meta-clip">
-                    <rect x="52" y="38" width="146" height="24" />
+                    <rect x="52" y="38" width="172" height="24" />
                   </clipPath>
                 </defs>
                 <g className="reader-graph-edges">
                   {layout.edges.map((edge) => {
-                    const isRelated = !selectedPageVisible
-                      || edge.sourcePageId === selectedPageId
-                      || edge.targetPageId === selectedPageId;
-                    const label = edge.linkTexts.length > 0
-                      ? edge.linkTexts.join('、')
-                      : '未命名链接';
+                    const isRelated = !activeSelectedNodeId
+                      || edge.sourceId === activeSelectedNodeId
+                      || edge.targetId === activeSelectedNodeId
+                      || layout.relatedNodeIds.has(edge.sourceId)
+                        && layout.relatedNodeIds.has(edge.targetId);
                     return (
                       <path
                         key={edge.id}
-                        className={'reader-graph-edge ' + (isRelated ? 'is-related' : 'is-dimmed')}
+                        className={'reader-graph-edge reader-graph-edge--' + edge.relationType
+                          + (isRelated ? ' is-related' : ' is-dimmed')}
                         d={edge.path}
                         markerEnd="url(#reader-graph-arrow)"
-                        strokeWidth={Math.min(4, 1.5 + Math.log2(edge.count))}
                       >
-                        <title>{label}{edge.count > 1 ? '（' + edge.count + ' 条链接）' : ''}</title>
+                        <title>{edge.label}</title>
                       </path>
                     );
                   })}
                 </g>
                 <g className="reader-graph-nodes">
-                  {filteredGraph.nodes.map((node) => {
-                    const position = layout.positions.get(node.page_id);
-                    const metrics = layout.metrics.get(node.page_id);
+                  {canvasNodes.map((node) => {
+                    const position = layout.positions.get(node.id);
+                    const metrics = layout.metrics.get(node.id);
                     if (!position || !metrics) return null;
-                    const isSelected = node.page_id === selectedPageId;
-                    const isNeighbor = selectedPageVisible
-                      && !isSelected
-                      && layout.relatedNodeIds.has(node.page_id);
-                    const isDimmed = selectedPageVisible
-                      && !layout.relatedNodeIds.has(node.page_id);
-                    const statusLabel = node.content_status === 'accepted'
-                      ? '已接受'
-                      : node.content_status === 'stale' ? '待复核' : '未标注';
-                    const subtitle = node.page_type + ' · ' + metrics.incomingLinks
-                      + ' 入链 / ' + metrics.outgoingLinks + ' 出链';
-                    const title = node.title.length > 22 ? node.title.slice(0, 21) + '…' : node.title;
+                    const isSelected = node.id === activeSelectedNodeId;
+                    const isNeighbor = !!activeSelectedNodeId
+                      && !isSelected && layout.relatedNodeIds.has(node.id);
+                    const isDimmed = !!activeSelectedNodeId
+                      && !layout.relatedNodeIds.has(node.id);
+                    const typeLabel = graphNodeTypeLabels[node.node_type];
+                    const statusLabel = graphNodeStatusLabels[node.status] ?? node.status;
+                    const title = node.label.length > 24 ? node.label.slice(0, 23) + '…' : node.label;
+                    const subtitle = node.subtitle.length > 34 ? node.subtitle.slice(0, 33) + '…' : node.subtitle;
+                    const icon = ({ page: 'P', claim: 'C', evidence: 'E', revision: 'V', source: 'S' } as const)[node.node_type];
+                    const actionLabel = node.node_type === 'page' ? '打开页面' : '查看' + typeLabel;
                     return (
                       <g
-                        key={node.page_id}
-                        className={
-                          'reader-graph-node is-' + node.content_status
+                        key={node.id}
+                        className={'reader-graph-node reader-graph-node--' + node.node_type
+                          + (node.status ? ' is-' + node.status : '')
                           + (isSelected ? ' is-selected' : '')
                           + (isNeighbor ? ' is-neighbor' : '')
-                          + (isDimmed ? ' is-dimmed' : '')
-                        }
-                        transform={'translate(' + (position.x - GRAPH_NODE_WIDTH / 2)
-                          + ', ' + (position.y - GRAPH_NODE_HEIGHT / 2) + ')'}
+                          + (isDimmed ? ' is-dimmed' : '')}
+                        transform={'translate(' + (position.x - UNIFIED_GRAPH_NODE_WIDTH / 2)
+                          + ', ' + (position.y - UNIFIED_GRAPH_NODE_HEIGHT / 2) + ')'}
                         role="button"
                         tabIndex={0}
-                        aria-label={'打开页面：' + node.title + '；类型：' + node.page_type
-                          + '；状态：' + statusLabel + '；入链：' + metrics.incomingLinks
-                          + '；出链：' + metrics.outgoingLinks}
-                        onClick={() => onNavigate(node.page_id)}
+                        aria-label={actionLabel + '：' + node.label + '；' + typeLabel
+                          + '；状态：' + statusLabel + '；入边：' + metrics.incoming
+                          + '；出边：' + metrics.outgoing}
+                        onClick={() => handleNodeActivate(node)}
                         onKeyDown={(event) => {
                           if (event.key === 'Enter' || event.key === ' ') {
                             event.preventDefault();
-                            onNavigate(node.page_id);
+                            handleNodeActivate(node);
                           }
                         }}
                       >
-                        <title>{node.title} · {node.page_id} · {statusLabel} · {subtitle}</title>
-                        <rect width={GRAPH_NODE_WIDTH} height={GRAPH_NODE_HEIGHT} rx="11" />
-                        <circle className="reader-graph-node-icon" cx="27" cy="36" r="15" />
-                        <FileText x="19" y="28" size="16" className="reader-graph-file" aria-hidden="true" />
-                        <circle className="reader-graph-node-status" cx={GRAPH_NODE_WIDTH - 15} cy="14" r="4.5" />
+                        <title>{node.label} · {node.subtitle} · {statusLabel}</title>
+                        <rect width={UNIFIED_GRAPH_NODE_WIDTH} height={UNIFIED_GRAPH_NODE_HEIGHT} rx="11" />
+                        <circle className="reader-graph-node-icon" cx="27" cy="41" r="15" />
+                        <text x="27" y="45" textAnchor="middle" className="reader-graph-node-icon-label">{icon}</text>
                         <text x="52" y="29" dominantBaseline="middle" className="reader-graph-node-title"
                           clipPath="url(#reader-graph-title-clip)">
                           {title}
                         </text>
-                        <text x="52" y="51" dominantBaseline="middle" className="reader-graph-node-meta"
+                        <text x="52" y="53" dominantBaseline="middle" className="reader-graph-node-meta"
                           clipPath="url(#reader-graph-meta-clip)">
                           {subtitle}
                         </text>
+                        <text x={UNIFIED_GRAPH_NODE_WIDTH - 12} y="15" textAnchor="end"
+                          className="reader-graph-node-type">{typeLabel}</text>
                       </g>
                     );
                   })}
@@ -365,24 +551,32 @@ function PageGraphPanel({
               </svg>
             </div>
           ) : (
-            <div className="reader-graph-empty">当前页面类型筛选下没有可显示的页面</div>
-          )}
-
-          {graph.truncated && (
-            <div className="reader-graph-truncated">
-              <AlertCircle size={13} /> 当前图谱受到节点或解析数量上限约束，部分页面关系未显示
+            <div className="reader-graph-empty">
+              {graph.nodes.length === 0
+                ? '当前快照没有可显示的页面'
+                : '当前筛选条件下没有可显示的知识关系'}
             </div>
           )}
-          {graph.warnings.length > 0 && (
+
+          {selectedKnowledgeNode && (
+            <GraphKnowledgeDetails node={selectedKnowledgeNode} />
+          )}
+
+          {(graph.truncated || graph.knowledge_graph?.truncated) && (
+            <div className="reader-graph-truncated">
+              <AlertCircle size={13} /> 当前图谱达到节点或关系数量上限，部分关系未显示
+            </div>
+          )}
+          {graphWarnings.length > 0 && (
             <details className="reader-graph-warnings">
               <summary>图谱详情</summary>
-              <p>{graph.warnings.length} 项链接或解析提醒</p>
+              <p>{graphWarnings.length} 项链接或元数据提醒</p>
               <ul>
-                {graph.warnings.map((warning, index) => (
-                  <li key={(warning.page_id ?? 'graph') + '-' + (warning.target ?? '') + '-' + index}>
-                    <strong>{warning.page_id ?? '图谱'}</strong>
+                {graphWarnings.map((warning) => (
+                  <li key={warning.key}>
+                    <strong>{warning.location}</strong>
                     {warning.target && <code>{warning.target}</code>}
-                    <span>{warning.reason}</span>
+                    <span>{warning.message}</span>
                   </li>
                 ))}
               </ul>
@@ -390,8 +584,56 @@ function PageGraphPanel({
           )}
         </>
       )}
-      {graph && graph.nodes.length === 0 && <div className="reader-graph-empty">当前快照没有可显示的页面</div>}
     </div>
+  );
+}
+
+function visibleIdsHas(nodes: GraphCanvasNode[], id: string): boolean {
+  return nodes.some((node) => node.id === id);
+}
+
+function GraphKnowledgeDetails({ node }: { node: GraphCanvasNode }) {
+  const status = graphNodeStatusLabels[node.status] ?? node.status;
+  return (
+    <section className="reader-graph-selection" aria-label="选中知识详情">
+      <header>
+        <strong>{graphNodeTypeLabels[node.node_type]}详情</strong>
+        <span className={'reader-knowledge-status is-' + node.status}>{status}</span>
+      </header>
+      {node.node_type === 'claim' && (
+        <>
+          <p>{node.statement}</p>
+          <small>{node.claim_id} · {node.scope_type}: {node.scope_id}</small>
+          {node.evidence_integrity === 'incomplete' && <p className="reader-graph-selection-warning">该观点的证据引用不完整</p>}
+          {node.reasoning && <p><strong>推理：</strong>{node.reasoning}</p>}
+          {node.limitations && <p><strong>限制：</strong>{node.limitations}</p>}
+          {node.assumptions && node.assumptions.length > 0 && <p><strong>假设：</strong>{node.assumptions.join('；')}</p>}
+        </>
+      )}
+      {node.node_type === 'evidence' && (
+        <>
+          <p><strong>{node.evidence_id}</strong> · {node.evidence_type}</p>
+          <small>{node.source_name || node.source_id} · Revision {node.revision_id}</small>
+          {node.excerpt && <blockquote>{node.excerpt}</blockquote>}
+          {node.revision_status && <small>来源版本状态：{graphNodeStatusLabels[node.revision_status] ?? node.revision_status}</small>}
+        </>
+      )}
+      {node.node_type === 'revision' && (
+        <>
+          <p><strong>{node.revision_id}</strong></p>
+          <small>Source ID：{node.source_id}</small>
+          <small>版本状态：{graphNodeStatusLabels[node.revision_status ?? ''] ?? node.revision_status}</small>
+        </>
+      )}
+      {node.node_type === 'source' && (
+        <>
+          <p><strong>{node.label}</strong></p>
+          <small>Source ID：{node.source_id}</small>
+          {node.adapter && <small>Adapter：{node.adapter}</small>}
+          <small>访问状态：{graphNodeStatusLabels[node.access_status ?? ''] ?? node.access_status}</small>
+        </>
+      )}
+    </section>
   );
 }
 
@@ -759,8 +1001,8 @@ export default function ReaderView({ knowledgeBaseId }: ReaderProps) {
       <main className={view === 'chat' ? 'workspace-content workspace-content--chat' : 'workspace-content'}>
         <section className="workspace-graph" aria-labelledby="graph-heading" hidden={view !== 'graph'}>
           <header className="workspace-panel-heading graph-heading">
-            <h1 id="graph-heading">页面关系图</h1>
-            <p>沿着文章链接探索 Wiki。点击节点打开正文。</p>
+            <h1 id="graph-heading">知识图谱</h1>
+            <p>连接页面、观点、证据、来源与版本；点击节点查看详情或打开正文。</p>
           </header>
           {snapshotError ? (
             <p className="workspace-notice" role="alert">{snapshotError}</p>

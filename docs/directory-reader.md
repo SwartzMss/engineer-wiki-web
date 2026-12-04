@@ -71,7 +71,7 @@ knowledge_bases:
 - Page-Source Map 的 `path` 可使用工作区相对路径（例如 `wiki/knowledge/module.md`）或 Wiki 根目录相对路径；Reader 会结合当前知识库配置路径解析。若页面 frontmatter 未声明 `type`，则使用 Map 中的 `page_type`；两者都显式声明且不一致时拒绝该映射并产生警告。
 - Manifest 的 `reference` 和 Adapter 私有元数据不会暴露给浏览器。Locator 作为结构化数据展示，Web 不解释 Adapter 语义，也不重新打开原始 Source。
 - 结构化元数据文件的内容摘要纳入 Wiki `snapshot_id`。即使 Markdown 未变化，只要 Manifest、Claim、Evidence 或 Map 发生变化，旧 Search / Graph / Chat 快照也会失效。
-- 当前 Reader 页面详情展示 Claim 和其关联 Evidence；Search 检索 Markdown 标题 / 正文及 Claim 陈述、Reasoning、范围、Assumptions、Evidence 摘录和来源名称；页面关系图仍只表示 Markdown 链接，Chat 仍只向 Agent 提供 Markdown 页面。后续阶段再接入结构化知识关系图和 Evidence-aware Chat。
+- Reader 页面详情展示 Claim 和其关联 Evidence；Search 检索 Markdown 标题 / 正文及 Claim、Evidence；知识图谱同时展示 Markdown 页面链接和 Reader 已校验的 Page、Claim、Evidence、Revision、Source 关系。Chat 仍只向 Agent 提供 Markdown 页面，后续阶段再接入 Evidence-aware Chat。
 
 ## 增量缓存
 

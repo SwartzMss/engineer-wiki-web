@@ -6,7 +6,7 @@
 |---|---|
 | Reader | 浏览 Markdown 页面、Claims、Evidence 与来源版本 |
 | Search | 检索 Markdown、Claims 与 Evidence，支持类型、状态和来源筛选 |
-| 页面关系图 | 力导向关系布局、页面类型筛选、入链 / 出链统计及关联页面高亮 |
+| 知识图谱 | 联合展示页面、Claim、Evidence、Revision、Source 及 Markdown 链接，支持关系追溯与节点详情 |
 | Chat | 通过 TRAE ACP 按需读取 Wiki，支持多轮对话、引用、历史和取消 |
 
 Web 只消费知识，不负责生成、修改或发布知识。不依赖 Git、Skill 仓库、独立模型 API 或 Registry。

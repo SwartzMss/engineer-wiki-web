@@ -42,12 +42,19 @@ def _page(
     }
 
 
-def _snapshot(pages: list[dict], knowledge_base_id: str = "demo") -> dict:
-    return {
+def _snapshot(
+    pages: list[dict],
+    knowledge_base_id: str = "demo",
+    knowledge_summary: dict | None = None,
+) -> dict:
+    snapshot = {
         "knowledge_base_id": knowledge_base_id,
         "snapshot_id": "snapshot-001",
         "page_details": {page["page_id"]: page for page in pages},
     }
+    if knowledge_summary is not None:
+        snapshot["knowledge_summary"] = knowledge_summary
+    return snapshot
 
 
 def _graph(pages: list[dict], **kwargs) -> dict:
@@ -284,3 +291,130 @@ def test_graph_rejects_a_snapshot_for_another_knowledge_base():
 
     with pytest.raises(GraphError):
         build_graph(_knowledge_base(), snapshot)
+
+
+
+def test_graph_builds_deduplicated_claim_evidence_revision_and_source_relations():
+    revision_id = "a" * 40
+    claim = {
+        "claim_id": "claim.startup.order",
+        "statement": "启动时先初始化配置，再启动服务。",
+        "scope_type": "process",
+        "scope_id": "startup",
+        "status": "verified",
+        "evidence_integrity": "complete",
+        "evidence_refs": [{"evidence_id": "ev.startup.config", "relation": "supports"}],
+    }
+    evidence = {
+        "evidence_id": "ev.startup.config",
+        "source_id": "source.repo",
+        "source_name": "工程源码",
+        "revision_id": revision_id,
+        "revision_status": "selected",
+        "evidence_type": "implementation",
+        "status": "valid",
+        "excerpt": "initialize_config(); start_service();",
+        "locator": {"type": "git.line_range", "value": {"path": "src/startup.cpp", "start": 10}},
+    }
+    source = {
+        "source_id": "source.repo",
+        "name": "工程源码",
+        "adapter": "git",
+        "access_status": "accessible",
+    }
+    knowledge = {
+        "claims": [claim],
+        "evidence": [evidence],
+        "sources": [source],
+        "source_revisions": [{"source_id": "source.repo", "revision_id": revision_id}],
+    }
+    pages = [
+        _page("page-a", "wiki/a.md", "[B](b.md)", title="启动流程", page_type="process", content_status="accepted")
+        | {"knowledge": knowledge},
+        _page("page-b", "wiki/b.md", title="配置模块", page_type="module", content_status="accepted")
+        | {"knowledge": knowledge},
+    ]
+    snapshot = _snapshot(
+        pages,
+        knowledge_summary={
+            "status": "complete",
+            "source_count": 1,
+            "claim_count": 1,
+            "evidence_count": 1,
+            "mapped_page_count": 2,
+            "warning_count": 0,
+        },
+    )
+
+    result = build_graph(_knowledge_base(), snapshot)
+    knowledge_graph = result["knowledge_graph"]
+    nodes = knowledge_graph["nodes"]
+    edges = knowledge_graph["edges"]
+
+    assert knowledge_graph["status"] == "complete"
+    assert [node["node_type"] for node in nodes].count("claim") == 1
+    assert [node["node_type"] for node in nodes].count("evidence") == 1
+    assert [node["node_type"] for node in nodes].count("revision") == 1
+    assert [node["node_type"] for node in nodes].count("source") == 1
+    assert any(
+        edge["source_id"] == "page:page-a"
+        and edge["target_id"] == "claim:claim.startup.order"
+        and edge["relation_type"] == "has_claim"
+        for edge in edges
+    )
+    assert any(
+        edge["source_id"] == "claim:claim.startup.order"
+        and edge["target_id"] == "evidence:ev.startup.config"
+        and edge["relation_type"] == "supports"
+        for edge in edges
+    )
+    assert any(edge["relation_type"] == "from_revision" for edge in edges)
+    assert any(edge["relation_type"] == "belongs_to_source" for edge in edges)
+    assert any(edge["relation_type"] == "references_revision" for edge in edges)
+    assert result["edges"][0]["source_page_id"] == "page-a"
+    assert "locator" not in str(nodes)
+
+
+def test_graph_keeps_markdown_only_wikis_usable_without_knowledge_nodes():
+    result = _graph([_page("a", "wiki/a.md", "[B](b.md)"), _page("b", "wiki/b.md")])
+
+    assert result["knowledge_graph"]["status"] == "not_present"
+    assert result["knowledge_graph"]["nodes"] == []
+    assert result["knowledge_graph"]["edges"] == []
+    assert len(result["nodes"]) == 2
+    assert len(result["edges"]) == 1
+
+
+def test_graph_limits_knowledge_nodes_and_drops_edges_to_truncated_nodes():
+    claims = [
+        {
+            "claim_id": f"claim.{index:03d}",
+            "statement": f"结论 {index}",
+            "scope_type": "module",
+            "scope_id": "demo",
+            "status": "unknown",
+            "evidence_refs": [],
+        }
+        for index in range(250)
+    ]
+    page = _page("a", "wiki/a.md") | {
+        "knowledge": {
+            "claims": claims,
+            "evidence": [],
+            "sources": [],
+            "source_revisions": [],
+        }
+    }
+
+    result = _graph([page])
+    knowledge_graph = result["knowledge_graph"]
+
+    assert knowledge_graph["truncated"] is True
+    assert len(knowledge_graph["nodes"]) == 200
+    kept_ids = {node["id"] for node in knowledge_graph["nodes"]}
+    assert all(
+        edge["source_id"] in kept_ids | {"page:a"}
+        and edge["target_id"] in kept_ids | {"page:a"}
+        for edge in knowledge_graph["edges"]
+    )
+    assert any("数量上限" in item["message"] for item in knowledge_graph["warnings"])

@@ -32,6 +32,8 @@ Windows 和 Linux 分别记录；真实 TRAE 未验证的平台不得标记为�
 | R09 | 接入缺少或版本错误的结构化元数据 | Markdown 页面仍可阅读；知识状态显示 partial / invalid 并提供警告，不把无效引用展示为有效证据 |
 | R10 | 搜索只存在于 Claim 陈述 / Reasoning 或 Evidence 摘录中的词 | 返回对应 Wiki 页面；结果标注命中类型和 Claim / Evidence ID、状态；点击后打开对应页面 |
 | R11 | 使用旧版 v4 Search SQLite 索引接入结构化 Wiki | 自动重建 v5 索引；结构化知识检索结果正确，不要求手动删除 runtime 索引 |
+| R12 | 接入含 Claim / Evidence / Source / Revision 的结构化 Wiki 并打开知识图谱 | 同一张图展示 Page → Claim → Evidence → Revision → Source；支持 supports / contradicts / qualifies 关系；共享节点去重；点击 Page 打开正文，点击其他节点展示详情 |
+| R13 | 接入普通 Markdown Wiki 或存在 partial / invalid 元数据的 Wiki | 无元数据时保留原有页面链接图；结构化元数据异常时只展示 Reader 校验通过的记录，并显示警告，不展示 Locator payload 或私有元数据 |
 
 ## 2. ACP 实机诊断及安全边界
 
@@ -60,7 +62,7 @@ A02 验证实际问答传输和跨进程会话。需要强隔离的环境应另�
 ## 发布门槛
 
 - [ ] 最新 main 的 Ubuntu、Windows 后端及前端 CI 全通过。
-- [ ] R01–R11 通过。
+- [ ] R01–R13 通过。
 - [ ] 目标平台 A01–A03 与 C01–C07 实机通过。
 - [ ] README 和安装命令从干净工作区验证。
 - [ ] 未解决问题、适用平台及限制已记录。
