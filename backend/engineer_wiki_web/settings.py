@@ -26,7 +26,9 @@ class Settings:
         # On a missing/invalid file, load_config reports the actual error;
         # this fallback keeps API diagnostics available.
         try:
-            raw = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+            from .config import _UniqueKeyLoader
+
+            raw = yaml.load(config_path.read_text(encoding="utf-8"), Loader=_UniqueKeyLoader)
             value = raw.get("workspace_root", "..") if isinstance(raw, dict) else ".."
             if isinstance(value, str) and value.strip():
                 configured_root = Path(value).expanduser()
