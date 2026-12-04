@@ -19,7 +19,7 @@ class Settings:
 
     @classmethod
     def from_project(cls) -> "Settings":
-        config_path = (PROJECT_ROOT / CONFIG_RELATIVE_PATH).resolve()
+        config_path = PROJECT_ROOT / CONFIG_RELATIVE_PATH
         workspace_root = (PROJECT_ROOT / DEFAULT_WORKSPACE_ROOT).resolve()
 
         # The project-root YAML is the only user-facing application config.
