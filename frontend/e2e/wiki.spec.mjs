@@ -7,7 +7,7 @@ const summary = (id, title, path) => ({
   change_id: '', source_count: 0,
 });
 const overview = summary('overview', '演示总览', 'index.md');
-const core = summary('core', '核心模块', 'modules/core.md');
+const core = { ...summary('core', '核心模块', 'modules/core.md'), page_type: 'module' };
 const pages = [overview, core];
 
 async function fixture(page) {
@@ -94,12 +94,23 @@ test('Workspace opens on the graph, with articles available from nodes and searc
   await fixture(page);
   await openWorkspace(page);
   await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.locator('.reader-graph-node')).toHaveCount(2);
+  await expect(page.getByText('2 个页面', { exact: false })).toBeVisible();
+  const graphTypeFilter = page.getByLabel('图谱页面类型筛选');
+  await graphTypeFilter.selectOption('module');
+  await expect(page.locator('.reader-graph-node')).toHaveCount(1);
+  await expect(page.getByText('1 / 2 个页面', { exact: false })).toBeVisible();
+  await graphTypeFilter.selectOption('');
+  await expect(page.locator('.reader-graph-node')).toHaveCount(2);
   await page.getByRole('button', { name: '打开页面：演示总览' }).click();
   await page.getByRole('link', { name: '阅读核心模块' }).click();
   await expect(page.locator('.reader-article h1')).toHaveText('核心模块');
+  await expect(page.locator('.reader-graph-node.is-selected')).toHaveCount(1);
+  await expect(page.locator('.reader-graph-node.is-neighbor')).toHaveCount(1);
   await page.reload();
   await expect(page.getByRole('dialog').locator('h1')).toHaveText('核心模块');
   await page.getByRole('button', { name: '关闭正文' }).click();
+  await expect(page.locator('.reader-graph-node.is-selected')).toHaveCount(1);
   await page.getByLabel('搜索知识').fill('启动流程');
   await page.locator('.reader-search-result').click();
   await expect(page.locator('.reader-article h1')).toHaveText('核心模块');

@@ -63,6 +63,17 @@ Search 和 Graph 均通过 `load_snapshot_data` 获取 Reader 可见页面。它
 
 node：page_id、title、page_type、content_status。edge：source_page_id、target_page_id、link_text、target_path、anchor。点击节点使用 Reader 页面接口导航。
 
+
+### 图谱交互
+
+前端在原有「页面关系图」入口使用确定性力导向布局：关联页面自然聚集，选中的页面置于画布中心。相同起点和终点之间的多条 Markdown 链接在画布中合并为一条有向关系边，边宽和悬停提示保留链接数量及部分链接文本；API 返回的原始边不合并，也不丢失锚点信息。
+
+- 节点展示页面标题、页面类型、内容状态，以及入链 / 出链数量。
+- 选中页面后突出显示其直接关联节点和关系边，弱化无关节点；关闭正文后仍保留当前图谱焦点。
+- 可按页面类型筛选节点；筛选仅影响画布，不改变 Wiki、搜索结果或底层快照。
+- 图谱统计区分别展示当前显示的页面数、去重后的有向页面关系数和原始 Markdown 链接数。
+- 图谱只呈现来源中明确存在的 Markdown 页面链接，不推断 Claim、Evidence、代码调用或运行时依赖。
+
 ## 错误与验证
 
 HTTP 404：知识库或中心页面不存在；409：目录读取失败或快照变化；422：参数无效；503：配置或索引 / 图谱不可用。模块错误使用 detail.code / detail.message；配置、框架校验等按实际 API 返回。
