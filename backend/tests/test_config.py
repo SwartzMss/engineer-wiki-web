@@ -90,7 +90,7 @@ def test_settings_do_not_accept_duplicate_workspace_root(tmp_path: Path, monkeyp
 def test_config_rejects_workspace_root_changed_after_settings_load(tmp_path: Path):
     path = tmp_path / "config.yaml"
     path.write_text(
-        "schema_version: 1\\nworkspace_root: other\\nknowledge_bases: []\\n",
+        "schema_version: 1\nworkspace_root: other\nknowledge_bases: []\n",
         encoding="utf-8",
     )
 
