@@ -21,7 +21,7 @@ def _setup(tmp_path):
     (root / "_meta").mkdir()
     (root / "_meta" / "private.md").write_text("Hidden metadata", encoding="utf-8")
     config = tmp_path / "config.yaml"
-    config.parent.mkdir(parents=True)
+    config.parent.mkdir(parents=True, exist_ok=True)
     config.write_text(json.dumps({"schema_version": 1, "workspace_root": ".", "knowledge_bases": [kb.model_dump()]}), encoding="utf-8")
     return kb, RunStore.for_workspace(tmp_path)
 
