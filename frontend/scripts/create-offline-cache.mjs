@@ -61,9 +61,25 @@ if (unsupported.length > 0) {
 }
 
 const packageUrls = [...new Set(packages.map(([, item]) => item.resolved))];
+const supportedPlatforms = ["linux-x64", "windows-x64"];
+const supportedPlatformPackages = new Set([
+  "@esbuild/linux-x64",
+  "@esbuild/win32-x64",
+  "@rollup/rollup-linux-x64-gnu",
+  "@rollup/rollup-linux-x64-musl",
+  "@rollup/rollup-win32-x64-gnu",
+  "@rollup/rollup-win32-x64-msvc",
+]);
+function packageNameFromLockPath(path) {
+  const marker = path.lastIndexOf("node_modules/");
+  return path.slice(marker + "node_modules/".length);
+}
 const platformUrls = [...new Set(
-  packages.filter(([, item]) => item.os || item.cpu).map(([, item]) => item.resolved),
+  packages
+    .filter(([path, item]) => (item.os || item.cpu) && supportedPlatformPackages.has(packageNameFromLockPath(path)))
+    .map(([, item]) => item.resolved),
 )];
+
 if (packageUrls.length === 0) {
   throw new Error("package-lock.json 中没有可打包的 npm 依赖。");
 }
@@ -87,6 +103,8 @@ if (!force) {
     if (
       manifest.package_lock_sha256 === packageLockSha256 &&
       manifest.package_count === packageUrls.length &&
+      manifest.platform_package_count === platformUrls.length &&
+      JSON.stringify(manifest.supported_platforms) === JSON.stringify(supportedPlatforms) &&
       manifest.node_major === nodeMajor &&
       manifest.npm_major === npmMajor &&
       archiveMatches
@@ -101,7 +119,7 @@ if (!force) {
   }
 }
 
-console.log(`准备缓存 ${packageUrls.length} 个锁定的 npm 包（包含所有平台的可选依赖）……`);
+console.log(`准备缓存 ${packageUrls.length} 个锁定的 npm 包，目标平台：${supportedPlatforms.join(" / ")}……`);
 await rm(cacheDir, { recursive: true, force: true });
 await mkdir(cacheDir, { recursive: true });
 await mkdir(offlineDir, { recursive: true });
@@ -147,6 +165,7 @@ const manifest = {
   package_lock_sha256: packageLockSha256,
   package_count: packageUrls.length,
   platform_package_count: platformUrls.length,
+  supported_platforms: supportedPlatforms,
   node_major: nodeMajor,
   npm_major: npmMajor,
   archive: "npm-cache.tar.gz",
