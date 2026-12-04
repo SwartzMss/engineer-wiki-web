@@ -89,7 +89,9 @@ run(npmCommand, [
   cacheDir,
   "--no-audit",
   "--no-fund",
-]);
+], {
+  env: { ...process.env, PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1", npm_config_offline: "true" },
+});
 
 await rm(cacheDir, { recursive: true, force: true });
 console.log("前端依赖安装完成；安装过程未访问 npm registry。");
