@@ -73,10 +73,14 @@ def _same_open_file(path_info: os.stat_result, handle_info: os.stat_result) -> b
     return (
         stat.S_ISREG(path_info.st_mode) and stat.S_ISREG(handle_info.st_mode)
         and not _is_link(path_info) and not _is_link(handle_info)
+        # On Windows, lstat() and fstat() can report different ctime_ns
+        # values for the same open file (for example, due to timestamp
+        # conversion). Keep ctime checks within each stat interface, but do
+        # not compare ctime across the path and file-descriptor interfaces.
         and (path_info.st_dev, path_info.st_ino, path_info.st_size,
-             path_info.st_mtime_ns, path_info.st_ctime_ns)
+             path_info.st_mtime_ns)
         == (handle_info.st_dev, handle_info.st_ino, handle_info.st_size,
-            handle_info.st_mtime_ns, handle_info.st_ctime_ns)
+            handle_info.st_mtime_ns)
     )
 
 
