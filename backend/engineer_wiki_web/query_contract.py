@@ -3,9 +3,27 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
+class EvidenceRelation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    evidence_id: str = Field(min_length=1, max_length=128)
+    relation: Literal["supports", "contradicts", "qualifies"]
+
+
 class QueryCitation(BaseModel):
     model_config = ConfigDict(extra="forbid")
     page_id: str = Field(min_length=1, max_length=256)
+    claim_ids: list[str] = Field(default_factory=list, max_length=20)
+    evidence_ids: list[str] = Field(default_factory=list, max_length=20)
+
+    @model_validator(mode="after")
+    def check_ids(self):
+        if any(not value or len(value) > 128 for value in [*self.claim_ids, *self.evidence_ids]):
+            raise ValueError("Claim / Evidence ID 无效")
+        if len(set(self.claim_ids)) != len(self.claim_ids):
+            raise ValueError("Claim 引用不能重复")
+        if len(set(self.evidence_ids)) != len(self.evidence_ids):
+            raise ValueError("Evidence 引用不能重复")
+        return self
 
 
 class HostAnswer(BaseModel):
@@ -25,16 +43,121 @@ class HostAnswer(BaseModel):
         return self
 
 
-class QueryResult(HostAnswer):
+class ClaimCitation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    claim_id: str
+    statement: str
+    scope_type: str
+    scope_id: str
+    status: str
+    evidence_integrity: str
+    evidence_refs: list[EvidenceRelation] = Field(default_factory=list)
+    reasoning: str | None = None
+    limitations: str | None = None
+    assumptions: list[str] = Field(default_factory=list)
+
+
+class EvidenceCitation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    evidence_id: str
+    evidence_type: str
+    status: str
+    source_id: str
+    source_name: str | None = None
+    revision_id: str
+    revision_status: str
+    excerpt: str | None = None
+    checked_at: str | None = None
+
+
+class BoundQueryCitation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    page_id: str
+    claim_ids: list[str] = Field(default_factory=list)
+    evidence_ids: list[str] = Field(default_factory=list)
+    claims: list[ClaimCitation] = Field(default_factory=list)
+    evidence: list[EvidenceCitation] = Field(default_factory=list)
+
+
+class QueryResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    outcome: Literal["PASS", "PARTIAL", "BLOCKED", "FAIL"]
+    answer: str = Field(min_length=1, max_length=40000)
+    citations: list[BoundQueryCitation] = Field(default_factory=list, max_length=100)
     snapshot_id: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
 def bind_answer(raw: dict, snapshot: dict) -> QueryResult:
     answer = HostAnswer.model_validate(raw)
+    bound_citations = []
     for citation in answer.citations:
         page = snapshot["page_details"].get(citation.page_id)
         if page is None:
             raise ValueError("引用的页面不在固定 Wiki 快照")
+        knowledge = page.get("knowledge") or {}
+        claims_by_id = {
+            item["claim_id"]: item for item in knowledge.get("claims", [])
+            if isinstance(item, dict) and isinstance(item.get("claim_id"), str)
+        }
+        evidence_by_id = {
+            item["evidence_id"]: item for item in knowledge.get("evidence", [])
+            if isinstance(item, dict) and isinstance(item.get("evidence_id"), str)
+        }
+        if any(claim_id not in claims_by_id for claim_id in citation.claim_ids):
+            raise ValueError("引用的 Claim 不属于该页面的固定快照")
+        if any(evidence_id not in evidence_by_id for evidence_id in citation.evidence_ids):
+            raise ValueError("引用的 Evidence 不属于该页面的固定快照")
+
+        if citation.claim_ids and citation.evidence_ids:
+            linked_evidence = {
+                ref["evidence_id"]
+                for claim_id in citation.claim_ids
+                for ref in claims_by_id[claim_id].get("evidence_refs", [])
+                if isinstance(ref, dict) and isinstance(ref.get("evidence_id"), str)
+            }
+            if any(evidence_id not in linked_evidence for evidence_id in citation.evidence_ids):
+                raise ValueError("Evidence 与所引用 Claim 的关系不匹配")
+
+        claims = []
+        for claim_id in citation.claim_ids:
+            item = claims_by_id[claim_id]
+            claims.append(ClaimCitation(
+                claim_id=claim_id,
+                statement=item["statement"],
+                scope_type=item["scope_type"],
+                scope_id=item["scope_id"],
+                status=item["status"],
+                evidence_integrity=item.get("evidence_integrity", "incomplete"),
+                evidence_refs=item.get("evidence_refs", []),
+                reasoning=item.get("reasoning"),
+                limitations=item.get("limitations"),
+                assumptions=item.get("assumptions", []),
+            ))
+        evidence = []
+        for evidence_id in citation.evidence_ids:
+            item = evidence_by_id[evidence_id]
+            # Explicit allowlist: never serialize locator or producer-private fields.
+            evidence.append(EvidenceCitation(
+                evidence_id=evidence_id,
+                evidence_type=item["evidence_type"],
+                status=item["status"],
+                source_id=item["source_id"],
+                source_name=item.get("source_name"),
+                revision_id=item["revision_id"],
+                revision_status=item.get("revision_status", "unknown"),
+                excerpt=item.get("excerpt"),
+                checked_at=item.get("checked_at"),
+            ))
+        bound_citations.append(BoundQueryCitation(
+            page_id=citation.page_id,
+            claim_ids=citation.claim_ids,
+            evidence_ids=citation.evidence_ids,
+            claims=claims,
+            evidence=evidence,
+        ))
     return QueryResult(
-        **answer.model_dump(), snapshot_id=snapshot["snapshot_id"],
+        outcome=answer.outcome,
+        answer=answer.answer,
+        citations=bound_citations,
+        snapshot_id=snapshot["snapshot_id"],
     )

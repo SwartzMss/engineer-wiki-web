@@ -587,3 +587,32 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .reader-graph-relation-legend .is-contradicts { border-color: #d77c76; border-block-start-style: dashed; }
 .reader-graph-relation-legend .is-qualifies { border-color: #d1ad69; border-block-start-style: dotted; }
 .reader-graph-relation-legend .is-provenance { border-color: #8fa9c7; }
+
+.chat-knowledge-citation {
+  flex: 1 0 100%;
+  min-inline-size: 0;
+  margin-block-start: .25rem;
+  padding: .45rem .6rem;
+  border: 1px solid var(--line);
+  border-radius: .55rem;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: .78rem;
+}
+.chat-knowledge-citation summary { cursor: pointer; color: var(--accent); }
+.chat-knowledge-citation article { display: grid; gap: .25rem; margin-block-start: .55rem; }
+.chat-knowledge-citation article + article { padding-block-start: .5rem; border-block-start: 1px solid var(--line); }
+.chat-knowledge-citation strong { color: var(--text); font-size: .78rem; }
+.chat-knowledge-citation p { margin: 0; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-knowledge-citation small { color: var(--muted); overflow-wrap: anywhere; }
+.chat-knowledge-citation blockquote {
+  margin: 0;
+  padding-inline-start: .6rem;
+  border-inline-start: 2px solid #547d6d;
+  color: var(--muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.reader-query-citations > li { display: grid; justify-items: start; gap: .35rem; min-inline-size: 0; }
+.chat-knowledge-citation { width: 100%; box-sizing: border-box; }

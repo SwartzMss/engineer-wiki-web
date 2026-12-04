@@ -118,6 +118,39 @@ export async function fetchWikiGraph(
 }
 
 
+export interface QueryClaimCitation {
+  claim_id: string;
+  statement: string;
+  scope_type: string;
+  scope_id: string;
+  status: string;
+  evidence_integrity: string;
+  evidence_refs: Array<{ evidence_id: string; relation: 'supports' | 'contradicts' | 'qualifies' }>;
+  reasoning?: string | null;
+  limitations?: string | null;
+  assumptions: string[];
+}
+
+export interface QueryEvidenceCitation {
+  evidence_id: string;
+  evidence_type: string;
+  status: string;
+  source_id: string;
+  source_name?: string | null;
+  revision_id: string;
+  revision_status: string;
+  excerpt?: string | null;
+  checked_at?: string | null;
+}
+
+export interface QueryCitation {
+  page_id: string;
+  claim_ids?: string[];
+  evidence_ids?: string[];
+  claims?: QueryClaimCitation[];
+  evidence?: QueryEvidenceCitation[];
+}
+
 export interface QueryRun {
   run_id: string;
   request: { input: { question: string; snapshot_id: string; chat_id: string } };
@@ -130,7 +163,7 @@ export interface QueryRun {
     outcome: string;
     answer: string;
     snapshot_id: string;
-    citations: Array<{ page_id: string }>;
+    citations: QueryCitation[];
   } | null;
 }
 

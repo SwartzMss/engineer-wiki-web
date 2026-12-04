@@ -23,7 +23,7 @@ flowchart LR
 | Catalog / API | 加载目录配置、校验路径、提供 HTTP 接口 |
 | Reader | 读取 Markdown、可选 frontmatter、Source Manifest、Claim、Evidence、Page-Source Map 及统一内容快照 |
 | Search / Graph | 共用 Reader 可见快照；Search 检索 Markdown、Claim、Evidence，Graph 展示页面链接及结构化知识关系 |
-| Query Worker | 复建只读视图、ACP 会话恢复、回答及页面引用校验 |
+| Query Worker | 复建只读视图与结构化证据 sidecar、ACP 会话恢复、Claim / Evidence 引用绑定及页面归属校验 |
 | Web UI | 知识库、阅读、搜索、交互式知识图谱和 Chat |
 | SQLite | Chat 历史、轮次、运行状态、事件和派生搜索索引 |
 

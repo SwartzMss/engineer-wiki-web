@@ -221,9 +221,32 @@ test('Chat renders Markdown, retains history, cancels follow-up and rejects stal
   await expect(page.getByRole('button', { name: '停止生成' })).toBeVisible();
   Object.assign(state.runs[0], {
     execution_status: 'completed', stage: 'completed', outcome: 'PASS',
-    query_result: { outcome: 'PASS', answer: '## 模块职责\n\n**初始化**', snapshot_id: original, citations: [{ page_id: 'core' }] },
+    query_result: {
+      outcome: 'PASS', answer: '## 模块职责\\n\\n**初始化**', snapshot_id: original,
+      citations: [{
+        page_id: 'core',
+        claim_ids: ['claim.core.startup'],
+        evidence_ids: ['ev.core.startup'],
+        claims: [{
+          claim_id: 'claim.core.startup', statement: '启动流程由初始化阶段驱动',
+          scope_type: 'process', scope_id: 'startup', status: 'verified',
+          evidence_integrity: 'complete',
+          evidence_refs: [{ evidence_id: 'ev.core.startup', relation: 'supports' }],
+          assumptions: [],
+        }],
+        evidence: [{
+          evidence_id: 'ev.core.startup', evidence_type: 'implementation', status: 'valid',
+          source_id: 'source-core', source_name: 'Core Source', revision_id: 'abc123',
+          revision_status: 'selected', excerpt: 'startup.initialize() precedes service.start().',
+        }],
+      }],
+    },
   });
   await expect(page.locator('.chat-markdown h2')).toHaveText('模块职责');
+  await expect(page.locator('.chat-knowledge-citation')).toContainText('claim.core.startup');
+  await expect(page.locator('.chat-knowledge-citation')).toContainText('ev.core.startup');
+  await expect(page.locator('.chat-knowledge-citation')).toContainText('Core Source');
+  await expect(page.locator('.chat-knowledge-citation')).toContainText('startup.initialize() precedes service.start().');
   await page.locator('.reader-query-citations').getByRole('button', { name: '核心模块' }).click();
   await expect(page.locator('.reader-article h1')).toHaveText('核心模块');
   await page.getByRole('button', { name: '关闭正文' }).click();
