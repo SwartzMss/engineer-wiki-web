@@ -88,7 +88,7 @@ const nodeMajor = Number(process.versions.node.split(".")[0]);
 const npmCommand = process.platform === "win32" ? "npm.cmd" : "npm";
 const npmVersion = commandOutput(npmCommand, ["--version"]);
 const npmMajor = Number(npmVersion.split(".")[0]);
-const packageLockSha256 = sha256(lockBytes);
+const packageLockSha256 = sha256(lockBytes.toString("utf8").replace(/\r\n/g, "\n"));
 
 if (!force) {
   try {
