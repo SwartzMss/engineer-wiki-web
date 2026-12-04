@@ -13,7 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { ApiError, fetchWikiGraph, fetchWikiPage, fetchWikiSearch, fetchWikiSnapshot } from './api';
-import { buildGraphLayout, GRAPH_NODE_WIDTH } from './graph-layout';
+import { buildGraphLayout, GRAPH_NODE_HEIGHT, GRAPH_NODE_WIDTH } from './graph-layout';
 import type {
   GraphResponse,
   WikiSnapshot,
