@@ -753,7 +753,7 @@ export default function ReaderView({ knowledgeBaseId }: ReaderProps) {
                     </span>
                   </div>
                   <span className={'reader-knowledge-status is-' + snapshot.knowledge_summary.status}>
-                    {snapshot.knowledge_summary.status === 'complete' ? '完整'
+                    {snapshot.knowledge_summary.status === 'complete' ? '校验通过'
                       : snapshot.knowledge_summary.status === 'partial' ? '部分可用' : '无效'}
                   </span>
                   {!!snapshot.knowledge_summary.warning_count && (

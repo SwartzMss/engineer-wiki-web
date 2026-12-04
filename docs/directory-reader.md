@@ -66,6 +66,7 @@ knowledge_bases:
 - 元数据只接受普通文件，不跟随符号链接 / 挂载点；单文件最大 1 MiB，元数据总读取量最大 32 MiB，Claim 与 Evidence 记录合计最多处理 10000 条。
 - 结构化元数据是可选能力，不改变普通 Markdown Wiki 的接入方式。
 - 全部元数据缺失时返回 `not_present`；元数据不完整、版本不支持或引用无法解析时返回 `partial` / `invalid` 并产生警告，不因此隐藏原本可见的 Markdown 页面。
+- `complete` 仅表示本次读取的结构化记录通过格式和引用校验且没有警告，不代表 Wiki 的知识覆盖度、深度或内容质量已经达标；这些仍属于 Lint / 质量评估职责。
 - 只展示能解析到当前可见页面的映射；Claim / Evidence 引用必须能在本次快照的记录中解析。Evidence 还必须能对应到 Manifest 中的 Source Revision。
 - Page-Source Map 的 `path` 可使用工作区相对路径（例如 `wiki/knowledge/module.md`）或 Wiki 根目录相对路径；Reader 会结合当前知识库配置路径解析。若页面 frontmatter 未声明 `type`，则使用 Map 中的 `page_type`；两者都显式声明且不一致时拒绝该映射并产生警告。
 - Manifest 的 `reference` 和 Adapter 私有元数据不会暴露给浏览器。Locator 作为结构化数据展示，Web 不解释 Adapter 语义，也不重新打开原始 Source。
