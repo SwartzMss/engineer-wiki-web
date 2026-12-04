@@ -186,12 +186,12 @@ test('Workspace opens on the graph, with articles available from nodes and searc
   await page.getByRole('button', { name: '打开页面：演示总览' }).click();
   await page.getByRole('link', { name: '阅读核心模块' }).click();
   await expect(page.locator('.reader-article h1')).toHaveText('核心模块');
-  await expect(page.locator('.reader-graph-node.is-selected')).toHaveCount(1);
+  await expect(page.locator('.reader-graph-node--page.is-selected')).toHaveCount(1);
   await expect(page.locator('.reader-graph-node--claim.is-neighbor')).toHaveCount(1);
   await page.reload();
   await expect(page.getByRole('dialog').locator('h1')).toHaveText('核心模块');
   await page.getByRole('button', { name: '关闭正文' }).click();
-  await expect(page.locator('.reader-graph-node.is-selected')).toHaveCount(1);
+  await expect(page.locator('.reader-graph-node--page.is-selected')).toHaveCount(1);
   await page.getByLabel('搜索知识').fill('启动流程');
   const searchResult = page.locator('.reader-search-result');
   await expect(searchResult.locator('.reader-search-match')).toHaveText(['观点', '证据']);

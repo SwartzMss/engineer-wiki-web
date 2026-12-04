@@ -572,7 +572,6 @@ def _build_knowledge_graph(
         "edges": kept_edges,
         "warnings": warnings,
         "truncated": truncated,
-        "knowledge_graph": _build_knowledge_graph(snapshot, selected_ids),
     }
 
 
@@ -688,4 +687,5 @@ def build_graph(
         "edges": edges,
         "warnings": warnings,
         "truncated": truncated,
+        "knowledge_graph": _build_knowledge_graph(snapshot, selected_ids),
     }
