@@ -24,7 +24,7 @@ flowchart LR
 | Reader | 读取 Markdown、可选 frontmatter、来源版本及内容快照 |
 | Search / Graph | 共用 Reader 可见页面，提供全文检索和 Markdown 链接导航 |
 | Query Worker | 复建只读视图、ACP 会话恢复、回答及页面引用校验 |
-| Web UI | 知识库、阅读、搜索、图谱和 Chat |
+| Web UI | 知识库、阅读、搜索、交互式页面关系图和 Chat |
 | SQLite | Chat 历史、轮次、运行状态、事件和派生搜索索引 |
 
 ## 边界

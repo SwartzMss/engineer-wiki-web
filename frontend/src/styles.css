@@ -129,41 +129,77 @@ button:disabled { cursor: not-allowed; opacity: .55; }
   color: var(--muted); font-size: .88rem; overflow-wrap: anywhere;
 }
 .reader-search-result mark { background: #e4c875; color: #201a0d; }
-.reader-graph-panel { display: grid; gap: .65rem; min-inline-size: 0; }
+.reader-graph-panel { display: grid; gap: .75rem; min-inline-size: 0; }
+.reader-graph-toolbar {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: .7rem; padding: .7rem .85rem; border: 1px solid var(--line);
+  border-radius: .7rem; background: var(--surface);
+}
+.reader-graph-stats { display: flex; flex-wrap: wrap; gap: .55rem 1.1rem; color: var(--muted); font-size: .86rem; }
+.reader-graph-stats span { display: inline-flex; align-items: center; gap: .4rem; }
+.reader-graph-stats svg { color: var(--accent); }
+.reader-graph-filter { display: inline-flex; align-items: center; gap: .5rem; color: var(--muted); font-size: .85rem; }
+.reader-graph-filter select {
+  min-block-size: 2.2rem; max-inline-size: 15rem; padding: .3rem .55rem;
+  border: 1px solid var(--line); border-radius: .45rem; background: var(--raised); color: inherit;
+}
+.reader-graph-legend { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem 1rem; color: var(--muted); font-size: .8rem; }
+.reader-graph-legend span { display: inline-flex; align-items: center; gap: .35rem; }
+.reader-graph-legend-dot { inline-size: .55rem; block-size: .55rem; border-radius: 50%; background: #72b89b; }
+.reader-graph-legend-dot.is-stale { background: var(--warning); }
+.reader-graph-legend-dot.is-unreviewed { background: #87939a; }
+.reader-graph-legend-note { margin-inline-start: auto; }
+.reader-graph-focus-note {
+  padding: .45rem .65rem; border-inline-start: 2px solid var(--accent);
+  background: var(--accent-wash); color: var(--muted); font-size: .84rem;
+}
 .reader-graph-canvas {
-  display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; place-items: safe center;
-  block-size: clamp(23rem, calc(100dvh - 18rem), 49rem); overflow: auto; overscroll-behavior: contain;
-  border: 1px solid var(--line); border-radius: .85rem;
+  block-size: clamp(27rem, calc(100dvh - 19rem), 52rem);
+  overflow: auto; overscroll-behavior: contain; border: 1px solid var(--line);
+  border-radius: .85rem;
   background:
     radial-gradient(circle, #60746c50 1px, transparent 1.2px) 0 0 / 1.35rem 1.35rem,
     radial-gradient(ellipse at 52% 50%, #21332e 0%, #152024 52%, #141b21 100%);
 }
-.reader-graph-key {
-  justify-self: start; display: flex; flex-wrap: wrap; gap: .5rem 1rem; margin: .85rem;
-  padding: .32rem .58rem; border: 1px solid var(--line); border-radius: .4rem;
-  background: #151d22; color: var(--muted); font-size: .82rem;
+.reader-graph-canvas > svg {
+  display: block; inline-size: auto; min-inline-size: 100%; max-inline-size: none;
+  block-size: auto; overflow: visible;
 }
-.reader-graph-key span { display: inline-flex; align-items: center; gap: .4rem; }
-.reader-graph-key svg { color: var(--accent); }
-.reader-graph-canvas > svg { display: block; inline-size: 100%; max-inline-size: 55rem; block-size: auto; }
-.reader-graph-canvas[data-compact="true"] { grid-template-rows: auto minmax(0, 1fr); }
-.reader-graph-canvas[data-compact="true"] > svg { block-size: 100%; }
-.reader-graph-edges path { fill: none; stroke: #8eaf9f; stroke-width: 1.6; }
+.reader-graph-edges path {
+  fill: none; stroke: #8eaf9f; stroke-width: 1.6; stroke-linecap: round;
+  opacity: .72; transition: opacity .16s ease, stroke .16s ease;
+}
 #reader-graph-arrow path { fill: #a9d5be; }
-.reader-graph-node { cursor: pointer; }
-.reader-graph-node rect { fill: #1c262d; stroke: #60776f; stroke-width: 1.25; }
-.reader-graph-node:hover rect, .reader-graph-node:focus-visible rect, .reader-graph-node.is-selected rect {
-  fill: #263e36; stroke: var(--accent); stroke-width: 2.2;
+.reader-graph-edge.is-dimmed { opacity: .08; }
+.reader-graph-edge.is-related { stroke: #a9d5be; opacity: .9; }
+.reader-graph-node { cursor: pointer; transition: opacity .16s ease; }
+.reader-graph-node rect { fill: #1c262d; stroke: #60776f; stroke-width: 1.35; }
+.reader-graph-node:hover rect, .reader-graph-node:focus-visible rect,
+.reader-graph-node.is-selected rect {
+  fill: #263e36; stroke: var(--accent); stroke-width: 2.4;
 }
+.reader-graph-node.is-neighbor rect { stroke: #7da995; }
+.reader-graph-node.is-dimmed { opacity: .22; }
 .reader-graph-node.is-stale rect { stroke: var(--warning); }
 .reader-graph-node-icon { fill: #29443b; }
 .reader-graph-file { color: var(--accent); }
-.reader-graph-node-title { fill: #edf6f1; font-size: .875rem; font-weight: 650; }
+.reader-graph-node-status { fill: #72b89b; stroke: #16231f; stroke-width: 2; }
+.reader-graph-node.is-stale .reader-graph-node-status { fill: var(--warning); }
+.reader-graph-node.is-unreviewed .reader-graph-node-status { fill: #87939a; }
+.reader-graph-node-title { fill: #edf6f1; font-size: .9rem; font-weight: 650; }
+.reader-graph-node-meta { fill: #a7b8b0; font-size: .72rem; }
 .reader-graph-message, .reader-graph-error, .reader-graph-empty, .reader-graph-truncated, .reader-graph-warnings {
   color: var(--muted); font-size: .86rem; overflow-wrap: anywhere;
 }
 .reader-graph-error, .reader-search-error { color: var(--danger); }
 .reader-graph-truncated { color: var(--warning); }
+.reader-graph-warnings { padding: .65rem .8rem; border: 1px solid var(--line); border-radius: .6rem; }
+.reader-graph-warnings p { color: var(--muted); }
+.reader-graph-warnings ul { display: grid; gap: .4rem; margin-block-end: 0; padding-inline-start: 1.25rem; }
+.reader-graph-warnings li { display: grid; gap: .2rem; overflow-wrap: anywhere; }
+.reader-graph-warnings code { color: var(--accent); font-size: .8rem; }
+.reader-graph-empty { padding: 2rem; text-align: center; border: 1px dashed var(--line); border-radius: .7rem; }
+
 
 /* Conversations */
 .chat-shell {
@@ -316,7 +352,8 @@ button:disabled { cursor: not-allowed; opacity: .55; }
   .workspace-refresh span { display: none; }
   .workspace-content { padding-block-start: 1.05rem; }
   .workspace-content--chat { padding: 0; }
-  .reader-graph-canvas > svg { min-inline-size: 32rem; }
+  .reader-graph-canvas { block-size: max(27rem, calc(100dvh - 18rem)); }
+  .reader-graph-legend-note { margin-inline-start: 0; }
   .reader-query-panel { block-size: max(28rem, calc(100dvh - 11rem)); }
 }
 
