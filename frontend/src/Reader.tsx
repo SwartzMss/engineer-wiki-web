@@ -35,6 +35,30 @@ const views = [
   { id: 'chat', label: '对话', icon: MessageCircle },
 ] as const;
 
+const searchFieldLabels: Record<SearchResult['matched_fields'][number], string> = {
+  title: '标题',
+  claim: '观点',
+  evidence: '证据',
+  body: '正文',
+};
+
+const claimStatusLabels: Record<string, string> = {
+  verified: '已验证',
+  inferred: '推断',
+  unknown: '未知',
+  stale: '已过期',
+  contradicted: '存在矛盾',
+};
+
+const evidenceStatusLabels: Record<string, string> = {
+  valid: '有效',
+  unverified: '未验证',
+  stale: '已过期',
+  inaccessible: '无法访问',
+  conflicting: '冲突',
+  redacted: '已脱敏',
+};
+
 function viewFromUrl(): WorkspaceView {
   return new URLSearchParams(window.location.search).get('view') === 'chat' ? 'chat' : 'graph';
 }
@@ -777,7 +801,7 @@ export default function ReaderView({ knowledgeBaseId }: ReaderProps) {
                   <Search size={15} aria-hidden="true" />
                   <input id="reader-search-input" type="search" value={searchQuery}
                     onChange={event => setSearchQuery(event.target.value)}
-                    placeholder="搜索标题或正文" maxLength={200} />
+                    placeholder="搜索页面、观点或证据" maxLength={200} />
                 </div>
                 <details className="workspace-filters">
                   <summary>筛选</summary>
@@ -805,13 +829,40 @@ export default function ReaderView({ knowledgeBaseId }: ReaderProps) {
                   <div className="reader-search-results">
                     <div className="reader-search-results-heading">搜索结果 <strong>{searchResults.total}</strong></div>
                     {searchResults.results.length === 0 && (
-                      <div className="reader-search-empty">没有找到匹配的页面</div>
+                      <div className="reader-search-empty">没有找到匹配的知识</div>
                     )}
                     {searchResults.results.map(result => (
                       <button type="button" className="reader-search-result" key={result.page_id}
                         onClick={() => handleSearchNavigate(result)}>
                         <strong>{highlightQuery(result.title, searchQuery)}</strong>
+                        <span className="reader-search-result-fields" aria-label="命中内容">
+                          {result.matched_fields.map(field => (
+                            <span className={'reader-search-match reader-search-match--' + field} key={field}>
+                              {searchFieldLabels[field]}
+                            </span>
+                          ))}
+                        </span>
                         <span className="reader-search-result-snippet">{highlightQuery(result.snippet, searchQuery)}</span>
+                        {!!result.knowledge_matches?.claims.length && (
+                          <span className="reader-search-result-records">
+                            {result.knowledge_matches.claims.map(claim => (
+                              <span key={claim.claim_id}>
+                                Claim · {claim.claim_id} · {claimStatusLabels[claim.status] ?? claim.status}
+                                {claim.evidence_integrity === 'incomplete' ? ' · 引用不完整' : ''}
+                              </span>
+                            ))}
+                          </span>
+                        )}
+                        {!!result.knowledge_matches?.evidence.length && (
+                          <span className="reader-search-result-records">
+                            {result.knowledge_matches.evidence.map(evidence => (
+                              <span key={evidence.evidence_id}>
+                                Evidence · {evidence.evidence_id} · {evidence.source_name || evidence.source_id}
+                                {' · '}{evidenceStatusLabels[evidence.status] ?? evidence.status}
+                              </span>
+                            ))}
+                          </span>
+                        )}
                       </button>
                     ))}
                   </div>

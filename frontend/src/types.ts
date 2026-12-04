@@ -122,6 +122,26 @@ export interface WikiPage extends WikiPageSummary {
 }
 
 
+export interface SearchClaimMatch {
+  claim_id: string;
+  statement: string;
+  status: string;
+  evidence_integrity: string;
+  matched_fields: string[];
+  matched_text: string;
+}
+
+export interface SearchEvidenceMatch {
+  evidence_id: string;
+  source_id: string;
+  source_name: string;
+  evidence_type: string;
+  status: string;
+  revision_status: string;
+  matched_fields: string[];
+  matched_text: string;
+}
+
 export interface SearchResult {
   page_id: string;
   title: string;
@@ -130,7 +150,11 @@ export interface SearchResult {
   content_status: 'accepted' | 'stale' | 'unreviewed';
   change_id: string;
   snippet: string;
-  matched_fields: Array<'title' | 'body'>;
+  matched_fields: Array<'title' | 'claim' | 'evidence' | 'body'>;
+  knowledge_matches?: {
+    claims: SearchClaimMatch[];
+    evidence: SearchEvidenceMatch[];
+  };
   source_ids: string[];
 }
 

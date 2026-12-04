@@ -5,7 +5,7 @@
 | 功能 | 说明 |
 |---|---|
 | Reader | 浏览 Markdown 页面、Claims、Evidence 与来源版本 |
-| Search | 全文检索，支持类型、状态和来源筛选 |
+| Search | 检索 Markdown、Claims 与 Evidence，支持类型、状态和来源筛选 |
 | 页面关系图 | 力导向关系布局、页面类型筛选、入链 / 出链统计及关联页面高亮 |
 | Chat | 通过 TRAE ACP 按需读取 Wiki，支持多轮对话、引用、历史和取消 |
 
