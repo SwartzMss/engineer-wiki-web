@@ -77,7 +77,6 @@ def test_search_endpoint_returns_results_from_reader_snapshot(tmp_path, monkeypa
     import engineer_wiki_web.main as main_module
 
     _write_search_config(tmp_path, monkeypatch)
-    _use_test_workspace(tmp_path, monkeypatch)
     monkeypatch.setattr(
         main_module,
         "load_snapshot_data",
@@ -119,7 +118,6 @@ def test_search_endpoint_rejects_a_changed_snapshot(tmp_path, monkeypatch):
     import engineer_wiki_web.main as main_module
 
     _write_search_config(tmp_path, monkeypatch)
-    _use_test_workspace(tmp_path, monkeypatch)
     monkeypatch.setattr(
         main_module,
         "load_snapshot_data",
@@ -143,7 +141,6 @@ def test_search_endpoint_rejects_blank_queries(tmp_path, monkeypatch):
     import engineer_wiki_web.main as main_module
 
     _write_search_config(tmp_path, monkeypatch)
-    _use_test_workspace(tmp_path, monkeypatch)
     monkeypatch.setattr(
         main_module,
         "load_snapshot_data",
@@ -195,7 +192,6 @@ def _prepare_graph_endpoint(tmp_path, monkeypatch):
     import engineer_wiki_web.main as main_module
 
     _write_search_config(tmp_path, monkeypatch)
-    _use_test_workspace(tmp_path, monkeypatch)
     monkeypatch.setattr(
         main_module,
         "load_snapshot_data",
@@ -288,7 +284,6 @@ def _prepare_run_api(tmp_path, monkeypatch):
     wiki = tmp_path / "knowledge/wiki"
     wiki.mkdir(parents=True)
     (wiki / "index.md").write_text("# Wiki", encoding="utf-8")
-    _use_test_workspace(tmp_path, monkeypatch)
     return TestClient(app)
 
 
