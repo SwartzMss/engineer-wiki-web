@@ -63,6 +63,7 @@ knowledge_bases:
 读取规则：
 
 - Source Manifest、Evidence 和 Page-Source Map 必须使用 Schema v1；Claim 按共享 Claim 契约解析。
+- 元数据只接受普通文件，不跟随符号链接 / 挂载点；单文件最大 1 MiB，元数据总读取量最大 32 MiB，Claim 与 Evidence 记录合计最多处理 10000 条。
 - 结构化元数据是可选能力，不改变普通 Markdown Wiki 的接入方式。
 - 全部元数据缺失时返回 `not_present`；元数据不完整、版本不支持或引用无法解析时返回 `partial` / `invalid` 并产生警告，不因此隐藏原本可见的 Markdown 页面。
 - 只展示能解析到当前可见页面的映射；Claim / Evidence 引用必须能在本次快照的记录中解析。Evidence 还必须能对应到 Manifest 中的 Source Revision。

@@ -43,6 +43,8 @@ MAX_TOTAL_BYTES = 64 * 1024 * 1024
 MAX_ENTRIES = 50_000
 MAX_PAGES = 10_000
 MAX_METADATA_RECORD_FILES = 10_000
+MAX_METADATA_FILE_BYTES = 1024 * 1024
+MAX_METADATA_TOTAL_BYTES = 32 * 1024 * 1024
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 
 
@@ -237,7 +239,7 @@ def _load_page(root: Path, path: Path, relative: str, info: os.stat_result,
     return item, True
 
 
-def _read_metadata_file(root: Path, relative: str) -> bytes | None:
+def _read_metadata_file(root: Path, relative: str, remaining_bytes: int) -> bytes | None:
     parts = relative.split("/")
     if not parts or any(part in {"", ".", ".."} for part in parts):
         raise ValueError("元数据路径无效")
@@ -248,6 +250,8 @@ def _read_metadata_file(root: Path, relative: str) -> bytes | None:
         return None
     if _is_link(info) or is_mount_point(path) or not stat.S_ISREG(info.st_mode):
         raise ValueError("元数据不是安全的普通文件")
+    if info.st_size > MAX_METADATA_FILE_BYTES or info.st_size > remaining_bytes:
+        raise ValueError("元数据文件超过单文件或总大小限制")
     return _read_page(root, path, info)
 
 
@@ -370,9 +374,18 @@ def load_snapshot_data(knowledge_base: KnowledgeBase, workspace_root: Path, *, c
                     hidden += 1
                 # Do not expose raw parser diagnostics or absolute OS paths.
                 warnings.append({"message": f"无法安全读取或解析：{relative} ({type(error).__name__})"})
+    metadata_bytes_read = 0
+
+    def read_metadata_file(relative: str) -> bytes | None:
+        nonlocal metadata_bytes_read
+        raw = _read_metadata_file(root, relative, MAX_METADATA_TOTAL_BYTES - metadata_bytes_read)
+        if raw is not None:
+            metadata_bytes_read += len(raw)
+        return raw
+
     knowledge = load_knowledge_metadata(
         pages,
-        read_file=lambda relative: _read_metadata_file(root, relative),
+        read_file=read_metadata_file,
         list_files=lambda directory: _list_metadata_files(root, directory),
     )
     for item in knowledge["warnings"]:

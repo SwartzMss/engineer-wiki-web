@@ -520,3 +520,19 @@ pages:
     assert snapshot["page_count"] == 1
     assert snapshot["knowledge_summary"]["status"] == "invalid"
     assert snapshot["knowledge_summary"]["warning_count"] > 0
+
+
+
+def test_oversized_metadata_file_warns_without_hiding_markdown(tmp_path):
+    root = tmp_path / _kb().path
+    _write(root, "index.md", "# Still visible")
+    manifest = root / "_meta/source-manifest.yaml"
+    manifest.parent.mkdir(parents=True, exist_ok=True)
+    manifest.write_bytes(b" " * (1024 * 1024 + 1))
+    _write(root, "_meta/page-source-map.yaml", "schema_version: 1\npages: []\n")
+
+    snapshot = load_snapshot_data(_kb(), tmp_path)
+
+    assert snapshot["page_count"] == 1
+    assert snapshot["knowledge_summary"]["status"] == "partial"
+    assert any("不可安全读取" in warning["message"] for warning in snapshot["knowledge_warnings"])

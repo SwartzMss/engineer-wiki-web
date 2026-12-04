@@ -337,6 +337,11 @@ def load_knowledge_metadata(
     )
     claim_paths = _list_documents("_meta/claims", list_files, warnings)
     evidence_paths = _list_documents("_meta/evidence", list_files, warnings)
+    if len(claim_paths) + len(evidence_paths) > _MAX_RECORD_FILES:
+        _warning(warnings, "_meta", "Claim / Evidence 记录总数超过 10000 条，仅处理有界子集")
+        claim_limit = _MAX_RECORD_FILES // 2
+        claim_paths = claim_paths[:claim_limit]
+        evidence_paths = evidence_paths[:_MAX_RECORD_FILES - len(claim_paths)]
     metadata_present = bool(files or claim_paths or evidence_paths or warnings)
 
     if not metadata_present:
