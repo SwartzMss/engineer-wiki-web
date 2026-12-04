@@ -143,7 +143,8 @@ def _parse_page(raw: bytes, relative: str) -> dict[str, Any] | None:
         heading = re.search(r"(?m)^#[ \t]+(.+)$", text)
         title = heading.group(1).strip() if heading else Path(relative).stem
     page_type = meta.get("type")
-    if not isinstance(page_type, str) or not page_type.strip():
+    page_type_explicit = isinstance(page_type, str) and bool(page_type.strip())
+    if not page_type_explicit:
         page_type = "document"
     change_id = meta.get("change_id")
     revisions = []
@@ -157,6 +158,7 @@ def _parse_page(raw: bytes, relative: str) -> dict[str, Any] | None:
         "page_id": page_id,
         "title": title.strip(),
         "page_type": page_type.strip(),
+        "_page_type_explicit": page_type_explicit,
         "path": relative,
         "content_status": status,
         "change_id": change_id if isinstance(change_id, str) else "",
@@ -387,11 +389,14 @@ def load_snapshot_data(knowledge_base: KnowledgeBase, workspace_root: Path, *, c
         pages,
         read_file=read_metadata_file,
         list_files=lambda directory: _list_metadata_files(root, directory),
+        wiki_root_relative=str(knowledge_base.path).replace("\\", "/").strip("/"),
     )
     for item in knowledge["warnings"]:
         warnings.append({
             "message": f"知识元数据 {item['path']}: {item['message']}",
         })
+    for page in pages.values():
+        page.pop("_page_type_explicit", None)
     ordered = sorted(pages.values(), key=lambda p: (p["path"] != "index.md", p["path"]))
     warnings.sort(key=lambda w: w["message"])
     snapshot_id = _digest(json.dumps(

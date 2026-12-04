@@ -325,10 +325,17 @@ def load_knowledge_metadata(
     visible_pages: dict[str, dict[str, Any]],
     read_file: Callable[[str], bytes | None],
     list_files: Callable[[str], list[str]],
+    *,
+    wiki_root_relative: str = "",
 ) -> dict[str, Any]:
     """Read only the producer's structured knowledge records; never read original Sources."""
     warnings: list[dict[str, str]] = []
     files: list[tuple[str, str]] = []
+    wiki_prefix = wiki_root_relative.replace("\\", "/").strip("/")
+    while wiki_prefix.startswith("./"):
+        wiki_prefix = wiki_prefix[2:]
+    if wiki_prefix == ".":
+        wiki_prefix = ""
     manifest = _load_document(
         "_meta/source-manifest.yaml", read_file, files, warnings, required=False
     )
@@ -417,14 +424,21 @@ def load_knowledge_metadata(
                 if page is None:
                     _warning(warnings, "_meta/page-source-map.yaml", f"映射页面当前不可见，已忽略：{page_id}")
                     continue
+                expected_paths = {page["path"]}
+                if wiki_prefix:
+                    expected_paths.add(f"{wiki_prefix}/{page['path']}")
+                page_type_explicit = page.get("_page_type_explicit", True)
                 if (
-                    page["path"] != path or page["page_type"] != page_type
+                    path not in expected_paths
+                    or page_type_explicit and page["page_type"] != page_type
                     or page["content_status"] in {"accepted", "stale"} and status != page["content_status"]
                     or status not in {"accepted", "stale"}
                 ):
                     map_valid = False
                     _warning(warnings, "_meta/page-source-map.yaml", f"页面映射与实际页面不一致：{page_id}")
                     continue
+                if not page_type_explicit:
+                    page["page_type"] = page_type
 
                 valid_claim_ids = []
                 for claim_id in claim_ids:

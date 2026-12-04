@@ -361,7 +361,7 @@ def test_root_maintenance_log_is_excluded_from_all_consumers(tmp_path, monkeypat
 
 def test_reads_structured_claims_evidence_and_page_source_map(tmp_path):
     root = tmp_path / _kb().path
-    _write(root, "index.md", "---\nid: overview\ntitle: Overview\ntype: overview\ncontent_status: accepted\n---\n# Overview\n")
+    _write(root, "index.md", "---\nid: overview\ntitle: Overview\ncontent_status: accepted\n---\n# Overview\n")
     _write(root, "_meta/source-manifest.yaml", """schema_version: 1
 manifest_id: demo-manifest
 generated_at: 2026-12-04T00:00:00Z
@@ -400,7 +400,7 @@ excerpt: queue.push(metric)
     _write(root, "_meta/page-source-map.yaml", """schema_version: 1
 pages:
   - page_id: overview
-    path: index.md
+    path: knowledge/demo/index.md
     page_type: overview
     content_status: accepted
     claim_ids:
@@ -423,6 +423,7 @@ pages:
         "mapped_page_count": 1,
         "warning_count": 0,
     }
+    assert page["page_type"] == "overview"
     assert page["knowledge"]["claims"][0]["claim_id"] == "claim.demo"
     assert page["knowledge"]["claims"][0]["statement"] == "指标通过异步队列上报"
     assert page["knowledge"]["evidence"][0]["evidence_id"] == "ev.demo"

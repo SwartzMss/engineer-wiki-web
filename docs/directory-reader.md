@@ -67,6 +67,7 @@ knowledge_bases:
 - 结构化元数据是可选能力，不改变普通 Markdown Wiki 的接入方式。
 - 全部元数据缺失时返回 `not_present`；元数据不完整、版本不支持或引用无法解析时返回 `partial` / `invalid` 并产生警告，不因此隐藏原本可见的 Markdown 页面。
 - 只展示能解析到当前可见页面的映射；Claim / Evidence 引用必须能在本次快照的记录中解析。Evidence 还必须能对应到 Manifest 中的 Source Revision。
+- Page-Source Map 的 `path` 可使用工作区相对路径（例如 `wiki/knowledge/module.md`）或 Wiki 根目录相对路径；Reader 会结合当前知识库配置路径解析。若页面 frontmatter 未声明 `type`，则使用 Map 中的 `page_type`；两者都显式声明且不一致时拒绝该映射并产生警告。
 - Manifest 的 `reference` 和 Adapter 私有元数据不会暴露给浏览器。Locator 作为结构化数据展示，Web 不解释 Adapter 语义，也不重新打开原始 Source。
 - 结构化元数据文件的内容摘要纳入 Wiki `snapshot_id`。即使 Markdown 未变化，只要 Manifest、Claim、Evidence 或 Map 发生变化，旧 Search / Graph / Chat 快照也会失效。
 - 当前 Reader 页面详情展示 Claim 和其关联 Evidence；Search 仍只检索 Markdown 标题 / 正文，页面关系图仍只表示 Markdown 链接，Chat 仍只向 Agent 提供 Markdown 页面。后续阶段再分别接入结构化检索、知识关系图和 Evidence-aware Chat。
