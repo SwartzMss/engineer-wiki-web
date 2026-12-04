@@ -50,7 +50,7 @@ Windows PowerShell：
 
 ```powershell
 py -3.11 -m venv .venv
-.\\.venv\\Scripts\\python.exe -m pip install -e .
+.\.venv\Scripts\python.exe -m pip install -e .
 npm --prefix frontend ci
 ```
 
@@ -89,7 +89,7 @@ Linux：
 Windows PowerShell：
 
 ```powershell
-.\\.venv\\Scripts\\python.exe -m engineer_wiki_web.launch
+.\.venv\Scripts\python.exe -m engineer_wiki_web.launch
 ```
 
 启动器先用合成 Wiki 运行两轮 ACP 诊断，再启动 Web API、前端和问答 Worker。它在检测到该 Worker 的心跳后报告就绪。打开 [Web 工作台](http://127.0.0.1:5173)，在启动终端按 Ctrl+C 可停止。诊断未通过时命令退出并显示原因。
