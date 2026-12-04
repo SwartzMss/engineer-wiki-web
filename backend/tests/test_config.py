@@ -71,3 +71,17 @@ def test_settings_read_workspace_root_from_project_config(tmp_path: Path, monkey
     assert settings.workspace_root == workspace.resolve()
     assert settings.config_path == tmp_path / "config.yaml"
     assert settings.config_display_path == "config.yaml"
+
+
+def test_settings_do_not_accept_duplicate_workspace_root(tmp_path: Path, monkeypatch):
+    import engineer_wiki_web.settings as settings_module
+
+    (tmp_path / "config.yaml").write_text(
+        "schema_version: 1\\nworkspace_root: first\\nworkspace_root: second\\nknowledge_bases: []\\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(settings_module, "PROJECT_ROOT", tmp_path)
+
+    settings = Settings.from_project()
+
+    assert settings.workspace_root == tmp_path.parent.resolve()
