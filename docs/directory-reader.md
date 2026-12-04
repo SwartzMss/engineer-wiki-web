@@ -2,7 +2,7 @@
 
 所有配置集中在 Web 仓库根目录的 `config.yaml`。其中 `workspace_root` 相对于项目根目录解析（也可使用绝对路径），用于限定允许读取的目录范围；每个知识库的 `path` 相对于该工作区根目录。
 
-知识库只需要三个知识库字段（无需 Git、Skill、Registry 或 Source）：
+每个知识库只需要三个字段（无需 Git、Skill、Registry 或 Source）：
 
 ```yaml
 schema_version: 1
