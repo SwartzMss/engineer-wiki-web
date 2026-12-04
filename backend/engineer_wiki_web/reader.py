@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .models import KnowledgeBase
+from .knowledge import load_knowledge_metadata
 from .paths import is_mount_point, PathPolicyError, resolve_workspace_path, is_internal_wiki_name, is_wiki_management_path, validate_wiki_component
 import yaml
 
@@ -41,6 +42,7 @@ MAX_PAGE_BYTES = 2 * 1024 * 1024
 MAX_TOTAL_BYTES = 64 * 1024 * 1024
 MAX_ENTRIES = 50_000
 MAX_PAGES = 10_000
+MAX_METADATA_RECORD_FILES = 10_000
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 
 
@@ -235,6 +237,49 @@ def _load_page(root: Path, path: Path, relative: str, info: os.stat_result,
     return item, True
 
 
+def _read_metadata_file(root: Path, relative: str) -> bytes | None:
+    parts = relative.split("/")
+    if not parts or any(part in {"", ".", ".."} for part in parts):
+        raise ValueError("元数据路径无效")
+    path = root.joinpath(*parts)
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    if _is_link(info) or is_mount_point(path) or not stat.S_ISREG(info.st_mode):
+        raise ValueError("元数据不是安全的普通文件")
+    return _read_page(root, path, info)
+
+
+def _list_metadata_files(root: Path, relative: str) -> list[str]:
+    parts = relative.split("/")
+    if not parts or any(part in {"", ".", ".."} for part in parts):
+        raise ValueError("元数据目录路径无效")
+    directory = root.joinpath(*parts)
+    try:
+        info = directory.lstat()
+    except FileNotFoundError:
+        return []
+    if _is_link(info) or is_mount_point(directory) or not stat.S_ISDIR(info.st_mode):
+        raise ValueError("元数据记录目录不是安全的普通目录")
+    _safe_path(root, directory)
+    with os.scandir(directory) as entries:
+        children = sorted(entries, key=lambda item: item.name)
+    if len(children) > MAX_METADATA_RECORD_FILES:
+        raise ValueError("元数据记录目录条目超过安全上限")
+    result = []
+    for entry in children:
+        path = Path(entry.path)
+        child_info = path.lstat()
+        if _is_link(child_info) or is_mount_point(path):
+            raise ValueError("元数据目录包含链接或挂载点")
+        if stat.S_ISDIR(child_info.st_mode):
+            raise ValueError("元数据记录目录不允许嵌套目录")
+        if stat.S_ISREG(child_info.st_mode) and path.suffix.lower() in {".yaml", ".yml"}:
+            result.append(f"{relative}/{entry.name}")
+    return result
+
+
 def load_snapshot_data(knowledge_base: KnowledgeBase, workspace_root: Path, *, checkpoint: Callable[[], None] | None = None, use_cache: bool = True, refresh: bool = False) -> dict[str, Any]:
     try:
         root = resolve_workspace_path(workspace_root, knowledge_base.path)
@@ -325,10 +370,26 @@ def load_snapshot_data(knowledge_base: KnowledgeBase, workspace_root: Path, *, c
                     hidden += 1
                 # Do not expose raw parser diagnostics or absolute OS paths.
                 warnings.append({"message": f"无法安全读取或解析：{relative} ({type(error).__name__})"})
+    knowledge = load_knowledge_metadata(
+        pages,
+        read_file=lambda relative: _read_metadata_file(root, relative),
+        list_files=lambda directory: _list_metadata_files(root, directory),
+    )
+    for item in knowledge["warnings"]:
+        warnings.append({
+            "message": f"知识元数据 {item['path']}: {item['message']}",
+        })
     ordered = sorted(pages.values(), key=lambda p: (p["path"] != "index.md", p["path"]))
     warnings.sort(key=lambda w: w["message"])
     snapshot_id = _digest(json.dumps(
-        [knowledge_base.knowledge_base_id, knowledge_base.path, sorted(material), warnings, hidden],
+        [
+            knowledge_base.knowledge_base_id,
+            knowledge_base.path,
+            sorted(material),
+            knowledge["fingerprint"],
+            warnings,
+            hidden,
+        ],
         ensure_ascii=False, separators=(",", ":"),
     ).encode("utf-8"))
     summary_keys = ("page_id", "title", "page_type", "path", "content_status", "change_id", "source_count")
@@ -339,6 +400,8 @@ def load_snapshot_data(knowledge_base: KnowledgeBase, workspace_root: Path, *, c
         "page_count": len(ordered),
         "hidden_page_count": hidden,
         "warning_count": len(warnings),
+        "knowledge_summary": knowledge["summary"],
+        "knowledge_warnings": knowledge["warnings"],
         "pages": [{key: page[key] for key in summary_keys} for page in ordered],
         "warnings": warnings,
         "page_details": {page["page_id"]: page for page in ordered},

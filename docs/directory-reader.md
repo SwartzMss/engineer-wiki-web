@@ -49,7 +49,26 @@ knowledge_bases:
 - 排除隐藏条目、_meta、AGENTS.md / CLAUDE.md / GEMINI.md、符号链接、重解析点和内部挂载点。不读取非 Markdown 文件，不跟随页面中的链接读取任意本地路径。Reader 与 ACP 使用同一相对路径规则，排除 Windows 保留名称、不可移植字符、尾部空格/点和控制字符；支持中文和普通空格。内部名称对应的目录同样排除。
 - 单页最大 2 MiB，读取总量最大 64 MiB，目录条目最多 50000，Markdown 文件最多 10000。达到总量限制会拒绝快照，避免误报完整结果。
 - 快照 ID 是目录相对路径、文件内容摘要及可见性信息的 SHA-256；不是 Git commit，也不提供历史恢复。文件变化后刷新快照；Search / Graph 继续拒绝不匹配的快照 ID。管理员应避免在读取时并发改写目录；这不是事务性文件系统快照或对抗恶意本地写入者的沙箱。
-- 不读取独立 Claims / Evidence 元数据文件；已存在的 Markdown 正文照常读取，frontmatter 中的来源版本可展示和筛选。
+- Reader 会显式读取 Wiki `_meta/` 中的 Source Manifest、Claim、Evidence 和 Page-Source Map；不会遍历或展示其他管理记录。普通 Markdown Wiki 不需要这些文件，缺少全部结构化元数据时状态为 `not_present`。
+
+## 结构化知识元数据
+
+当 Wiki 包含 Engineer LLM Wiki 的结构化记录时，Reader 额外读取以下固定路径：
+
+- `_meta/source-manifest.yaml`：Source、不可变 Revision 和访问状态。
+- `_meta/claims/<claim-id>.yaml`：Claim 陈述、状态及 Evidence 关系。
+- `_meta/evidence/<evidence-id>.yaml`：Evidence 的 Source / Revision、Adapter Locator、状态和可选摘录。
+- `_meta/page-source-map.yaml`：将可见页面关联到 Claim、Evidence 和 Source Revision。
+
+读取规则：
+
+- Source Manifest、Evidence 和 Page-Source Map 必须使用 Schema v1；Claim 按共享 Claim 契约解析。
+- 结构化元数据是可选能力，不改变普通 Markdown Wiki 的接入方式。
+- 全部元数据缺失时返回 `not_present`；元数据不完整、版本不支持或引用无法解析时返回 `partial` / `invalid` 并产生警告，不因此隐藏原本可见的 Markdown 页面。
+- 只展示能解析到当前可见页面的映射；Claim / Evidence 引用必须能在本次快照的记录中解析。Evidence 还必须能对应到 Manifest 中的 Source Revision。
+- Manifest 的 `reference` 和 Adapter 私有元数据不会暴露给浏览器。Locator 作为结构化数据展示，Web 不解释 Adapter 语义，也不重新打开原始 Source。
+- 结构化元数据文件的内容摘要纳入 Wiki `snapshot_id`。即使 Markdown 未变化，只要 Manifest、Claim、Evidence 或 Map 发生变化，旧 Search / Graph / Chat 快照也会失效。
+- 当前 Reader 页面详情展示 Claim 和其关联 Evidence；Search 仍只检索 Markdown 标题 / 正文，页面关系图仍只表示 Markdown 链接，Chat 仍只向 Agent 提供 Markdown 页面。后续阶段再分别接入结构化检索、知识关系图和 Evidence-aware Chat。
 
 ## 增量缓存
 

@@ -4,7 +4,7 @@ Engineer Wiki Web 只消费管理员配置的 Markdown 知识目录，不参与�
 
 ```mermaid
 flowchart LR
-    Wiki["Markdown Wiki 目录"] --> Reader["Reader · 内容快照"]
+    Wiki["Markdown Wiki 目录"] --> Reader["Reader · 页面与知识元数据快照"]
     Reader --> Search["Search"]
     Reader --> Graph["Graph"]
     Reader --> Worker["ACP Query Worker"]
@@ -21,7 +21,7 @@ flowchart LR
 | 组件 | 职责 |
 |---|---|
 | Catalog / API | 加载目录配置、校验路径、提供 HTTP 接口 |
-| Reader | 读取 Markdown、可选 frontmatter、来源版本及内容快照 |
+| Reader | 读取 Markdown、可选 frontmatter、Source Manifest、Claim、Evidence、Page-Source Map 及统一内容快照 |
 | Search / Graph | 共用 Reader 可见页面，提供全文检索和 Markdown 链接导航 |
 | Query Worker | 复建只读视图、ACP 会话恢复、回答及页面引用校验 |
 | Web UI | 知识库、阅读、搜索、交互式页面关系图和 Chat |
@@ -30,7 +30,7 @@ flowchart LR
 ## 边界
 
 - 管理员通过 `workspace_root` 指定授权工作区边界；每个知识库只配置 ID、名称和该工作区内的相对目录路径。Web 不接受浏览器指定任意文件、执行命令或模型地址。
-- 管理员负责选择允许消费的内容；Web 不校验发布审核记录。不读取独立 Claims / Evidence 或原始资料。
+- 管理员负责选择允许消费的内容；Web 不校验发布审核记录、不访问原始 Source。Reader 只读取 Wiki `_meta/` 中固定位置的结构化知识记录，并校验其 Schema 与内部引用关系。
 - Reader / Search / Graph / Chat 使用同一可见性规则与内容快照；快照变化后不混用引用或恢复旧 Chat。
 - Chat 只调用 TRAE ACP v1，拒绝额外工具授权；实际进程隔离由管理员配置验证，详见 [ACP 问答](query-worker.md)。
 - 本地可信单用户部署，不提供多租户隔离。

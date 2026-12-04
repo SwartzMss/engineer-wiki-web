@@ -360,3 +360,114 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 @media (prefers-reduced-motion: reduce) {
   .spin { animation: none; }
 }
+
+
+/* Structured Wiki knowledge */
+.reader-knowledge-section {
+  display: grid;
+  gap: .75rem;
+  margin-block-start: 1.4rem;
+  padding-block-start: 1rem;
+  border-block-start: 1px solid var(--line);
+}
+.reader-knowledge-section > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: .35rem .8rem;
+}
+.reader-knowledge-section h2 { margin: 0; font-size: 1.08rem; }
+.reader-knowledge-section > header > span,
+.reader-knowledge-meta { color: var(--muted); font-size: .78rem; }
+.reader-claim-card {
+  display: grid;
+  gap: .55rem;
+  padding: .8rem;
+  border: 1px solid var(--line);
+  border-radius: .65rem;
+  background: #141c22;
+}
+.reader-claim-heading,
+.reader-evidence-heading,
+.reader-evidence-locator {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .35rem .7rem;
+}
+.reader-claim-heading strong { min-inline-size: 0; }
+.reader-knowledge-status {
+  flex: none;
+  padding: .12rem .45rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: .75rem;
+}
+.reader-knowledge-status.is-verified,
+.reader-knowledge-status.is-valid { color: var(--accent); border-color: #396452; }
+.reader-knowledge-status.is-inferred,
+.reader-knowledge-status.is-unverified { color: var(--warning); border-color: #66533a; }
+.reader-knowledge-status.is-stale,
+.reader-knowledge-status.is-inaccessible,
+.reader-knowledge-status.is-conflicting,
+.reader-knowledge-status.is-contradicted { color: var(--danger); border-color: #754b47; }
+.reader-claim-card p { margin: 0; color: #dce7ec; font-size: .88rem; }
+.reader-claim-evidence { display: grid; gap: .5rem; }
+.reader-evidence-card {
+  display: grid;
+  gap: .35rem;
+  padding: .65rem;
+  border-inline-start: 2px solid #547d6d;
+  border-radius: .35rem;
+  background: #1a252b;
+}
+.reader-evidence-heading > span { color: var(--muted); font-size: .78rem; }
+.reader-evidence-locator { justify-content: flex-start; color: var(--muted); font-size: .76rem; overflow-wrap: anywhere; }
+.reader-evidence-locator code { color: var(--accent); }
+.reader-evidence-card blockquote {
+  margin: .25rem 0;
+  padding-inline-start: .65rem;
+  border-inline-start: 2px solid var(--line);
+  color: var(--muted);
+  font-size: .84rem;
+}
+.reader-evidence-card details { color: var(--muted); font-size: .8rem; }
+.reader-evidence-card pre {
+  max-block-size: 12rem;
+  overflow: auto;
+  padding: .55rem;
+  border: 1px solid var(--line);
+  border-radius: .4rem;
+  background: #10171c;
+  color: #dce7ec;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: .76rem/1.5 ui-monospace, monospace;
+}
+.reader-knowledge-missing { margin: 0; color: var(--muted); font-size: .82rem; }
+
+.reader-knowledge-overview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .55rem .8rem;
+  padding: .65rem .8rem;
+  border: 1px solid var(--line);
+  border-radius: .6rem;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: .82rem;
+}
+.reader-knowledge-overview > div { display: flex; flex-wrap: wrap; gap: .3rem .7rem; }
+.reader-knowledge-overview > div strong { color: #e8eef1; }
+.reader-knowledge-overview details { flex-basis: 100%; }
+.reader-knowledge-overview ul { display: grid; gap: .3rem; margin-block-end: 0; padding-inline-start: 1.2rem; }
+.reader-knowledge-overview li { display: grid; gap: .15rem; }
+.reader-knowledge-overview code { color: var(--accent); font-size: .76rem; }
+.reader-knowledge-status.is-complete { color: var(--accent); border-color: #396452; }
+.reader-knowledge-status.is-partial { color: var(--warning); border-color: #66533a; }
+.reader-knowledge-status.is-invalid { color: var(--danger); border-color: #754b47; }

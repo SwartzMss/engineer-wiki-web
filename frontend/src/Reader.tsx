@@ -21,6 +21,7 @@ import type {
   SearchResult,
   WikiPage,
   WikiPageSummary,
+  PageKnowledge,
 } from './types';
 
 interface ReaderProps {
@@ -371,6 +372,98 @@ function PageGraphPanel({
 }
 
 
+function KnowledgePanel({ knowledge }: { knowledge: PageKnowledge }) {
+  const evidenceById = useMemo(
+    () => new Map(knowledge.evidence.map((item) => [item.evidence_id, item])),
+    [knowledge.evidence],
+  );
+  const claimStatus: Record<string, string> = {
+    verified: '已验证',
+    inferred: '推断',
+    unknown: '未知',
+    stale: '已过期',
+    contradicted: '存在矛盾',
+  };
+  const evidenceStatus: Record<string, string> = {
+    valid: '有效',
+    unverified: '未验证',
+    stale: '已过期',
+    inaccessible: '无法访问',
+    conflicting: '冲突',
+    redacted: '已脱敏',
+  };
+  const relationLabel: Record<string, string> = {
+    supports: '支持',
+    contradicts: '反驳',
+    qualifies: '限定',
+  };
+
+  if (knowledge.claims.length === 0 && knowledge.evidence.length === 0) return null;
+
+  return (
+    <section className="reader-knowledge-section" aria-label="结构化知识与证据">
+      <header>
+        <h2>知识结论与证据</h2>
+        <span>{knowledge.claims.length} 条 Claim · {knowledge.evidence.length} 条 Evidence</span>
+      </header>
+      {knowledge.claims.map((claim) => (
+        <article className="reader-claim-card" key={claim.claim_id}>
+          <div className="reader-claim-heading">
+            <strong>{claim.statement}</strong>
+            <span className={'reader-knowledge-status is-' + claim.status}>
+              {claimStatus[claim.status] ?? claim.status}{claim.evidence_integrity === 'incomplete' ? ' · 引用不完整' : ''}
+            </span>
+          </div>
+          <div className="reader-knowledge-meta">
+            {claim.claim_id} · {claim.scope_type}: {claim.scope_id}
+          </div>
+          {claim.reasoning && <p><strong>推理：</strong>{claim.reasoning}</p>}
+          {claim.limitations && <p><strong>适用范围：</strong>{claim.limitations}</p>}
+          {claim.assumptions && claim.assumptions.length > 0 && <p><strong>假设：</strong>{claim.assumptions.join("；")}</p>}
+          {claim.evidence_refs.length > 0 ? (
+            <div className="reader-claim-evidence">
+              {claim.evidence_refs.map((ref) => {
+                const evidence = evidenceById.get(ref.evidence_id);
+                return (
+                  <div className="reader-evidence-card" key={ref.evidence_id}>
+                    <div className="reader-evidence-heading">
+                      <strong>{evidence?.source_name ?? evidence?.source_id ?? ref.evidence_id}</strong>
+                      <span>{relationLabel[ref.relation] ?? ref.relation}</span>
+                    </div>
+                    {evidence ? (
+                      <>
+                        <div className="reader-knowledge-meta">
+                          {evidence.evidence_id} · {evidenceStatus[evidence.status] ?? evidence.status}
+                          {' · '}{evidence.evidence_type}{evidence.revision_status ? ' · Revision ' + evidence.revision_status : ''}
+                        </div>
+                        <div className="reader-evidence-locator">
+                          <code>{evidence.locator.type}</code>
+                          <span>{evidence.source_id} · {evidence.revision_id}</span>
+                        </div>
+                        {evidence.excerpt && <blockquote>{evidence.excerpt}</blockquote>}
+                        <details>
+                          <summary>查看来源定位</summary>
+                          <pre>{typeof evidence.locator.value === 'string'
+                            ? evidence.locator.value
+                            : JSON.stringify(evidence.locator.value, null, 2)}</pre>
+                        </details>
+                      </>
+                    ) : <p className="reader-knowledge-missing">该 Evidence 不存在或未通过元数据校验。</p>}
+                  </div>
+                );
+              })}
+            </div>
+          ) : <p className="reader-knowledge-missing">{claim.status === "unknown" ? "该 Claim 标记为 Unknown，当前没有可用证据。" : "当前没有可用的 Evidence 引用。"}</p>}
+        </article>
+      ))}
+      {knowledge.claims.length === 0 && (
+        <p className="reader-knowledge-missing">该页面有来源证据记录，但没有关联 Claim。</p>
+      )}
+    </section>
+  );
+}
+
+
 export default function ReaderView({ knowledgeBaseId }: ReaderProps) {
   const articleDialog = useRef<HTMLDialogElement>(null);
   const [view, setView] = useState(viewFromUrl);
@@ -649,6 +742,35 @@ export default function ReaderView({ knowledgeBaseId }: ReaderProps) {
             <p className="workspace-notice" role="alert">{snapshotError}</p>
           ) : snapshot ? (
             <>
+              {snapshot.knowledge_summary && snapshot.knowledge_summary.status !== 'not_present' && (
+                <section className="reader-knowledge-overview" aria-label="结构化知识状态">
+                  <div>
+                    <strong>结构化知识</strong>
+                    <span>
+                      {snapshot.knowledge_summary.source_count} 个来源 · {snapshot.knowledge_summary.claim_count} 条 Claim
+                      {' · '}{snapshot.knowledge_summary.evidence_count} 条 Evidence
+                      {' · '}{snapshot.knowledge_summary.mapped_page_count} 个页面已映射
+                    </span>
+                  </div>
+                  <span className={'reader-knowledge-status is-' + snapshot.knowledge_summary.status}>
+                    {snapshot.knowledge_summary.status === 'complete' ? '完整'
+                      : snapshot.knowledge_summary.status === 'partial' ? '部分可用' : '无效'}
+                  </span>
+                  {!!snapshot.knowledge_summary.warning_count && (
+                    <details>
+                      <summary>{snapshot.knowledge_summary.warning_count} 项元数据提醒</summary>
+                      <ul>
+                        {(snapshot.knowledge_warnings ?? []).map((warning, index) => (
+                          <li key={warning.path + '-' + index}>
+                            <code>{warning.path}</code>
+                            <span>{warning.message}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  )}
+                </section>
+              )}
               <section className="reader-search-panel" aria-label="全文搜索">
                 <label className="reader-search-label" htmlFor="reader-search-input">搜索知识</label>
                 <div className="reader-search-input-wrap">
@@ -722,6 +844,7 @@ export default function ReaderView({ knowledgeBaseId }: ReaderProps) {
             <article className="reader-article">
               {page.markdown.trimStart().split(/\r?\n/, 1)[0]?.trimEnd() !== '# ' + page.title && <h1>{page.title}</h1>}
               <MarkdownContent page={page} pages={snapshot.pages} onNavigate={handleNavigate} />
+              {page.knowledge && <KnowledgePanel knowledge={page.knowledge} />}
               {page.source_revisions.length > 0 && (
                 <details className="reader-reference-section">
                   <summary>来源版本</summary>
