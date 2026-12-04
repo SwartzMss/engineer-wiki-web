@@ -50,9 +50,31 @@ Windows PowerShell：
 
 ```powershell
 py -3.11 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e .
+.\\.venv\\Scripts\\python.exe -m pip install -e .
 npm --prefix frontend ci
 ```
+
+#### 内网离线安装前端 npm 依赖
+
+仓库中的 `frontend/offline/npm-cache.tar.gz` 是由当前 `frontend/package-lock.json` 生成的 npm 离线缓存，包含锁定的全部前端 npm 包及跨平台可选依赖。内网机器无需访问 npm registry：
+
+Linux / Windows（在仓库根目录执行）：
+
+```bash
+node frontend/scripts/install-offline.mjs
+```
+
+要求 Node.js 22，且 npm 主版本与 `frontend/offline/manifest.json` 中记录的一致。安装脚本会校验锁文件和压缩包摘要，再通过 `npm ci --offline` 安装到 `frontend/node_modules`；安装完成后会清理临时缓存。
+
+离线包只包含前端 npm 依赖，不包含 Python wheels。Python 后端仍按上面的 pip 安装方式准备。Playwright 的 npm 包已包含在缓存中，但 Chromium 浏览器本体不属于 npm 依赖；如需在完全离线环境运行 E2E 测试，需要另行准备浏览器文件。
+
+修改 `frontend/package.json` 或 `frontend/package-lock.json` 后，在可访问 npm registry 的环境运行：
+
+```bash
+node frontend/scripts/create-offline-cache.mjs
+```
+
+将更新后的 `frontend/offline/npm-cache.tar.gz` 和 `frontend/offline/manifest.json` 一并提交。仓库内 PR 的 CI 也会在锁文件变化时重新生成并提交离线缓存。
 
 ### 3. 启动知识图谱与对话
 
@@ -67,7 +89,7 @@ Linux：
 Windows PowerShell：
 
 ```powershell
-.\.venv\Scripts\python.exe -m engineer_wiki_web.launch
+.\\.venv\\Scripts\\python.exe -m engineer_wiki_web.launch
 ```
 
 启动器先用合成 Wiki 运行两轮 ACP 诊断，再启动 Web API、前端和问答 Worker。它在检测到该 Worker 的心跳后报告就绪。打开 [Web 工作台](http://127.0.0.1:5173)，在启动终端按 Ctrl+C 可停止。诊断未通过时命令退出并显示原因。
@@ -100,7 +122,7 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-CI 在 Ubuntu 和 Windows 上执行后端测试，在 Ubuntu 上执行前端单元测试、构建及 Chromium 浏览器交互测试。模拟 API / ACP 测试不代替真实 TRAE 实机验收。
+CI 在 Ubuntu 和 Windows 上执行后端测试，在 Ubuntu 上执行前端单元测试、构建及 Chromium 浏览器交互测试，并在 Ubuntu / Windows 上验证 npm 离线安装。模拟 API / ACP 测试不代替真实 TRAE 实机验收。
 
 - [架构与职责](docs/architecture.md)
 - [Wiki 目录接入](docs/directory-reader.md)
