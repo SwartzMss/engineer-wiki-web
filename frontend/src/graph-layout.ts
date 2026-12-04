@@ -87,9 +87,9 @@ function createEdgePath(
   const startY = source.y + dy * scale;
   const endX = target.x - dx * scale;
   const endY = target.y - dy * scale;
-  const curveOffset = hasReverse
-    ? (sourcePageId.localeCompare(targetPageId) < 0 ? 26 : -26)
-    : 0;
+  // Reversing the edge also reverses its normal vector, so use the same
+  // positive offset to keep reciprocal links on opposite sides of the chord.
+  const curveOffset = hasReverse ? 26 : 0;
   const controlX = (startX + endX) / 2 - (dy / distance) * curveOffset;
   const controlY = (startY + endY) / 2 + (dx / distance) * curveOffset;
 
