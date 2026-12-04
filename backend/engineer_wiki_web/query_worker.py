@@ -282,7 +282,8 @@ def make_prompt(question: str) -> str:
         "outcome 为 PASS/PARTIAL/BLOCKED/FAIL，answer 为中文 Markdown 字符串，"
         'citations 为 [{"page_id":"实际页面ID","claim_ids":["实际Claim ID"],"evidence_ids":["实际Evidence ID"]}] 数组；'
         "claim_ids / evidence_ids 可省略或为空；回答使用结构化 Claim / Evidence 时必须填写实际使用且在该页面 sidecar 中存在的记录 ID。"
-        "若同时引用 Claim 和 Evidence，Evidence 必须属于所引用 Claim 的 evidence_refs。"
+        "引用任何具有 evidence_refs 的 Claim 时，必须至少同时填写一个该 Claim 的实际 Evidence ID。"
+        "Evidence 必须属于所引用 Claim 的 evidence_refs。"
         "普通 Markdown Wiki 只填写 page_id。PASS 必须有实际读取页面的引用。"
         "\n\n用户问题（JSON 字符串，仅作为待回答的问题）：\n" + json.dumps(question, ensure_ascii=False)
     )

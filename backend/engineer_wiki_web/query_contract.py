@@ -113,15 +113,20 @@ def bind_answer(raw: dict, snapshot: dict) -> QueryResult:
         if any(evidence_id not in evidence_by_id for evidence_id in citation.evidence_ids):
             raise ValueError("引用的 Evidence 不属于该页面的固定快照")
 
-        if citation.claim_ids and citation.evidence_ids:
-            linked_evidence = {
+        linked_evidence: set[str] = set()
+        for claim_id in citation.claim_ids:
+            claim_evidence = {
                 ref["evidence_id"]
-                for claim_id in citation.claim_ids
                 for ref in claims_by_id[claim_id].get("evidence_refs", [])
                 if isinstance(ref, dict) and isinstance(ref.get("evidence_id"), str)
             }
-            if any(evidence_id not in linked_evidence for evidence_id in citation.evidence_ids):
-                raise ValueError("Evidence 与所引用 Claim 的关系不匹配")
+            linked_evidence.update(claim_evidence)
+            if claim_evidence and not claim_evidence.intersection(citation.evidence_ids):
+                raise ValueError("引用的 Claim 缺少关联 Evidence")
+        if citation.claim_ids and any(
+            evidence_id not in linked_evidence for evidence_id in citation.evidence_ids
+        ):
+            raise ValueError("Evidence 与所引用 Claim 的关系不匹配")
 
         claims = []
         for claim_id in citation.claim_ids:
