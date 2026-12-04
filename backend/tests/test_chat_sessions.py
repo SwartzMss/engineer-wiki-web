@@ -3,11 +3,10 @@ from pathlib import Path
 import pytest
 
 from engineer_wiki_web.acp_client import answer_preview
-from engineer_wiki_web.query_worker import QueryWorker
 from engineer_wiki_web.reader import load_snapshot_data
 from engineer_wiki_web.run_models import RunCreateRequest
 from engineer_wiki_web.run_store import RunStateConflict, RunStore
-from test_query_worker import _setup
+from test_query_worker import _setup, _worker
 
 
 def _request(kb, chat, key, question="介绍模块"):
@@ -47,7 +46,7 @@ def test_chat_turns_resume_same_session_and_cwd(tmp_path):
     assert not created and duplicate["run_id"] == first["run_id"]
     with pytest.raises(RunStateConflict, match="执行中的问题"):
         store.create_run(_request(kb, chat, "parallel"), kb.model_dump(mode="json"))
-    worker = QueryWorker(tmp_path, store, host, "worker")
+    worker = _worker(tmp_path, store, host, "worker")
     assert worker.run_once()["execution_status"] == "completed"
     assert not Path(host.calls[0][0]).exists()
     assert host.calls[0][1] is None
@@ -57,7 +56,7 @@ def test_chat_turns_resume_same_session_and_cwd(tmp_path):
     assert persisted["turns"][0]["preview"] == ""
     assert "acp_session_id" not in persisted["turns"][0]
     second, _ = store.create_run(_request(kb, chat, "second", "继续解释"), kb.model_dump(mode="json"))
-    assert QueryWorker(tmp_path, store, host, "worker-2").run_once()["run_id"] == second["run_id"]
+    assert _worker(tmp_path, store, host, "worker-2").run_once()["run_id"] == second["run_id"]
     assert host.calls[1][0] == host.calls[0][0]
     assert host.calls[1][1] == "acp-session"
     assert "继续解释" in host.calls[1][2]
@@ -146,7 +145,7 @@ def test_chat_poll_returns_only_unfinished_suffix_and_resets_invalid_cursor(tmp_
     cid = chat["chat_id"]
     first, _ = store.create_run(_request(kb, chat, "first"), kb.model_dump(mode="json"))
     host = Host(store, cid)
-    assert QueryWorker(tmp_path, store, host, "worker").run_once()["execution_status"] == "completed"
+    assert _worker(tmp_path, store, host, "worker").run_once()["execution_status"] == "completed"
     full = store.get_chat(cid)
     assert full["turn_count"] == 1
     assert full["after_turn"] == 0
@@ -160,7 +159,7 @@ def test_chat_poll_returns_only_unfinished_suffix_and_resets_invalid_cursor(tmp_
     assert [r["run_id"] for r in delta["turns"]] == [second["run_id"]]
     assert store.get_chat(cid, after_turn=2)["after_turn"] == 0
     assert store.get_chat(cid, after_turn=99)["after_turn"] == 0
-    assert QueryWorker(tmp_path, store, host, "worker-2").run_once()["execution_status"] == "completed"
+    assert _worker(tmp_path, store, host, "worker-2").run_once()["execution_status"] == "completed"
     delta = store.get_chat(cid, after_turn=1)
     assert delta["turns"][0]["execution_status"] == "completed"
     assert delta["can_continue"]

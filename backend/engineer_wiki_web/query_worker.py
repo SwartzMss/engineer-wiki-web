@@ -173,12 +173,12 @@ def cleanup_view(view: Path):
 
 
 class QueryWorker:
-    def __init__(self, root: Path, store: RunStore, host: QueryHost, worker_id: str, *, settings: Settings | None = None):
+    def __init__(self, root: Path, store: RunStore, host: QueryHost, worker_id: str, *, settings: Settings):
         self.root = root.resolve(strict=True)
         self.store = store
         self.host = host
         self.worker_id = worker_id
-        self.settings = settings or Settings(self.root, self.root / "runtime/config/knowledge-bases.yaml", "runtime/config/knowledge-bases.yaml")
+        self.settings = settings
         if self.settings.workspace_root.resolve() != self.root:
             raise ValueError("Worker 与配置的授权工作区不一致")
 
@@ -303,7 +303,7 @@ def main():
         host = TraeAcpHost(args.timeout)
     except ValueError as error:
         parser.error(str(error))
-    settings = Settings.from_env()
+    settings = Settings.from_project()
     store = RunStore.for_workspace(settings.workspace_root)
     worker = QueryWorker(settings.workspace_root, store, host, args.worker_id or "acp-" + uuid.uuid4().hex, settings=settings)
     try:

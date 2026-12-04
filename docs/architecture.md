@@ -29,7 +29,7 @@ flowchart LR
 
 ## 边界
 
-- 配置只允许 ID、名称和授权工作区内的目录路径。Web 不接受浏览器指定任意文件、执行命令或模型地址。
+- 管理员通过 `workspace_root` 指定授权工作区边界；每个知识库只配置 ID、名称和该工作区内的相对目录路径。Web 不接受浏览器指定任意文件、执行命令或模型地址。
 - 管理员负责选择允许消费的内容；Web 不校验发布审核记录。不读取独立 Claims / Evidence 或原始资料。
 - Reader / Search / Graph / Chat 使用同一可见性规则与内容快照；快照变化后不混用引用或恢复旧 Chat。
 - Chat 只调用 TRAE ACP v1，拒绝额外工具授权；实际进程隔离由管理员配置验证，详见 [ACP 问答](query-worker.md)。
@@ -37,12 +37,12 @@ flowchart LR
 
 ## 本地数据
 
-| 路径（相对于授权工作区） | 用途 |
+| 路径 | 用途 |
 |---|---|
-| runtime/config/knowledge-bases.yaml | 知识库配置 |
-| runtime/search-index/ | 可重建搜索索引 |
-| runtime/state/runs.sqlite3 | Chat、轮次、状态、事件、回答 |
-| runtime/state/chat-views/ | 每轮重建的受控查询视图，正常结束后清理 |
+| `config.yaml`（Web 仓库根目录） | 工作区边界及知识库目录配置 |
+| `runtime/search-index/`（相对于授权工作区） | 可重建搜索索引 |
+| `runtime/state/runs.sqlite3`（相对于授权工作区） | Chat、轮次、状态、事件、回答 |
+| `runtime/state/chat-views/`（相对于授权工作区） | 每轮重建的受控查询视图，正常结束后清理 |
 
 接口见 FastAPI /docs；阅读规则见 [Reader](directory-reader.md)，索引和图谱见 [Search / Graph](search-and-navigation.md)。
 

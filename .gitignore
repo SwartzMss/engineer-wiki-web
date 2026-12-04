@@ -13,8 +13,7 @@ frontend/dist/
 frontend/test-results/
 frontend/playwright-report/
 
-# Local workspace configuration and runtime data
-.env
+# Runtime data
 runtime/
 
 # Editors / OS

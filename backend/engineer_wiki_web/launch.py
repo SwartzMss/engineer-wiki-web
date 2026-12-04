@@ -27,6 +27,7 @@ from .settings import Settings
 
 
 HOST = "127.0.0.1"
+API_PORT = 8000
 HTTP = build_opener(ProxyHandler({}))
 
 
@@ -120,14 +121,12 @@ def run(args: argparse.Namespace) -> None:
     node = shutil.which("node")
     if not node or not vite.is_file():
         raise RuntimeError("请安装 Node.js，并在 frontend/ 下运行 npm ci。")
-    if args.api_port == args.frontend_port:
+    if API_PORT == args.frontend_port:
         raise RuntimeError("API 和前端必须使用不同的端口。")
-    _check_port(args.api_port)
+    _check_port(API_PORT)
     _check_port(args.frontend_port)
 
-    root = args.workspace or os.environ.get("ENGINEER_WIKI_WORKSPACE_ROOT") or project.parent
-    os.environ["ENGINEER_WIKI_WORKSPACE_ROOT"] = str(Path(root).resolve())
-    settings = Settings.from_env()
+    settings = Settings.from_project()
     config = load_config(settings)
     if config.config is None:
         detail = "；".join(config.errors)
@@ -146,12 +145,11 @@ def run(args: argparse.Namespace) -> None:
         worker_id = "acp-" + uuid.uuid4().hex
 
     url = f"http://{HOST}:{args.frontend_port}"
-    os.environ["ENGINEER_WIKI_API_ORIGIN"] = f"http://{HOST}:{args.api_port}"
     processes: dict[str, subprocess.Popen] = {}
     with ExitStack() as cleanup:
         processes["Web API"] = _start([
             sys.executable, "-m", "uvicorn", "engineer_wiki_web.main:app",
-            "--host", HOST, "--port", str(args.api_port),
+            "--host", HOST, "--port", str(API_PORT),
         ], project, cleanup)
         processes["Web 前端"] = _start([
             node, str(vite), "--host", HOST, "--port", str(args.frontend_port), "--strictPort",
@@ -172,8 +170,6 @@ def run(args: argparse.Namespace) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="启动 Engineer Wiki 知识图谱与对话")
-    parser.add_argument("--workspace", type=Path, help="知识库工作区目录")
-    parser.add_argument("--api-port", type=_port, default=8000)
     parser.add_argument("--frontend-port", type=_port, default=5173)
     parser.add_argument("--web-only", action="store_true", help="仅启动前端和 API，不启动问答")
     parser.add_argument("--external-isolation-confirmed", action="store_true", help=argparse.SUPPRESS)
