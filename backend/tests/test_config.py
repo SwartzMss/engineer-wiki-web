@@ -77,7 +77,7 @@ def test_settings_do_not_accept_duplicate_workspace_root(tmp_path: Path, monkeyp
     import engineer_wiki_web.settings as settings_module
 
     (tmp_path / "config.yaml").write_text(
-        "schema_version: 1\\nworkspace_root: first\\nworkspace_root: second\\nknowledge_bases: []\\n",
+        "schema_version: 1\nworkspace_root: first\nworkspace_root: second\nknowledge_bases: []\n",
         encoding="utf-8",
     )
     monkeypatch.setattr(settings_module, "PROJECT_ROOT", tmp_path)
