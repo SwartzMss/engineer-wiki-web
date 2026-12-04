@@ -54,7 +54,7 @@ if (manifest.package_lock_sha256 !== sha256(lockBytes)) {
     "离线 npm 包与当前 package-lock.json 不匹配。请在可联网环境运行 node scripts/create-offline-cache.mjs，并同步提交 frontend/offline/。",
   );
 }
-if (manifest.archive_sha256 !== sha256(archiveBytes)) {
+if (manifest.archive_size_bytes !== archiveBytes.length || manifest.archive_sha256 !== sha256(archiveBytes)) {
   throw new Error("离线 npm 缓存压缩包校验失败，请重新生成离线缓存。");
 }
 if (manifest.node_major !== nodeMajor || manifest.npm_major !== npmMajor) {
@@ -63,8 +63,8 @@ if (manifest.node_major !== nodeMajor || manifest.npm_major !== npmMajor) {
   );
 }
 
-const listing = run("tar", ["-tzf", archivePath], { encoding: "utf8" });
-const entries = String(listing.stdout ?? "").split(/\r?\n/).filter(Boolean);
+const listing = commandOutput("tar", ["-tzf", archivePath]);
+const entries = listing.split(/\r?\n/).filter(Boolean);
 if (
   entries.length === 0 ||
   entries.some(
