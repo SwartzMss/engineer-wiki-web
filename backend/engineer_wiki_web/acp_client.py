@@ -8,7 +8,13 @@ import re
 import time
 
 from acp import Client, connect_to_agent
-from acp.schema import ClientCapabilities, DeniedOutcome, RequestPermissionResponse, TextContentBlock
+from acp.schema import (
+    AllowedOutcome,
+    ClientCapabilities,
+    DeniedOutcome,
+    RequestPermissionResponse,
+    TextContentBlock,
+)
 
 from .acp_process import AgentProcess, HostStopUnconfirmed, SessionPersistenceError
 
@@ -170,6 +176,20 @@ class WikiClient(Client):
 
     async def request_permission(self, session_id, tool_call, options, **kwargs):
         self.permission_denied = True
+        # Prefer a one-time rejection; use a persistent rejection only when that
+        # is the only rejection option exposed by the Agent.
+        for kind in ("reject_once", "reject_always"):
+            for option in options or []:
+                option_id = getattr(option, "option_id", None)
+                if (
+                    getattr(option, "kind", None) == kind
+                    and isinstance(option_id, str)
+                    and option_id
+                ):
+                    return RequestPermissionResponse(
+                        outcome=AllowedOutcome(option_id=option_id)
+                    )
+        # Some Agents expose no reject option. Cancellation remains the safe fallback.
         return RequestPermissionResponse(outcome=DeniedOutcome(outcome="cancelled"))
 
     async def session_update(self, session_id, update, **kwargs):
@@ -282,8 +302,8 @@ async def run_turn(command, *, workspace, env, prompt, checkpoint, timeout,
         client.flush_preview(force=True)
         client.prompting = False
         checkpoint()
-        if client.error or client.permission_denied or result.stop_reason != "end_turn":
-            raise AcpFailure(client.error or ("ACP 请求额外权限，已拒绝" if client.permission_denied
+        if client.error or result.stop_reason != "end_turn":
+            raise AcpFailure(client.error or ("ACP 请求额外权限后未正常结束本轮" if client.permission_denied
                                                 else "ACP 未正常结束本轮"))
         output = "".join(client.parts[client.final_start:]).strip()
         if not output:

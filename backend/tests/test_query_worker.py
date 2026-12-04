@@ -4,7 +4,13 @@ from pathlib import Path
 import pytest
 
 from engineer_wiki_web.models import KnowledgeBase
-from engineer_wiki_web.query_worker import HostStopUnconfirmed, QueryWorker, build_acp_command
+from engineer_wiki_web.query_worker import (
+    HostStopUnconfirmed,
+    QueryFailure,
+    QueryWorker,
+    TraeAcpHost,
+    build_acp_command,
+)
 from engineer_wiki_web.reader import load_snapshot_data
 from engineer_wiki_web.run_models import RunCreateRequest
 from engineer_wiki_web.run_store import RunStore
@@ -402,3 +408,64 @@ def test_keyboard_interrupt_retains_view_until_process_stop_can_be_checked(tmp_p
     finally:
         if host.views:
             cleanup_view(host.views[0])
+
+
+def test_trae_acp_host_repairs_invalid_json_once_in_same_session(tmp_path, monkeypatch):
+    import engineer_wiki_web.query_worker as module
+
+    answer = {
+        "outcome": "PASS",
+        "answer": "结构化知识回答",
+        "citations": [{
+            "page_id": "overview",
+            "claim_ids": ["claim.demo"],
+            "evidence_ids": ["ev.demo"],
+        }],
+    }
+    responses = [
+        ("not-json", "acp-session"),
+        (json.dumps(answer, ensure_ascii=False), "acp-session"),
+    ]
+    calls = []
+
+    async def fake_run_turn(command, **kwargs):
+        calls.append((command, kwargs.copy()))
+        return responses.pop(0)
+
+    monkeypatch.setattr(module.shutil, "which", lambda _: "traecli")
+    monkeypatch.setattr(module, "run_turn", fake_run_turn)
+    host = TraeAcpHost()
+    result, session_id = host.execute_chat(
+        tmp_path, "原始问题", lambda: None, None, lambda _preview: None,
+    )
+
+    assert result == answer
+    assert session_id == "acp-session"
+    assert len(calls) == 2
+    assert calls[0][1]["prompt"] == "原始问题"
+    assert calls[1][1]["expected_session"] == "acp-session"
+    repair_prompt = calls[1][1]["prompt"]
+    assert "只修复 JSON 语法和格式" in repair_prompt
+    assert "claim_ids" in repair_prompt and "evidence_ids" in repair_prompt
+    assert "原样保留" in repair_prompt
+
+
+def test_trae_acp_host_stops_after_one_failed_json_repair(tmp_path, monkeypatch):
+    import engineer_wiki_web.query_worker as module
+
+    responses = [("not-json", "acp-session"), ("still-not-json", "acp-session")]
+    calls = []
+
+    async def fake_run_turn(command, **kwargs):
+        calls.append(kwargs.copy())
+        return responses.pop(0)
+
+    monkeypatch.setattr(module.shutil, "which", lambda _: "traecli")
+    monkeypatch.setattr(module, "run_turn", fake_run_turn)
+    host = TraeAcpHost()
+
+    with pytest.raises(QueryFailure, match="一次格式修复后"):
+        host.execute_chat(tmp_path, "原始问题", lambda: None, None, lambda _preview: None)
+
+    assert len(calls) == 2
+    assert calls[1]["expected_session"] == "acp-session"
