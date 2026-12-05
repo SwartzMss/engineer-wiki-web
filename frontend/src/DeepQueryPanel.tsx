@@ -3,7 +3,6 @@ import type { FormEvent } from 'react';
 import {
   Check,
   Copy,
-  FileCode2,
   LoaderCircle,
   Play,
   RefreshCw,
