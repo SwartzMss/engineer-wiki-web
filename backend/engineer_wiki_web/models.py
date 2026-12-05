@@ -23,14 +23,39 @@ def validate_workspace_locator(value: str) -> str:
     return value
 
 
+class RawSource(StrictModel):
+    """A user-authorized, workspace-contained source available to DeepQuery."""
+
+    id: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")
+    adapter: Literal["git", "filesystem"]
+    location: str
+    ref: str | None = Field(default=None, min_length=1, max_length=256)
+
+    _location_locator = field_validator("location")(validate_workspace_locator)
+
+    @model_validator(mode="after")
+    def validate_ref(self) -> "RawSource":
+        if self.adapter == "filesystem" and self.ref is not None:
+            raise ValueError("filesystem Raw Source 不支持 ref")
+        return self
+
+
 class KnowledgeBase(StrictModel):
     """A read-only Markdown directory, independent of knowledge production."""
 
     knowledge_base_id: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")
     display_name: str = Field(min_length=1, max_length=120)
     path: str
+    raw_sources: list[RawSource] = Field(default_factory=list, max_length=20)
 
     _path_locator = field_validator("path")(validate_workspace_locator)
+
+    @model_validator(mode="after")
+    def validate_raw_source_ids(self) -> "KnowledgeBase":
+        ids = [source.id for source in self.raw_sources]
+        if len(ids) != len(set(ids)):
+            raise ValueError("Raw Source id 不能重复")
+        return self
 
 
 class KnowledgeBaseConfig(StrictModel):
