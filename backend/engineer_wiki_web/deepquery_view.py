@@ -176,8 +176,11 @@ def prepare_deepquery_view(
                 relative = entry.get("path")
                 parts = _parts(relative)
                 key = "/".join(parts).casefold()
-                if key in seen_paths:
-                    raise RawSnapshotError("Raw Snapshot 存在重复或大小写冲突路径")
+                if key in seen_paths or any(
+                    existing.startswith(key + "/") or key.startswith(existing + "/")
+                    for existing in seen_paths
+                ):
+                    raise RawSnapshotError("Raw Snapshot 存在重复、大小写冲突或文件目录前缀冲突")
                 seen_paths.add(key)
                 size = entry.get("size")
                 if type(size) is not int or size < 0:
