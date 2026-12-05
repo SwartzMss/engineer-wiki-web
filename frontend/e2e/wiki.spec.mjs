@@ -126,7 +126,9 @@ test('Workspace opens on the page graph, with articles available from nodes and 
   await expect(page.getByLabel('图谱页面类型筛选')).toHaveCount(0);
 
   await page.getByRole('button', { name: '打开页面：演示总览' }).click();
+  await expect.poll(() => state.graphRequests.includes('overview')).toBe(true);
   await page.getByRole('link', { name: '阅读核心模块' }).click();
+  await expect.poll(() => state.graphRequests.includes('core')).toBe(true);
   await expect(page.locator('.reader-article h1')).toHaveText('核心模块');
   await expect(page.locator('.reader-article img[alt="模块图"]')).toBeVisible();
   await expect(page.locator('.reader-article img[alt="模块图"]')).toHaveAttribute('src', /\/assets\?/);
