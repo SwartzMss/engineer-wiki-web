@@ -9,6 +9,7 @@ import pytest
 
 from engineer_wiki_web.deepquery_snapshot import (
     RawSnapshotError,
+    cleanup_raw_snapshot,
     materialize_raw_sources,
 )
 from engineer_wiki_web.models import KnowledgeBase
@@ -164,3 +165,18 @@ def test_snapshot_requires_a_new_destination_directory(tmp_path):
             workspace,
             destination,
         )
+
+
+def test_cleanup_removes_read_only_snapshot_tree(tmp_path):
+    workspace = tmp_path / "workspace"
+    source = workspace / "docs"
+    source.mkdir(parents=True)
+    (source / "nested").mkdir()
+    (source / "nested" / "a.md").write_text("data", encoding="utf-8")
+    kb = _kb({"id": "docs", "adapter": "filesystem", "location": "docs"})
+    destination = tmp_path / "snapshot"
+    materialize_raw_sources(kb, workspace, destination)
+
+    cleanup_raw_snapshot(destination)
+
+    assert not destination.exists()
