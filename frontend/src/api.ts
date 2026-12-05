@@ -285,6 +285,30 @@ export async function cancelDeepQueryRun(runId: string): Promise<DeepQueryRun> {
   return await response.json() as DeepQueryRun;
 }
 
+export interface DeepQueryEvent {
+  event_id: number;
+  run_id: string;
+  cursor: number;
+  event_type: string;
+  stage: string;
+  level: string;
+  message: string;
+  created_at: string;
+}
+
+export async function fetchDeepQueryEvents(
+  runId: string,
+  signal?: AbortSignal,
+): Promise<DeepQueryEvent[]> {
+  const response = await fetch(
+    '/api/v1/runs/' + encodeURIComponent(runId) + '/events?cursor=0&limit=100',
+    { signal, cache: 'no-store' },
+  );
+  if (!response.ok) throw await readApiError(response);
+  const body = await response.json() as { events: DeepQueryEvent[] };
+  return body.events;
+}
+
 
 export interface ChatSummary {
   chat_id: string;
