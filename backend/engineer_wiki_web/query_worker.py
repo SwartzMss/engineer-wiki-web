@@ -1,4 +1,4 @@
-"""Read-only Wiki Q&A through TRAE ACP, with no Git Worktree or Skill dependency."""
+"""Read-only Wiki Q&A through TRAE ACP using the installed wiki-query Skill."""
 from __future__ import annotations
 
 import argparse
