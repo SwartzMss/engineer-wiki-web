@@ -18,11 +18,12 @@ from typing import Literal
 
 from .acp_client import AcpFailure, HostStopUnconfirmed, QueryCancelled, parse_final_answer, run_turn
 from .acp_process import SessionPersistenceError
+from .config import load_config
 from .deepquery import deepquery_status
 from .deepquery_snapshot import RawSnapshotError, cleanup_raw_snapshot, materialize_raw_sources
 from .deepquery_view import prepare_deepquery_view
 from .models import KnowledgeBase
-from .query_worker import QueryControl, QueryFailure, TraeAcpHost, build_acp_command, prepare_view
+from .query_worker import QueryControl, QueryFailure, build_acp_command, prepare_view
 from .reader import ReaderError, load_snapshot_data
 from .run_store import RunStateConflict, RunStore
 from .settings import Settings
@@ -151,7 +152,7 @@ class DeepQueryWorker:
             raise ValueError("Worker 与配置的授权工作区不一致")
 
     def verify_authorization(self, kb: KnowledgeBase):
-        config = __import__("engineer_wiki_web.config", fromlist=["load_config"]).load_config(self.settings).config
+        config = load_config(self.settings).config
         if config is None:
             raise QueryFailure("知识库配置不可用，请检查 YAML 后重试")
         current = next((item for item in config.knowledge_bases
