@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import PurePosixPath, PureWindowsPath
+import re
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -37,6 +38,11 @@ class RawSource(StrictModel):
     def validate_ref(self) -> "RawSource":
         if self.adapter == "filesystem" and self.ref is not None:
             raise ValueError("filesystem Raw Source 不支持 ref")
+        if self.ref is not None:
+            if (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,254}", self.ref)
+                    or ".." in self.ref or "//" in self.ref or "@{" in self.ref
+                    or self.ref.endswith(("/", ".")) or any(part.endswith(".lock") for part in self.ref.split("/"))):
+                raise ValueError("Git Raw Source ref 格式无效")
         return self
 
 
