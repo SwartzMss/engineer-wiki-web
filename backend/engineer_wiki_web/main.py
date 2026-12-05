@@ -19,7 +19,7 @@ from .reader import (
 )
 from .graph import GraphError, build_graph
 from .search import SearchError, search_snapshot
-from .run_models import ChatCreateRequest, RunCreateRequest
+from .run_models import ChatCreateRequest, DeepQueryRunCreateRequest, RunCreateRequest
 from .run_store import (
     IdempotencyConflict,
     RunNotFound,
@@ -331,6 +331,9 @@ def _run_store_http_error(error: Exception) -> HTTPException:
 _RUNNER_NOT_CONNECTED_MESSAGE = (
     "TRAE ACP Query Worker 由管理员独立启动；runner_available 仅表示近期心跳。"
 )
+_DEEPQUERY_RUNNER_MESSAGE = (
+    "TRAE ACP DeepQuery Worker 由管理员独立启动；runner_available 仅表示近期心跳。"
+)
 
 
 @app.get("/api/v1/knowledge-bases/{knowledge_base_id}/chat-status")
@@ -376,24 +379,46 @@ def get_chat(chat_id: str, after_turn: int = Query(default=0, ge=0, le=100)) -> 
 
 
 @app.post("/api/v1/runs", status_code=202)
-def create_run(request: RunCreateRequest) -> dict:
+def create_run(request: RunCreateRequest | DeepQueryRunCreateRequest) -> dict:
     settings, knowledge_base = _load_reader_knowledge_base(request.knowledge_base_id)
     store = _load_run_store(settings)
     try:
         store.interrupt_expired_leases()
         existing = store.find_idempotent_run(request)
         if existing is not None:
+            available = (
+                store.query_worker_available() if request.operation == "query"
+                else store.deepquery_worker_available()
+            )
             return {
                 **existing,
                 "created": False,
-                "runner_available": request.operation == "query" and store.query_worker_available(),
-                "message": _RUNNER_NOT_CONNECTED_MESSAGE,
+                "runner_available": available,
+                "message": _RUNNER_NOT_CONNECTED_MESSAGE if request.operation == "query"
+                    else "TRAE ACP DeepQuery Worker 由管理员独立启动。",
             }
 
-        run, created = store.create_run(
-            request,
-            config_snapshot=knowledge_base.model_dump(mode="json"),
-        )
+        if request.operation == "deepquery":
+            readiness = deepquery_status(knowledge_base, settings.workspace_root)
+            if not readiness["ready"]:
+                raise RunStateConflict(readiness["message"], "DEEPQUERY_NOT_READY")
+            wiki_snapshot = load_snapshot_data(
+                knowledge_base, settings.workspace_root, use_cache=False
+            )
+            if request.input.snapshot_id != wiki_snapshot["snapshot_id"]:
+                raise RunStateConflict("Wiki 快照已变化，请刷新后重新提交 DeepQuery", "CHAT_SNAPSHOT_CHANGED")
+        if request.operation == "query":
+            run, created = store.create_run(
+                request,
+                config_snapshot=knowledge_base.model_dump(mode="json"),
+            )
+        else:
+            run, created = store.create_deepquery_run(
+                request,
+                config_snapshot=knowledge_base.model_dump(mode="json"),
+            )
+    except ReaderError as error:
+        raise _reader_error(error) from error
     except (IdempotencyConflict, RunStateConflict, RunNotFound) as error:
         raise _run_store_http_error(error) from error
     except (RunStoreError, OSError, sqlite3.Error) as error:
@@ -401,8 +426,12 @@ def create_run(request: RunCreateRequest) -> dict:
     return {
         **run,
         "created": created,
-        "runner_available": request.operation == "query" and store.query_worker_available(),
-        "message": _RUNNER_NOT_CONNECTED_MESSAGE,
+        "runner_available": (
+            store.query_worker_available() if request.operation == "query"
+            else store.deepquery_worker_available()
+        ),
+        "message": _RUNNER_NOT_CONNECTED_MESSAGE if request.operation == "query"
+            else "TRAE ACP DeepQuery Worker 由管理员独立启动。",
     }
 
 
@@ -415,8 +444,13 @@ def get_run(run_id: str) -> dict:
         run = store.get_run(run_id)
         return {
             **run,
-            "runner_available": run["operation"] == "query" and store.query_worker_available(),
-            "message": _RUNNER_NOT_CONNECTED_MESSAGE,
+            "runner_available": (
+                store.query_worker_available() if run["operation"] == "query"
+                else store.deepquery_worker_available() if run["operation"] == "deepquery"
+                else False
+            ),
+            "message": _RUNNER_NOT_CONNECTED_MESSAGE if run["operation"] == "query"
+                else _DEEPQUERY_RUNNER_MESSAGE if run["operation"] == "deepquery" else "",
         }
     except (RunStoreError, OSError, sqlite3.Error) as error:
         raise _run_store_http_error(error) from error
@@ -434,7 +468,11 @@ def get_run_events(
         store.interrupt_expired_leases()
         return {
             **store.list_events(run_id, cursor=cursor, limit=limit),
-            "runner_available": store.get_run(run_id)["operation"] == "query" and store.query_worker_available(),
+            "runner_available": (
+                store.query_worker_available() if store.get_run(run_id)["operation"] == "query"
+                else store.deepquery_worker_available() if store.get_run(run_id)["operation"] == "deepquery"
+                else False
+            ),
         }
     except (RunStoreError, OSError, sqlite3.Error) as error:
         raise _run_store_http_error(error) from error
@@ -446,10 +484,17 @@ def cancel_run(run_id: str) -> dict:
     store = _load_run_store(settings)
     try:
         store.interrupt_expired_leases()
+        run = store.request_cancel(run_id)
+        available = (
+            store.query_worker_available() if run["operation"] == "query"
+            else store.deepquery_worker_available() if run["operation"] == "deepquery"
+            else False
+        )
         return {
-            **store.request_cancel(run_id),
-            "runner_available": store.get_run(run_id)["operation"] == "query" and store.query_worker_available(),
-            "message": _RUNNER_NOT_CONNECTED_MESSAGE,
+            **run,
+            "runner_available": available,
+            "message": _RUNNER_NOT_CONNECTED_MESSAGE if run["operation"] == "query"
+                else _DEEPQUERY_RUNNER_MESSAGE if run["operation"] == "deepquery" else "",
         }
     except (RunStoreError, OSError, sqlite3.Error) as error:
         raise _run_store_http_error(error) from error

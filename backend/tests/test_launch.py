@@ -22,7 +22,7 @@ def test_full_launch_probes_before_starting_and_waits_for_its_own_worker(monkeyp
     monkeypatch.setattr(launch.shutil, "which", lambda _: "node")
     monkeypatch.setattr(launch.Path, "is_file", lambda _: True)
     monkeypatch.setattr(launch, "_check_port", lambda _: None)
-    monkeypatch.setattr(launch, "load_config", lambda _: SimpleNamespace(config=object()))
+    monkeypatch.setattr(launch, "load_config", lambda _: SimpleNamespace(config=SimpleNamespace(knowledge_bases=[])))
     monkeypatch.setattr(launch, "TraeAcpHost", lambda **_: object())
     monkeypatch.setattr(launch, "probe", lambda _: events.append("probe"))
     monkeypatch.setattr(launch, "web_run_store", lambda _: store)

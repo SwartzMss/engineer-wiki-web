@@ -128,16 +128,16 @@ class RunStore:
             connection.close()
 
     def _initialize(self) -> None:
-        # Schema v4 keeps conversation/run/event records, not obsolete workflow
+        # Schema v5 keeps conversation/run/event records, not obsolete workflow
         # and worktree columns. Stop the previous Worker before upgrading.
         with self._connection() as connection:
             connection.execute("PRAGMA foreign_keys=OFF")
             connection.execute("BEGIN IMMEDIATE")
             try:
                 version = int(connection.execute("PRAGMA user_version").fetchone()[0])
-                if version not in {0, 3, 4}:
+                if version not in {0, 3, 4, 5}:
                     raise RunStoreError(f"Run Store schema {version} 不支持直接升级；请先备份并使用 v3 版本升级")
-                if version != 4:
+                if version not in {4, 5}:
                     table = "runs_v4" if version == 3 else "runs"
                     connection.execute(f"""CREATE TABLE {table} (
                         run_id TEXT PRIMARY KEY, knowledge_base_id TEXT NOT NULL,
@@ -202,7 +202,11 @@ class RunStore:
                     if connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
                         raise RunStoreError("Chat 数据迁移外键校验失败")
                     connection.execute("PRAGMA user_version=4")
-                required = {"runs", "run_events", "query_workers", "chat_sessions", "chat_turns"}
+                connection.execute("""CREATE TABLE IF NOT EXISTS deepquery_workers (
+                    worker_id TEXT PRIMARY KEY, expires_at TEXT NOT NULL
+                )""")
+                connection.execute("PRAGMA user_version=5")
+                required = {"runs", "run_events", "query_workers", "deepquery_workers", "chat_sessions", "chat_turns"}
                 tables = {row["name"] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
                 if not required.issubset(tables):
                     raise RunStoreError("Chat 数据库结构不完整")
@@ -403,6 +407,67 @@ class RunStore:
             row = self._get_row(connection, run_id)
             return self._public_run(row), True
 
+    def create_deepquery_run(
+        self, request, config_snapshot: dict
+    ) -> tuple[dict, bool]:
+        payload = {
+            "contract_version": request.contract_version,
+            "knowledge_base_id": request.knowledge_base_id,
+            "operation": request.operation,
+            "input": request.input.model_dump(mode="json", exclude_none=True),
+        }
+        request_json = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        request_digest = hashlib.sha256(request_json.encode("utf-8")).hexdigest()
+        config_json = json.dumps(config_snapshot, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        now = _timestamp()
+        with self._transaction() as connection:
+            existing = connection.execute(
+                "SELECT * FROM runs WHERE knowledge_base_id=? AND idempotency_key=?",
+                (request.knowledge_base_id, request.idempotency_key),
+            ).fetchone()
+            if existing is not None:
+                if existing["request_digest"] != request_digest:
+                    raise IdempotencyConflict("相同 idempotency_key 已用于不同请求内容")
+                return self._public_run(existing), False
+            run_id = f"run_{uuid.uuid4().hex}"
+            connection.execute(
+                """INSERT INTO runs (
+                    run_id,knowledge_base_id,operation,idempotency_key,request_digest,
+                    request_json,config_snapshot_json,execution_status,stage,created_at,updated_at
+                ) VALUES (?,?,?,?,?,?,?,'queued','awaiting_runner',?,?)""",
+                (run_id, request.knowledge_base_id, request.operation, request.idempotency_key,
+                 request_digest, request_json, config_json, now, now),
+            )
+            self._append_event(
+                connection, run_id=run_id, event_type="run.queued",
+                stage="awaiting_runner", message="DeepQuery 已保存，等待 DeepQuery Worker 接管。",
+                created_at=now,
+            )
+            return self._public_run(self._get_row(connection, run_id)), True
+
+    def complete_deepquery(self, run_id: str, worker_id: str, result: dict) -> dict:
+        if not isinstance(result, dict) or result.get("outcome") not in _RUN_OUTCOMES:
+            raise RunStateConflict("DeepQuery 结果结构无效")
+        encoded = json.dumps(result, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        if len(encoded.encode("utf-8")) > 1024 * 1024:
+            raise RunStateConflict("DeepQuery 结果超过安全上限")
+        now = _timestamp()
+        with self._transaction() as connection:
+            row = self._require_worker_lease(connection, run_id, worker_id, {"running"})
+            if row["operation"] != "deepquery":
+                raise RunStateConflict("不能使用 DeepQuery 结果完成其他操作")
+            connection.execute(
+                """UPDATE runs SET execution_status='completed',stage='finished',
+                   outcome=?,query_result_json=?,completed_at=?,updated_at=?,
+                   lease_owner=NULL,lease_expires_at=NULL WHERE run_id=?""",
+                (result["outcome"], encoded, now, now, run_id),
+            )
+            self._append_event(
+                connection, run_id=run_id, event_type="run.completed",
+                stage="finished", message="DeepQuery 已结束。",
+            )
+            return self._public_run(self._get_row(connection, run_id))
+
     def get_run(self, run_id: str) -> dict:
         with self._connection() as connection:
             row = self._get_row(connection, run_id)
@@ -482,8 +547,11 @@ class RunStore:
                 )
             return self._public_run(self._get_row(connection, run_id))
 
-    def claim_next_run(self, worker_id: str, *, lease_seconds: int = 30) -> dict | None:
-        """Atomically claim the oldest queued read-only Query."""
+    def claim_next_run(self, worker_id: str, *, lease_seconds: int = 30,
+                       operation: Literal["query", "deepquery"] = "query") -> dict | None:
+        """Atomically claim the oldest queued run for one isolated operation."""
+        if operation not in {"query", "deepquery"}:
+            raise ValueError("Worker operation 不支持")
         if not _WORKER_ID_RE.fullmatch(worker_id):
             raise ValueError("worker_id 格式无效")
         if not 5 <= lease_seconds <= 3600:
@@ -493,9 +561,12 @@ class RunStore:
         expires = _timestamp(now_dt + timedelta(seconds=lease_seconds))
         with self._transaction() as connection:
             row = connection.execute(
-                "SELECT * FROM runs WHERE execution_status = 'queued' AND operation = 'query' "
-                "AND EXISTS (SELECT 1 FROM chat_turns t WHERE t.run_id=runs.run_id) "
-                "ORDER BY created_at ASC, run_id ASC LIMIT 1"
+                """SELECT * FROM runs WHERE execution_status = 'queued' AND operation = ?
+                   AND (? = 'deepquery' OR EXISTS (
+                       SELECT 1 FROM chat_turns t WHERE t.run_id=runs.run_id
+                   ))
+                   ORDER BY created_at ASC, run_id ASC LIMIT 1""",
+                (operation, operation),
             ).fetchone()
             if row is None:
                 return None
@@ -514,7 +585,7 @@ class RunStore:
                 run_id=run_id,
                 event_type="run.claimed",
                 stage="starting",
-                message="Query Worker 已接管问题。",
+                message=("DeepQuery Worker" if operation == "deepquery" else "Query Worker") + " 已接管任务。",
                 created_at=now,
             )
             return self._public_run(self._get_row(connection, run_id))
@@ -728,6 +799,29 @@ class RunStore:
                 "ON CONFLICT(worker_id) DO UPDATE SET expires_at=excluded.expires_at",
                 (worker_id, _timestamp(_now() + timedelta(seconds=30))),
             )
+
+    def announce_deepquery_worker(self, worker_id: str) -> None:
+        if not _WORKER_ID_RE.fullmatch(worker_id):
+            raise ValueError("worker_id 格式无效")
+        with self._transaction() as connection:
+            connection.execute("DELETE FROM deepquery_workers WHERE expires_at <= ?", (_timestamp(),))
+            connection.execute(
+                "INSERT INTO deepquery_workers(worker_id, expires_at) VALUES (?, ?) "
+                "ON CONFLICT(worker_id) DO UPDATE SET expires_at=excluded.expires_at",
+                (worker_id, _timestamp(_now() + timedelta(seconds=30))),
+            )
+
+    def withdraw_deepquery_worker(self, worker_id: str) -> None:
+        with self._transaction() as connection:
+            connection.execute("DELETE FROM deepquery_workers WHERE worker_id = ?", (worker_id,))
+
+    def deepquery_worker_available(self, worker_id: str | None = None) -> bool:
+        with self._connection() as connection:
+            return connection.execute(
+                "SELECT 1 FROM deepquery_workers WHERE expires_at > ? "
+                "AND (? IS NULL OR worker_id = ?) LIMIT 1",
+                (_timestamp(), worker_id, worker_id),
+            ).fetchone() is not None
 
     def withdraw_query_worker(self, worker_id: str) -> None:
         with self._transaction() as connection:

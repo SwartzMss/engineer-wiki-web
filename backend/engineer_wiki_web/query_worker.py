@@ -176,10 +176,13 @@ REPAIR_PROMPT = (
 
 
 class QueryControl:
-    def __init__(self, store: RunStore, run_id: str, worker_id: str):
+    def __init__(self, store: RunStore, run_id: str, worker_id: str, *, operation: str = "query"):
+        if operation not in {"query", "deepquery"}:
+            raise ValueError("Worker operation 不支持")
         self.store = store
         self.run_id = run_id
         self.worker_id = worker_id
+        self.operation = operation
         self.next_heartbeat = 0.0
         self.next_check = 0.0
 
@@ -195,7 +198,10 @@ class QueryControl:
             raise RunStateConflict("Run 已不再执行")
         if now >= self.next_heartbeat:
             self.store.heartbeat(self.run_id, self.worker_id, lease_seconds=120)
-            self.store.announce_query_worker(self.worker_id)
+            if self.operation == "deepquery":
+                self.store.announce_deepquery_worker(self.worker_id)
+            else:
+                self.store.announce_query_worker(self.worker_id)
             self.next_heartbeat = time.monotonic() + 5
 
     def progress(self, stage: str, message: str):
