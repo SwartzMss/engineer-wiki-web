@@ -50,7 +50,16 @@ knowledge_bases:
 
 `GET /api/v1/knowledge-bases/{id}/deepquery-status` 只检查 DeepQuery Skill 文件及上述显式路径的存在性、类型和读取权限，不读取 Raw 内容、不解析 Git Revision，也不证明 Agent 已加载 Skill。返回 `ready` 仅表示具备进入下一阶段的配置条件，不表示已经可以安全执行调查。
 
-**当前阶段仅实现授权配置和预检。** 尚未将 Raw 内容物化到 ACP 只读视图，也尚未实现 Git commit / filesystem inventory Revision 固定、DeepQuery Run 模式和 Raw Locator 引用校验。UI 不应在这些能力完成前开放实际 DeepQuery 执行入口。
+**当前实现进度：授权配置、预检和快照物化基础能力已具备，但 DeepQuery 尚不可执行。**
+
+`deepquery_snapshot.materialize_raw_sources()` 是供后续 Worker 调用的独立快照构建器：
+- Git 来源通过 `git rev-parse --verify <ref>^{commit}` 固定完整 Commit SHA，并从该 Commit 生成归档；不会把工作区未提交修改混入快照。
+- Filesystem 来源生成按相对路径、文件大小和 SHA-256 内容摘要排序的确定性清单，Revision 为该清单的 SHA-256。
+- 两种来源都复制到全新隔离目录，生成包含来源 ID、配置路径、请求 ref、固定 Revision 和逐文件 SHA-256 的 `manifest.json`；快照文件只读。
+- 单来源最多 5000 个文件、64 MiB；单文件最多 16 MiB；Git 归档最多 128 MiB。超过上限、读取期间变化、符号链接、挂载点、特殊文件、路径冲突或不安全名称都会使整个快照失败并清理部分产物，不允许静默漏文件。
+- 该函数接受 Worker checkpoint，可响应取消和租约检查。
+
+**本 PR 只提供并测试快照构建器，不会启动 ACP、不向 Agent 暴露 Raw Sources，也尚未将快照接入 Run 生命周期。** 下一阶段仍需将快照目录并入独立 DeepQuery ACP 只读视图，持久化本轮 Manifest / Revision，校验 Raw Locator 引用，并为 DeepQuery 增加独立 Run operation 和会话边界。UI 在这些步骤完成前不开放实际 DeepQuery 执行入口。
 
 Web 通过 ACP v1 与本地 TRAE Agent 通信，不需要模型 API、外部 JSON Adapter 或 engineer-llm-wiki Skill 仓库。Python SDK 固定为 agent-client-protocol 1.1.0。
 
