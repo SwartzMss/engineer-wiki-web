@@ -78,9 +78,9 @@ def deepquery_status(knowledge_base: KnowledgeBase, workspace_root: Path) -> dic
     if not sources:
         status = "unconfigured"
         message = "尚未在 config.yaml 中明确授权 Raw Sources"
-    elif not available_sources:
+    elif len(available_sources) != len(sources):
         status = "invalid"
-        message = "没有可用的已授权 Raw Source"
+        message = "至少一个已授权 Raw Source 不可用；为避免静默漏查，DeepQuery 不可执行"
     elif skill is None or skill["status"] != "available":
         status = "skill_missing"
         message = "Raw Sources 已配置，但 wiki-deepquery Skill 不可用"
