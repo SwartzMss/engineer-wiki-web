@@ -309,6 +309,35 @@ export async function fetchDeepQueryEvents(
   return body.events;
 }
 
+export interface DeepQueryEvidencePreview {
+  run_id: string;
+  evidence_id: string;
+  source_id: string;
+  revision: string;
+  path: string;
+  line_start: number | null;
+  line_end: number | null;
+  file_sha256: string;
+  preview_start: number;
+  preview_end: number;
+  preview_lines: string[];
+  preview_truncated: boolean;
+  verified: true;
+}
+
+export async function fetchDeepQueryEvidencePreview(
+  runId: string,
+  evidenceId: string,
+  signal?: AbortSignal,
+): Promise<DeepQueryEvidencePreview> {
+  const response = await fetch(
+    '/api/v1/runs/' + encodeURIComponent(runId) + '/evidence/' + encodeURIComponent(evidenceId),
+    { signal, cache: 'no-store' },
+  );
+  if (!response.ok) throw await readApiError(response);
+  return await response.json() as DeepQueryEvidencePreview;
+}
+
 
 export interface ChatSummary {
   chat_id: string;
