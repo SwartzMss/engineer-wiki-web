@@ -2,8 +2,80 @@ import json
 import stat
 from pathlib import Path
 
+from engineer_wiki_web.models import KnowledgeBase
 from engineer_wiki_web.query_contract import bind_answer
-from engineer_wiki_web.query_worker import INDEX_FILE, REPAIR_PROMPT, make_prompt, prepare_view
+from engineer_wiki_web.query_worker import (
+    INDEX_FILE, REPAIR_PROMPT, QueryWorker, make_prompt, prepare_view,
+)
+from engineer_wiki_web.reader import load_snapshot_data
+from engineer_wiki_web.run_models import RunCreateRequest
+from engineer_wiki_web.run_store import RunStore
+from engineer_wiki_web.settings import Settings
+
+
+def _setup(tmp_path):
+    kb = KnowledgeBase(knowledge_base_id="demo", display_name="Demo", path="knowledge/wiki")
+    root = tmp_path / kb.path
+    root.mkdir(parents=True)
+    (root / "index.md").write_text("# Overview\n\nVisible", encoding="utf-8")
+    (root / "log.md").write_text("# Maintenance log", encoding="utf-8")
+    (root / "_meta").mkdir()
+    (root / "_meta" / "private.md").write_text("Hidden metadata", encoding="utf-8")
+    config = tmp_path / "config.yaml"
+    config.write_text(json.dumps({
+        "schema_version": 1, "workspace_root": ".",
+        "knowledge_bases": [kb.model_dump()],
+    }), encoding="utf-8")
+    return kb, RunStore.for_workspace(tmp_path)
+
+
+def _worker(tmp_path, store, host, worker_id):
+    settings = Settings(
+        workspace_root=tmp_path.resolve(),
+        config_path=tmp_path / "config.yaml",
+        config_display_path="config.yaml",
+    )
+    return QueryWorker(tmp_path, store, host, worker_id, settings=settings)
+
+
+def _enqueue(store, kb, key="query", snapshot_id=None):
+    snapshot_id = snapshot_id or load_snapshot_data(kb, store.database_path.parents[2])["snapshot_id"]
+    chat = store.create_chat(kb.knowledge_base_id, snapshot_id)
+    request = RunCreateRequest.model_validate({
+        "contract_version": "1",
+        "idempotency_key": key,
+        "knowledge_base_id": kb.knowledge_base_id,
+        "operation": "query",
+        "input": {
+            "question": "介绍模块",
+            "snapshot_id": snapshot_id,
+            "chat_id": chat["chat_id"],
+        },
+    })
+    return store.create_run(request, kb.model_dump(mode="json"))[0]
+
+
+class Host:
+    def __init__(self):
+        self.views = []
+        self.prompts = []
+
+    def execute_chat(self, workspace, prompt, checkpoint, expected_session, on_preview):
+        self.views.append(workspace)
+        self.prompts.append(prompt)
+        assert (workspace / "index.md").read_text(encoding="utf-8").endswith("Visible")
+        assert not (workspace / "log.md").exists()
+        assert not (workspace / "_meta").exists()
+        assert not (workspace / ".git").exists()
+        index = json.loads((workspace / INDEX_FILE).read_text(encoding="utf-8"))
+        assert index[0]["path"] == "index.md"
+        assert "Visible" not in prompt
+        checkpoint()
+        return {
+            "outcome": "PASS",
+            "answer": "测试答案",
+            "citations": [{"page_id": "index.md"}],
+        }, "acp-test-session"
 
 
 def _snapshot():
@@ -47,6 +119,24 @@ def test_prompt_describes_markdown_only_reading_and_page_citations():
     assert "Claim ID" not in prompt
     assert "Evidence ID" not in prompt
     assert ".wiki-knowledge" not in prompt
+
+
+def test_query_worker_completes_with_snapshot_bound_page_citation(tmp_path):
+    kb, store = _setup(tmp_path)
+    snapshot = load_snapshot_data(kb, tmp_path)
+    run = _enqueue(store, kb, snapshot_id=snapshot["snapshot_id"])
+    host = Host()
+
+    result = _worker(tmp_path, store, host, "worker").run_once()
+
+    assert result["run_id"] == run["run_id"]
+    assert result["execution_status"] == "completed"
+    assert result["query_result"]["answer"] == "测试答案"
+    assert result["query_result"]["snapshot_id"] == snapshot["snapshot_id"]
+    assert result["query_result"]["citations"][0]["page_id"] == snapshot["pages"][0]["page_id"]
+    assert not host.views[0].exists()
+    assert not (tmp_path / "runtime/workspaces").exists()
+    assert "介绍模块" in host.prompts[0]
 
 
 def test_page_citations_are_bound_to_snapshot():
