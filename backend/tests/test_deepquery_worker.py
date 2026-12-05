@@ -317,3 +317,34 @@ def test_evidence_contract_allows_verified_file_level_locator_without_line_numbe
     assert verified[0]["line_end"] is None
     assert verified[0]["line_count"] == 3
     assert verified[0]["verified"] is True
+
+
+def test_evidence_contract_rejects_line_ranges_over_200_lines(tmp_path):
+    kb, _, _ = _setup(tmp_path)
+    source_file = tmp_path / "source-code/startup.c"
+    source_file.write_text("\\n".join(f"line {index}" for index in range(1, 251)), encoding="utf-8")
+    snapshot_root = tmp_path / "raw-snapshot-long"
+    manifest = materialize_raw_sources(kb, tmp_path, snapshot_root)
+    raw_view = tmp_path / "raw-view-long"
+    prepare_deepquery_view(snapshot_root, raw_view)
+    source = manifest["sources"][0]
+    answer = DeepQueryAnswer.validate_answer({
+        "outcome": "PASS", "answer": "Long citation.",
+        "citations": [{
+            "source_id": source["id"], "revision": source["revision"],
+            "path": "startup.c", "line_start": 1, "line_end": 201,
+        }],
+    })
+
+    with pytest.raises(ValueError, match="不能超过 200 行"):
+        verify_deepquery_citations(answer, manifest, raw_view)
+
+
+def test_evidence_contract_rejects_view_file_changed_after_manifest_verification(tmp_path):
+    answer, manifest, raw_view, _ = _evidence_fixture(tmp_path)
+    source_file = raw_view / "sources/source-code/startup.c"
+    source_file.chmod(0o600)
+    source_file.write_text("tampered\\n", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="摘要与 Manifest 不一致"):
+        verify_deepquery_citations(answer, manifest, raw_view)
