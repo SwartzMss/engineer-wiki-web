@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import stat
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 
@@ -49,6 +50,56 @@ def resolve_workspace_path(workspace_root: Path, locator: str) -> Path:
         current = current.parent
 
     return resolved
+
+
+def _is_link_or_reparse(info: os.stat_result) -> bool:
+    return stat.S_ISLNK(info.st_mode) or bool(
+        getattr(info, "st_file_attributes", 0)
+        & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+    )
+
+
+def reject_symlink_components(path: Path) -> None:
+    """Reject symlinks and Windows reparse points in an explicitly authorized path."""
+    candidate = Path(path)
+    if not candidate.is_absolute():
+        raise PathPolicyError("Raw Source 必须解析为绝对路径")
+    current = Path(candidate.anchor)
+    for part in candidate.parts[1:]:
+        current = current / part
+        try:
+            info = current.lstat()
+        except OSError as error:
+            raise PathPolicyError(f"Raw Source 路径不存在或不可访问：{current}") from error
+        if _is_link_or_reparse(info):
+            raise PathPolicyError("Raw Source 路径包含符号链接或重解析点")
+
+
+def resolve_raw_source_path(workspace_root: Path, locator: str) -> Path:
+    """Resolve one explicitly allowlisted Raw Source, inside or outside workspace_root.
+
+    Relative paths remain workspace-relative. Absolute paths are accepted only
+    because the caller obtained them from trusted Raw Source configuration.
+    """
+    if not locator or "\x00" in locator:
+        raise PathPolicyError("Raw Source 路径不能为空")
+    candidate = Path(locator)
+    windows = PureWindowsPath(locator)
+    if candidate.is_absolute() or windows.is_absolute():
+        if not candidate.is_absolute():
+            raise PathPolicyError("Raw Source 绝对路径与当前操作系统不匹配")
+        reject_symlink_components(candidate)
+        try:
+            resolved = candidate.resolve(strict=True)
+        except (OSError, RuntimeError) as error:
+            raise PathPolicyError(f"无法解析 Raw Source 绝对路径：{error}") from error
+        if resolved == Path(resolved.anchor):
+            raise PathPolicyError("不能将磁盘根目录或文件系统根目录作为 Raw Source")
+        return resolved
+    root = workspace_root.resolve(strict=True)
+    relative_candidate = root / candidate
+    reject_symlink_components(relative_candidate)
+    return resolve_workspace_path(root, locator)
 
 
 # A page visible to the Reader must also be materializable in the ACP view.

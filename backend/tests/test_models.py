@@ -80,7 +80,7 @@ def test_config_accepts_explicit_git_and_filesystem_raw_sources():
     {"id": "Bad ID", "adapter": "filesystem", "location": "docs"},
     {"id": "docs", "adapter": "http", "location": "docs"},
     {"id": "docs", "adapter": "filesystem", "location": "../outside"},
-    {"id": "docs", "adapter": "filesystem", "location": "/etc"},
+    {"id": "docs", "adapter": "filesystem", "location": "/"},
     {"id": "docs", "adapter": "filesystem", "location": "docs", "ref": "main"},
 ])
 def test_invalid_raw_source_configuration_is_rejected(source):
@@ -105,6 +105,32 @@ def test_unsafe_git_refs_are_rejected(ref):
     payload = _config()
     payload["knowledge_bases"][0]["raw_sources"] = [
         {"id": "code", "adapter": "git", "location": "repos/code", "ref": ref}
+    ]
+
+    with pytest.raises(ValidationError):
+        KnowledgeBaseConfig.model_validate(payload)
+
+
+
+def test_raw_source_accepts_absolute_paths_outside_workspace():
+    payload = _config()
+    payload["knowledge_bases"][0]["raw_sources"] = [
+        {"id": "rain", "adapter": "git", "location": "E:/Rain", "ref": "main"},
+        {"id": "other", "adapter": "filesystem", "location": "/opt/projects/other"},
+    ]
+
+    parsed = KnowledgeBaseConfig.model_validate(payload)
+
+    assert [item.location for item in parsed.knowledge_bases[0].raw_sources] == [
+        "E:/Rain", "/opt/projects/other"
+    ]
+
+
+@pytest.mark.parametrize("locator", ["E:/../outside", "/tmp/../outside", "C:relative"])
+def test_raw_source_rejects_traversal_and_drive_relative_paths(locator: str):
+    payload = _config()
+    payload["knowledge_bases"][0]["raw_sources"] = [
+        {"id": "external", "adapter": "filesystem", "location": locator}
     ]
 
     with pytest.raises(ValidationError):

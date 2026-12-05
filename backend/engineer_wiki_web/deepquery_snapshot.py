@@ -18,7 +18,7 @@ from pathlib import Path, PureWindowsPath
 from typing import Any, Callable
 
 from .models import KnowledgeBase
-from .paths import is_mount_point, resolve_workspace_path
+from .paths import is_mount_point, reject_symlink_components, resolve_raw_source_path
 
 MAX_FILES_PER_SOURCE = 5000
 MAX_SOURCE_BYTES = 64 * 1024 * 1024
@@ -331,13 +331,9 @@ def materialize_raw_sources(
         source_root.mkdir(mode=0o700)
         for source in knowledge_base.raw_sources:
             _checkpoint(checkpoint)
-            source_path = resolve_workspace_path(workspace, source.location)
+            source_path = resolve_raw_source_path(workspace, source.location)
             # Re-check all path components immediately before materialization.
-            current = workspace
-            for part in Path(source.location).parts:
-                current = current / part
-                if stat.S_ISLNK(current.lstat().st_mode):
-                    raise RawSnapshotError("Raw Source 路径包含符号链接")
+            reject_symlink_components(source_path)
             if is_mount_point(source_path):
                 raise RawSnapshotError("Raw Source 不允许跨越挂载点")
             info = source_path.lstat()

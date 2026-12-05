@@ -23,16 +23,41 @@ def validate_workspace_locator(value: str) -> str:
         raise ValueError("不能将授权工作区根目录本身作为知识库路径")
     return value
 
+def validate_raw_source_locator(value: str) -> str:
+    """Accept an explicit absolute Raw Source path or a workspace-relative path."""
+    value = value.strip()
+    if not value or "\x00" in value:
+        raise ValueError("Raw Source 必须填写非空路径")
+    posix = PurePosixPath(value)
+    windows = PureWindowsPath(value)
+    if posix.is_absolute() or windows.is_absolute():
+        parts = posix.parts if posix.is_absolute() else windows.parts
+        if any(part == ".." for part in parts):
+            raise ValueError("Raw Source 绝对路径不能包含 ..")
+        if len(parts) <= 1:
+            raise ValueError("不能将磁盘根目录或文件系统根目录作为 Raw Source")
+        return value
+    if windows.drive:
+        raise ValueError("Raw Source 路径不能使用不完整的盘符路径")
+    if "\\" in value:
+        raise ValueError("Raw Source 相对路径必须使用正斜杠")
+    parts = posix.parts
+    if not parts or any(part in {"..", ""} for part in parts):
+        raise ValueError("Raw Source 相对路径不能包含 .. 或空路径段")
+    if value == ".":
+        raise ValueError("不能将 workspace_root 本身作为 Raw Source")
+    return value
+
 
 class RawSource(StrictModel):
-    """A user-authorized, workspace-contained source available to DeepQuery."""
+    """A user-authorized Raw Source, independent of the Wiki workspace boundary."""
 
     id: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")
     adapter: Literal["git", "filesystem"]
     location: str
     ref: str | None = Field(default=None, min_length=1, max_length=256)
 
-    _location_locator = field_validator("location")(validate_workspace_locator)
+    _location_locator = field_validator("location")(validate_raw_source_locator)
 
     @model_validator(mode="after")
     def validate_ref(self) -> "RawSource":
