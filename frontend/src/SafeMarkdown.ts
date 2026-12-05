@@ -3,7 +3,7 @@ import ReactMarkdown from 'react-markdown';
 import type { Components } from 'react-markdown';
 import rehypeSanitize from 'rehype-sanitize';
 import remarkGfm from 'remark-gfm';
-import { MermaidDiagram } from './MermaidDiagram';
+import { MermaidDiagram } from './MermaidDiagram.ts';
 
 const baseComponents: Components = {
   a: ({ href, children }) => {
