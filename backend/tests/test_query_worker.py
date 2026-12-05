@@ -9,11 +9,23 @@ from engineer_wiki_web.query_worker import (
     QueryWorker,
     TraeAcpHost,
     build_acp_command,
+    make_prompt,
 )
 from engineer_wiki_web.reader import load_snapshot_data
 from engineer_wiki_web.run_models import RunCreateRequest
 from engineer_wiki_web.run_store import RunStore
 from engineer_wiki_web.settings import Settings
+
+
+def test_chat_prompt_uses_web_page_citations_without_markdown_footnotes():
+    prompt = make_prompt("管理员界面有哪些页面？")
+
+    assert "不要使用 Markdown 脚注标记" in prompt
+    assert "Footnotes" in prompt
+    assert "参考资料" in prompt
+    assert "页面来源统一且仅通过 JSON 的 citations 字段返回" in prompt
+    assert "Raw Source、Revision、代码路径或行号" in prompt
+
 
 
 def _setup(tmp_path):
