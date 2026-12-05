@@ -48,8 +48,11 @@ export default function QueryPanel({ knowledgeBaseId, snapshotId, pages, onNavig
   const last = current?.turns.at(-1);
   const outdated = !!current && current.snapshot_id !== snapshotId;
   const blocked = !!current && !current.active && !current.can_continue;
+  const querySkill = skillDiscovery?.skills.find(skill => skill.name === 'wiki-query');
+  const querySkillReady = querySkill?.status === 'available';
   const disabled = pending || loading || active || outdated || blocked || (!!selected && !current) || !!pollError;
-  const canSend = !disabled && availability === 'online' && !!question.trim();
+  const canSend = !disabled && availability === 'online' && !skillLoading && !skillError
+    && querySkillReady && !!question.trim();
   const transcript = useRef<HTMLDivElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
   const stickToBottom = useRef(true);
@@ -368,6 +371,13 @@ export default function QueryPanel({ knowledgeBaseId, snapshotId, pages, onNavig
             {availability === 'offline' ? '对话服务离线。启动 TRAE Query Worker 后即可发送。'
               : availability === 'checking' ? '正在检查对话服务…' : '暂时无法确认对话服务状态，正在重试。'}
           </p>}
+          {skillLoading && <p className="chat-skill-warning" role="status">正在检查 wiki-query Skill…</p>}
+          {!skillLoading && skillError && <p className="chat-skill-warning" role="alert">
+            无法检查 wiki-query Skill，暂不可查询：{skillError}
+          </p>}
+          {!skillLoading && !skillError && !querySkillReady && <p className="chat-skill-warning" role="alert">
+            wiki-query Skill 不可用（{querySkill?.message ?? '未发现 Skill'}）。请先安装并启用它，再重新检查。
+          </p>}
           <label className="visually-hidden" htmlFor="wiki-query-question">问题</label>
           <textarea ref={composer} id="wiki-query-question" value={question} maxLength={4000}
             onChange={event => setQuestion(event.target.value)} disabled={disabled}
@@ -380,7 +390,7 @@ export default function QueryPanel({ knowledgeBaseId, snapshotId, pages, onNavig
           Skill 检测失败：{skillError}
         </p>}
         {skillDiscovery && <p className="chat-skill-note" role="note">
-          当前只验证 Skill 文件存在及格式，不代表 TRAE Agent 已加载或调用；查询仍按现有执行规则运行。
+          已发现仅代表文件有效；请确认 TRAE 技能管理中已启用 wiki-query。Agent 是否实际加载仍无法由 ACP 独立证明。
         </p>}
         {pollError && <p role="alert">{pollError}，正在重新连接…</p>}
         {error && <p role="alert">{error}</p>}

@@ -164,7 +164,7 @@ test('Chat renders Markdown, retains history, cancels follow-up and rejects stal
   await expect(page.getByRole('heading', { name: '对话', exact: true })).toBeVisible();
   await expect(page.locator('.chat-skill-status')).toContainText('Query 已发现');
   await expect(page.locator('.chat-skill-status')).toContainText('DeepQuery 未安装');
-  await expect(page.locator('.chat-skill-note')).toContainText('不代表 TRAE Agent 已加载');
+  await expect(page.locator('.chat-skill-note')).toContainText('无法由 ACP 独立证明');
   await expect(page.getByRole('button', { name: '打开页面：演示总览' })).toBeHidden();
   const input = page.getByLabel('问题', { exact: true });
   await input.fill('介绍模块');

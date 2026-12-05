@@ -68,6 +68,21 @@ def test_discovery_rejects_invalid_skill_frontmatter(tmp_path, content):
     assert query["message"]
 
 
+def test_discovery_rejects_skill_that_disables_model_invocation(tmp_path):
+    directory = tmp_path / ".trae-cn/skills/wiki-query"
+    directory.mkdir(parents=True)
+    (directory / "SKILL.md").write_text(
+        "---\nname: wiki-query\ndescription: 只在 Wiki 中查询\ndisable-model-invocation: true\n---\n\nbody",
+        encoding="utf-8",
+    )
+
+    query = discover_skills(tmp_path)["skills"][0]
+
+    assert query["status"] == "invalid"
+    assert query["installed"] is False
+    assert "禁止模型主动调用" in query["message"]
+
+
 def test_discovery_reports_conflicting_global_copies(tmp_path):
     _install(tmp_path, ".trae-cn/skills", description="版本 A")
     _install(tmp_path, ".trae/skills", description="版本 B")
