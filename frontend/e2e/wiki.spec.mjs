@@ -139,6 +139,17 @@ async function fixture(page) {
       const index = state.deepRuns.findIndex(item => item.run_id === id);
       return send({ run_id: id, events: state.deepEvents[index] ?? [], next_cursor: 0, has_more: false });
     }
+    if (path.includes('/evidence/')) {
+      const [runId, evidenceId] = path.split('/').slice(-3).filter(Boolean);
+      return send({
+        run_id: runId, evidence_id: evidenceId, source_id: 'source-code',
+        revision: 'd'.repeat(40), path: 'src/startup.c', line_start: 12, line_end: 13,
+        file_sha256: 'f'.repeat(64), preview_start: 9, preview_end: 16,
+        preview_lines: ['line 9', 'line 10', 'line 11', 'int main(void) {',
+          '  return 0;', '}', 'line 15', 'line 16'],
+        preview_truncated: false, verified: true,
+      });
+    }
     if (path.startsWith('/api/v1/runs/') && method === 'GET') {
       const id = path.split('/').at(-1);
       const run = state.deepRuns.find(item => item.run_id === id);
@@ -346,6 +357,10 @@ test('DeepQuery runs as a separate investigation and displays verified Raw evide
         evidence_id: 'e'.repeat(64), source_id: 'source-code', revision: 'd'.repeat(40),
         path: 'src/startup.c', line_start: 12, line_end: 18, line_count: 120,
         file_sha256: 'f'.repeat(64), verified: true,
+        preview_start: 9, preview_end: 16,
+        preview_lines: ['line 9', 'line 10', 'line 11', 'int main(void) {',
+          '  return 0;', '}', 'line 15', 'line 16'],
+        preview_truncated: false,
       }],
     },
   });
@@ -361,6 +376,10 @@ test('DeepQuery runs as a separate investigation and displays verified Raw evide
   await expect(page.locator('.deepquery-evidence-item')).toContainText('src/startup.c');
   await expect(page.locator('.deepquery-evidence-item')).toContainText('行 12–18');
   await expect(page.locator('.deepquery-evidence-item')).toContainText('d'.repeat(40));
+  await page.getByRole('button', { name: '查看源码上下文' }).click();
+  await expect(page.locator('.deepquery-source-preview')).toContainText('Revision 固定');
+  await expect(page.locator('.deepquery-source-preview')).toContainText('int main(void) {');
+  await expect(page.locator('.deepquery-source-line.is-cited')).toHaveCount(2);
   await page.getByText('证据完整性信息').click();
   await expect(page.locator('.deepquery-evidence-integrity')).toContainText('e'.repeat(64));
   await expect(page.locator('.deepquery-snapshot-meta')).toContainText('c'.repeat(64));
