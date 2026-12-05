@@ -23,6 +23,7 @@ from .deepquery import deepquery_status
 from .deepquery_snapshot import RawSnapshotError, cleanup_raw_snapshot, materialize_raw_sources
 from .deepquery_view import prepare_deepquery_view
 from .models import KnowledgeBase
+from .paths import is_mount_point
 from .query_worker import QueryControl, QueryFailure, build_acp_command, prepare_view
 from .reader import ReaderError, load_snapshot_data
 from .run_store import RunStateConflict, RunStore
@@ -37,8 +38,8 @@ class DeepQueryCitation(BaseModel):
     source_id: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")
     revision: str = Field(min_length=1, max_length=128)
     path: str = Field(min_length=1, max_length=1024)
-    line_start: int | None = Field(default=None, ge=1)
-    line_end: int | None = Field(default=None, ge=1)
+    line_start: int | None = Field(default=None, ge=1, strict=True)
+    line_end: int | None = Field(default=None, ge=1, strict=True)
 
 
 class DeepQueryAnswer(BaseModel):
@@ -131,7 +132,9 @@ def _run_root(store: RunStore, run_id: str) -> Path:
         raise ValueError("DeepQuery Run ID 无效")
     parent = store.database_path.parent.resolve(strict=True) / "deepquery-views"
     parent.mkdir(mode=0o700, exist_ok=True)
-    if parent.is_symlink() or parent.resolve(strict=True) != parent:
+    if (parent.is_symlink() or is_mount_point(parent)
+            or parent.resolve(strict=True) != parent
+            or not parent.is_relative_to(store.database_path.parent.resolve(strict=True))):
         raise ValueError("DeepQuery 工作目录根路径不安全")
     target = parent / run_id
     if target.exists() or target.is_symlink():
