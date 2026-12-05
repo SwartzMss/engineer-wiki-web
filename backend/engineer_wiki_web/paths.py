@@ -81,7 +81,7 @@ def resolve_raw_source_path(workspace_root: Path, locator: str) -> Path:
     Relative paths remain workspace-relative. Absolute paths are accepted only
     because the caller obtained them from trusted Raw Source configuration.
     """
-    if not locator or "\\x00" in locator:
+    if not locator or "\x00" in locator:
         raise PathPolicyError("Raw Source 路径不能为空")
     candidate = Path(locator)
     windows = PureWindowsPath(locator)
