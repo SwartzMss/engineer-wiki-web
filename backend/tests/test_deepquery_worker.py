@@ -348,3 +348,20 @@ def test_evidence_contract_rejects_view_file_changed_after_manifest_verification
 
     with pytest.raises(ValueError, match="摘要与 Manifest 不一致"):
         verify_deepquery_citations(answer, manifest, raw_view)
+
+
+def test_agent_cannot_supply_server_owned_evidence_verification_fields():
+    with pytest.raises(Exception):
+        DeepQueryAnswer.validate_answer({
+            "outcome": "PASS",
+            "answer": "Attempt to forge verification metadata.",
+            "citations": [{
+                "source_id": "source-code",
+                "revision": "a" * 40,
+                "path": "startup.c",
+                "line_start": 1,
+                "line_end": 3,
+                "verified": True,
+                "file_sha256": "b" * 64,
+            }],
+        })
