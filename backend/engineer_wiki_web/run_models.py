@@ -23,6 +23,27 @@ class ChatCreateRequest(RunModel):
     snapshot_id: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
+class DeepQueryRunInput(RunModel):
+    question: str = Field(min_length=1, max_length=4000)
+
+
+class DeepQueryRunCreateRequest(RunModel):
+    """A standalone, separately authorized Raw Source investigation."""
+
+    contract_version: Literal["1"]
+    idempotency_key: str = Field(min_length=1, max_length=128)
+    knowledge_base_id: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")
+    operation: Literal["deepquery"]
+    input: DeepQueryRunInput
+
+    @field_validator("idempotency_key")
+    @classmethod
+    def validate_idempotency_key(cls, value: str) -> str:
+        if not _KEY_RE.fullmatch(value):
+            raise ValueError("idempotency_key 仅允许字母、数字、点、下划线、冒号和连字符")
+        return value
+
+
 class RunCreateRequest(RunModel):
     """The Web creates read-only Wiki Q&A runs only."""
 
