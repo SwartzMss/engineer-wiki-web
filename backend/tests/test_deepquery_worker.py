@@ -52,14 +52,15 @@ def _setup(tmp_path):
     return kb, store, settings
 
 
-def _enqueue(store, kb, root, key="deepquery-001"):
+def _enqueue(store, kb, root, key="deepquery-001", parent_run_id=None, question="分析启动流程"):
     snapshot = load_snapshot_data(kb, root, use_cache=False)
     request = DeepQueryRunCreateRequest.model_validate({
         "contract_version": "1",
         "idempotency_key": key,
         "knowledge_base_id": kb.knowledge_base_id,
         "operation": "deepquery",
-        "input": {"question": "分析启动流程", "snapshot_id": snapshot["snapshot_id"]},
+        "input": {"question": question, "snapshot_id": snapshot["snapshot_id"],
+                  **({"parent_run_id": parent_run_id} if parent_run_id else {})},
     })
     return store.create_deepquery_run(request, kb.model_dump(mode="json"))[0]
 
@@ -137,6 +138,21 @@ def test_deepquery_worker_builds_isolated_wiki_and_raw_view_then_cleans_it(tmp_p
     assert not host.workspace.exists()
     assert not (tmp_path / "runtime/state/deepquery-views").joinpath(run["run_id"]).exists()
     assert store.deepquery_worker_available("deepquery-test-worker")
+
+    followup = _enqueue(
+        store, kb, tmp_path, key="deepquery-002",
+        parent_run_id=run["run_id"], question="刚才提到的入口由谁调用？",
+    )
+    followup_host = Host()
+    followup_result = _worker(tmp_path, store, settings, followup_host).run_once()
+
+    assert followup_result["execution_status"] == "completed"
+    assert followup_result["query_result"]["parent_run_id"] == run["run_id"]
+    assert "上轮调查上下文" in followup_host.prompt
+    assert "启动入口位于 startup.c。" in followup_host.prompt
+    assert result["query_result"]["citations"][0]["evidence_id"] in followup_host.prompt
+    assert result["query_result"]["raw_snapshot_id"] in followup_host.prompt
+    assert followup_result["query_result"]["wiki_snapshot_id"] == result["query_result"]["wiki_snapshot_id"]
 
 
 def test_deepquery_worker_rejects_changed_raw_source_allowlist(tmp_path, monkeypatch):
