@@ -19,7 +19,7 @@ from .reader import (
 )
 from .graph import GraphError, build_graph
 from .search import SearchError, search_snapshot
-from .run_models import ChatCreateRequest, RunCreateRequest
+from .run_models import ChatCreateRequest, DeepQueryRunCreateRequest, RunCreateRequest
 from .run_store import (
     IdempotencyConflict,
     RunNotFound,
@@ -376,24 +376,42 @@ def get_chat(chat_id: str, after_turn: int = Query(default=0, ge=0, le=100)) -> 
 
 
 @app.post("/api/v1/runs", status_code=202)
-def create_run(request: RunCreateRequest) -> dict:
+def create_run(request: RunCreateRequest | DeepQueryRunCreateRequest) -> dict:
     settings, knowledge_base = _load_reader_knowledge_base(request.knowledge_base_id)
     store = _load_run_store(settings)
     try:
         store.interrupt_expired_leases()
+        if request.operation == "deepquery":
+            readiness = deepquery_status(knowledge_base, settings.workspace_root)
+            if not readiness["ready"]:
+                raise RunStateConflict(
+                    readiness["message"],
+                    "DEEPQUERY_NOT_READY",
+                )
         existing = store.find_idempotent_run(request)
         if existing is not None:
+            available = (
+                store.query_worker_available() if request.operation == "query"
+                else store.deepquery_worker_available()
+            )
             return {
                 **existing,
                 "created": False,
-                "runner_available": request.operation == "query" and store.query_worker_available(),
-                "message": _RUNNER_NOT_CONNECTED_MESSAGE,
+                "runner_available": available,
+                "message": _RUNNER_NOT_CONNECTED_MESSAGE if request.operation == "query"
+                    else "TRAE ACP DeepQuery Worker 由管理员独立启动。",
             }
 
-        run, created = store.create_run(
-            request,
-            config_snapshot=knowledge_base.model_dump(mode="json"),
-        )
+        if request.operation == "query":
+            run, created = store.create_run(
+                request,
+                config_snapshot=knowledge_base.model_dump(mode="json"),
+            )
+        else:
+            run, created = store.create_deepquery_run(
+                request,
+                config_snapshot=knowledge_base.model_dump(mode="json"),
+            )
     except (IdempotencyConflict, RunStateConflict, RunNotFound) as error:
         raise _run_store_http_error(error) from error
     except (RunStoreError, OSError, sqlite3.Error) as error:
@@ -401,8 +419,12 @@ def create_run(request: RunCreateRequest) -> dict:
     return {
         **run,
         "created": created,
-        "runner_available": request.operation == "query" and store.query_worker_available(),
-        "message": _RUNNER_NOT_CONNECTED_MESSAGE,
+        "runner_available": (
+            store.query_worker_available() if request.operation == "query"
+            else store.deepquery_worker_available()
+        ),
+        "message": _RUNNER_NOT_CONNECTED_MESSAGE if request.operation == "query"
+            else "TRAE ACP DeepQuery Worker 由管理员独立启动。",
     }
 
 
