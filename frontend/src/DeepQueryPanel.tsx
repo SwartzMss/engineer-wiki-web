@@ -171,6 +171,8 @@ export default function DeepQueryPanel({
   const [statusLoading, setStatusLoading] = useState(true);
   const [statusError, setStatusError] = useState<string | null>(null);
   const [question, setQuestion] = useState('');
+  const [followupQuestion, setFollowupQuestion] = useState('');
+  const [history, setHistory] = useState<DeepQueryRun[]>([]);
   const [run, setRun] = useState<DeepQueryRun | null>(null);
   const [events, setEvents] = useState<DeepQueryEvent[]>([]);
   const [submitting, setSubmitting] = useState(false);
@@ -196,8 +198,10 @@ export default function DeepQueryPanel({
   useEffect(() => {
     const controller = new AbortController();
     setRun(null);
+    setHistory([]);
     setEvents([]);
     setQuestion('');
+    setFollowupQuestion('');
     void refreshStatus(controller.signal);
     return () => controller.abort();
   }, [knowledgeBaseId]);
@@ -242,6 +246,7 @@ export default function DeepQueryPanel({
     setError(null);
     setPollError(null);
     setRun(null);
+    setHistory([]);
     setEvents([]);
     try {
       const created = await createDeepQueryRun(
@@ -255,6 +260,35 @@ export default function DeepQueryPanel({
       void fetchDeepQueryEvents(created.run_id).then(setEvents).catch(() => undefined);
     } catch (err) {
       setError(err instanceof Error ? err.message : '无法创建 DeepQuery 调查');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function submitFollowup(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const trimmed = followupQuestion.trim();
+    if (!trimmed || !run?.query_result || run.execution_status !== 'completed'
+        || submitting || !status?.ready) return;
+    const parent = run;
+    setSubmitting(true);
+    setError(null);
+    setPollError(null);
+    try {
+      const created = await createDeepQueryRun(
+        knowledgeBaseId,
+        trimmed,
+        'deepquery-' + crypto.randomUUID(),
+        snapshotId,
+        parent.run_id,
+      );
+      setHistory(items => [...items, parent]);
+      setRun(created);
+      setFollowupQuestion('');
+      setEvents([]);
+      void fetchDeepQueryEvents(created.run_id).then(setEvents).catch(() => undefined);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '无法继续 DeepQuery 调查');
     } finally {
       setSubmitting(false);
     }
@@ -368,7 +402,26 @@ export default function DeepQueryPanel({
             <span>{event.message}</span>
           </li>)}</ol>
         </details>}
+        {history.length > 0 && <section className="deepquery-history" aria-label="此前调查轮次">
+          <h2>此前调查 · {history.length} 轮</h2>
+          {history.map((item, index) => <details key={item.run_id}>
+            <summary>第 {index + 1} 轮 · {item.request.input.question}</summary>
+            {item.query_result && <>
+              <div className="deepquery-history-meta">
+                <span>{outcomeLabels[item.query_result.outcome]}</span>
+                <span>{item.query_result.citations.length} 条已验证证据</span>
+                <code>{item.run_id}</code>
+              </div>
+              <article className="deepquery-answer markdown-body">
+                <SafeMarkdown markdown={item.query_result.answer} />
+              </article>
+            </>}
+          </details>)}
+        </section>}
         {result && <>
+          {result.parent_run_id && <p className="deepquery-followup-context">
+            <Check size={14} /> 本轮基于上一轮调查继续，Wiki Snapshot 保持不变；Raw Source 在本轮重新固定并验证。
+          </p>}
           <div className="deepquery-result-status" data-outcome={result.outcome}>
             <strong>{outcomeLabels[result.outcome]}</strong>
             <span>{result.outcome === 'PASS' ? '所有展示的证据均已通过服务端定位校验。'
@@ -390,6 +443,22 @@ export default function DeepQueryPanel({
               )}</ol>
             ) : <p className="deepquery-empty-sources">本次调查没有可验证的 Raw Source 引用。</p>}
           </section>
+          {run.execution_status === 'completed' && <form className="deepquery-followup-compose"
+            onSubmit={event => void submitFollowup(event)}>
+            <label htmlFor="deepquery-followup-question">继续追问</label>
+            <textarea id="deepquery-followup-question" value={followupQuestion}
+              maxLength={4000} rows={3} onChange={event => setFollowupQuestion(event.target.value)}
+              disabled={submitting || !status?.ready}
+              placeholder="例如：刚才提到的初始化函数，调用它的上层入口在哪里？继续沿用本轮调查上下文。" />
+            <div className="deepquery-compose-footer">
+              <span>沿用本轮 Wiki Snapshot 和调查结论；每轮重新固定 Raw Revision，历史证据保留在上轮记录。</span>
+              <button type="submit" className="deepquery-submit"
+                disabled={!status?.ready || submitting || !followupQuestion.trim()}>
+                {submitting ? <LoaderCircle size={15} className="spin" /> : <Play size={15} />}
+                继续调查
+              </button>
+            </div>
+          </form>}
           <details className="deepquery-snapshot-meta">
             <summary>本次调查使用的固定快照</summary>
             <dl>
