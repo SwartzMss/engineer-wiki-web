@@ -486,3 +486,86 @@ def test_deepquery_status_endpoint_rejects_unknown_knowledge_base(tmp_path, monk
     response = TestClient(app).get("/api/v1/knowledge-bases/missing/deepquery-status")
 
     assert response.status_code == 404
+
+
+def test_create_deepquery_run_requires_explicit_authorization_and_worker_isolation(tmp_path, monkeypatch):
+    import yaml
+    import engineer_wiki_web.deepquery as deepquery_module
+    from engineer_wiki_web.run_store import RunStore
+
+    _use_test_workspace(tmp_path, monkeypatch)
+    (tmp_path / "knowledge/wiki").mkdir(parents=True)
+    (tmp_path / "source-code").mkdir()
+    config = {
+        "schema_version": 1,
+        "workspace_root": ".",
+        "knowledge_bases": [{
+            "knowledge_base_id": "demo",
+            "display_name": "Demo",
+            "path": "knowledge/wiki",
+            "raw_sources": [{
+                "id": "source-code",
+                "adapter": "filesystem",
+                "location": "source-code",
+            }],
+        }],
+    }
+    (tmp_path / "config.yaml").write_text(yaml.safe_dump(config), encoding="utf-8")
+    monkeypatch.setattr(
+        deepquery_module,
+        "discover_skills",
+        lambda: {"skills": [{"name": "wiki-deepquery", "status": "available"}]},
+    )
+    client = TestClient(app)
+    payload = {
+        "contract_version": "1",
+        "idempotency_key": "deepquery-api-001",
+        "knowledge_base_id": "demo",
+        "operation": "deepquery",
+        "input": {"question": "分析启动流程"},
+    }
+
+    response = client.post("/api/v1/runs", json=payload)
+
+    assert response.status_code == 202
+    body = response.json()
+    assert body["operation"] == "deepquery"
+    assert body["execution_status"] == "queued"
+    assert body["runner_available"] is False
+    assert "DeepQuery Worker" in body["message"]
+    assert body["request"]["input"] == {"question": "分析启动流程"}
+    store = RunStore.for_workspace(tmp_path)
+    assert store.claim_next_run("query-worker", operation="query") is None
+    assert store.claim_next_run("deepquery-worker", operation="deepquery")["run_id"] == body["run_id"]
+
+
+def test_create_deepquery_run_fails_closed_without_raw_source_authorization(tmp_path, monkeypatch):
+    import yaml
+    import engineer_wiki_web.deepquery as deepquery_module
+
+    _use_test_workspace(tmp_path, monkeypatch)
+    (tmp_path / "knowledge/wiki").mkdir(parents=True)
+    (tmp_path / "config.yaml").write_text(yaml.safe_dump({
+        "schema_version": 1,
+        "workspace_root": ".",
+        "knowledge_bases": [{
+            "knowledge_base_id": "demo",
+            "display_name": "Demo",
+            "path": "knowledge/wiki",
+        }],
+    }), encoding="utf-8")
+    monkeypatch.setattr(
+        deepquery_module,
+        "discover_skills",
+        lambda: {"skills": [{"name": "wiki-deepquery", "status": "available"}]},
+    )
+    response = TestClient(app).post("/api/v1/runs", json={
+        "contract_version": "1",
+        "idempotency_key": "deepquery-api-002",
+        "knowledge_base_id": "demo",
+        "operation": "deepquery",
+        "input": {"question": "分析启动流程"},
+    })
+
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "DEEPQUERY_NOT_READY"
