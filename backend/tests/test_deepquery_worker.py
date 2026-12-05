@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 
 import pytest
+from pydantic import ValidationError
 
 from engineer_wiki_web.deepquery_worker import (
     DeepQueryAnswer,
@@ -351,7 +352,7 @@ def test_evidence_contract_rejects_view_file_changed_after_manifest_verification
 
 
 def test_agent_cannot_supply_server_owned_evidence_verification_fields():
-    with pytest.raises(Exception):
+    with pytest.raises(ValidationError):
         DeepQueryAnswer.validate_answer({
             "outcome": "PASS",
             "answer": "Attempt to forge verification metadata.",
