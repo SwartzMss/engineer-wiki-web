@@ -59,7 +59,15 @@ knowledge_bases:
 - 单来源最多 5000 个文件、64 MiB；单文件最多 16 MiB；Git 归档最多 128 MiB。超过上限、读取期间变化、符号链接、挂载点、特殊文件、路径冲突或不安全名称都会使整个快照失败并清理部分产物，不允许静默漏文件。
 - 该函数接受 Worker checkpoint，可响应取消和租约检查。
 
-**本 PR 只提供并测试快照构建器，不会启动 ACP、不向 Agent 暴露 Raw Sources，也尚未将快照接入 Run 生命周期。** 下一阶段仍需将快照目录并入独立 DeepQuery ACP 只读视图，持久化本轮 Manifest / Revision，校验 Raw Locator 引用，并为 DeepQuery 增加独立 Run operation 和会话边界。UI 在这些步骤完成前不开放实际 DeepQuery 执行入口。
+**快照物化与 ACP View 构建已拆成两个独立、可验证的后端原语，但 DeepQuery 仍不可执行。**
+
+`deepquery_snapshot.materialize_raw_sources()` 负责固定来源 Revision 并生成只读 Raw Snapshot；`deepquery_view.prepare_deepquery_view()` 再校验 Manifest 摘要、每个文件的大小与 SHA-256、Filesystem inventory Revision，并将清单内文件复制到全新的 ACP 工作目录：
+- ACP View 只包含 `sources/<source-id>/...` 和 `deepquery-manifest.json`，不会暴露原始工作区路径。
+- Manifest 中保留来源 ID、adapter、配置 location、固定 Revision、文件数量及大小，便于 Skill 输出可核验的 Raw Locator。
+- 清单缺失、路径穿越、符号链接、文件篡改、Revision 不匹配或取消都会使构建失败，并清理不完整的 View。
+- 单来源最多 64 MiB，全部来源合计最多 256 MiB；单文件最多 16 MiB。
+
+**当前 PR 仅提供并测试 ACP View 构建器，不启动 ACP，也不创建 DeepQuery Run。** 下一步需要将其接入独立 DeepQuery Worker：重新核对可信授权配置、创建和销毁快照/View、固定本轮 Manifest / Revision、隔离 DeepQuery 会话，并验证 Agent 返回的 Raw Locator。UI 在该 Worker 和引用契约完成前不开放实际 DeepQuery 执行入口。
 
 Web 通过 ACP v1 与本地 TRAE Agent 通信，不需要模型 API、外部 JSON Adapter 或 engineer-llm-wiki Skill 仓库。Python SDK 固定为 agent-client-protocol 1.1.0。
 
