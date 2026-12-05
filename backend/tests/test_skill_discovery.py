@@ -88,7 +88,10 @@ def test_discovery_does_not_follow_symlinked_skill_directory(tmp_path):
     )
     root = tmp_path / ".trae/skills"
     root.mkdir(parents=True)
-    (root / "wiki-query").symlink_to(real, target_is_directory=True)
+    try:
+        (root / "wiki-query").symlink_to(real, target_is_directory=True)
+    except OSError:
+        pytest.skip("当前测试环境不允许创建目录符号链接")
 
     query = discover_skills(tmp_path)["skills"][0]
 
