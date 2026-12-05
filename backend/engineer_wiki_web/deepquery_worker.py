@@ -3,18 +3,19 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import json
 import logging
 import os
 import shutil
 import signal
+import stat
 import time
 import uuid
-from pathlib import Path
-from typing import Callable, Protocol
+from pathlib import Path, PurePosixPath
+from typing import Callable, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from typing import Literal
 
 from .acp_client import AcpFailure, HostStopUnconfirmed, QueryCancelled, parse_final_answer, run_turn
 from .acp_process import SessionPersistenceError
@@ -62,6 +63,154 @@ class DeepQueryAnswer(BaseModel):
         return result
 
 
+class VerifiedDeepQueryCitation(BaseModel):
+    """A citation whose locator and line range were checked against this Run's Raw Snapshot."""
+
+    model_config = ConfigDict(extra="forbid")
+    evidence_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+    source_id: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")
+    revision: str = Field(min_length=1, max_length=128)
+    path: str = Field(min_length=1, max_length=1024)
+    line_start: int | None = Field(default=None, ge=1, strict=True)
+    line_end: int | None = Field(default=None, ge=1, strict=True)
+    line_count: int = Field(ge=0, strict=True)
+    file_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    verified: Literal[True] = True
+
+
+def verify_deepquery_citations(
+    answer: DeepQueryAnswer,
+    raw_manifest: dict,
+    raw_view: Path,
+    *,
+    max_citation_lines: int = 200,
+) -> list[dict]:
+    """Bind every model-provided locator to a file and line range in the pinned snapshot."""
+    if not isinstance(raw_manifest, dict) or not isinstance(raw_manifest.get("sources"), list):
+        raise ValueError("Raw Source Manifest 无效")
+    sources = {
+        item["id"]: item
+        for item in raw_manifest["sources"]
+        if isinstance(item, dict) and isinstance(item.get("id"), str)
+    }
+    verified: list[dict] = []
+    seen: set[tuple[str, str, str, int | None, int | None]] = set()
+    if raw_view.is_symlink():
+        raise ValueError("Raw Source View 根目录不能是符号链接")
+    root = raw_view.resolve(strict=True)
+    if not root.is_dir():
+        raise ValueError("Raw Source View 根目录无效")
+    source_root = root / "sources"
+    if source_root.is_symlink() or not source_root.is_dir():
+        raise ValueError("Raw Source View 根目录无效")
+
+    for citation in answer.citations:
+        source = sources.get(citation.source_id)
+        if source is None:
+            raise ValueError(f"引用了本轮未授权的 Raw Source：{citation.source_id}")
+        if citation.revision != source.get("revision"):
+            raise ValueError(f"Raw Source Revision 与本轮快照不一致：{citation.source_id}")
+        if not citation.path or "\\\\" in citation.path or citation.path.startswith("/"):
+            raise ValueError("Raw Source Locator 路径无效")
+        parts = tuple(citation.path.split("/"))
+        if any(part in {"", ".", ".."} for part in parts) or PurePosixPath(citation.path).is_absolute():
+            raise ValueError("Raw Source Locator 包含路径穿越")
+        source_dir = source_root / citation.source_id
+        target = source_dir.joinpath(*parts)
+        try:
+            source_info = source_dir.lstat()
+            if stat.S_ISLNK(source_info.st_mode) or not stat.S_ISDIR(source_info.st_mode):
+                raise ValueError("Raw Source 来源目录无效")
+            if not target.resolve(strict=True).is_relative_to(source_dir.resolve(strict=True)):
+                raise ValueError("Raw Source Locator 超出来源目录")
+            current = source_dir
+            for part in parts:
+                current = current / part
+                info = current.lstat()
+                if stat.S_ISLNK(info.st_mode):
+                    raise ValueError("Raw Source Locator 路径包含符号链接")
+            info = target.lstat()
+        except OSError as error:
+            raise ValueError(f"Raw Source 文件不存在：{citation.source_id}/{citation.path}") from error
+        if not stat.S_ISREG(info.st_mode) or info.st_size > 16 * 1024 * 1024:
+            raise ValueError("Raw Source Locator 必须指向安全的普通文件")
+        entry = next(
+            (item for item in source.get("files", [])
+             if isinstance(item, dict) and item.get("path") == citation.path),
+            None,
+        )
+        if entry is None:
+            raise ValueError(f"Raw Source 文件不在本轮 Manifest：{citation.path}")
+        if type(entry.get("size")) is not int or info.st_size != entry["size"]:
+            raise ValueError(f"Raw Source 文件大小与 Manifest 不一致：{citation.path}")
+        try:
+            with target.open("rb") as stream:
+                opened = os.fstat(stream.fileno())
+                if (opened.st_dev, opened.st_ino, opened.st_size, opened.st_mtime_ns) != (
+                    info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+                ):
+                    raise ValueError(f"Raw Source 文件在验证前发生变化：{citation.path}")
+                content = stream.read(16 * 1024 * 1024 + 1)
+                after = os.fstat(stream.fileno())
+            if (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns) != (
+                info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+            ) or len(content) != info.st_size:
+                raise ValueError(f"Raw Source 文件在验证期间发生变化：{citation.path}")
+        except OSError as error:
+            raise ValueError(f"无法读取 Raw Source 文件：{citation.path}") from error
+        digest = hashlib.sha256(content).hexdigest()
+        if digest != entry.get("sha256"):
+            raise ValueError(f"Raw Source 文件摘要与 Manifest 不一致：{citation.path}")
+        try:
+            text = content.decode("utf-8-sig")
+        except UnicodeDecodeError as error:
+            raise ValueError(f"Raw Source 文件不是 UTF-8 文本，不能作为行级证据：{citation.path}") from error
+        if "\x00" in text:
+            raise ValueError(f"Raw Source 文件包含二进制 NUL，不能作为文本证据：{citation.path}")
+        lines = text.splitlines()
+        if (citation.line_start is None) != (citation.line_end is None):
+            raise ValueError("Raw Source 行号必须同时提供起始和结束位置")
+        if citation.line_start is not None:
+            if citation.line_end < citation.line_start:
+                raise ValueError("Raw Source 行号范围无效")
+            if citation.line_end > len(lines):
+                raise ValueError(f"Raw Source 行号超出文件范围：{citation.path}")
+            if citation.line_end - citation.line_start + 1 > max_citation_lines:
+                raise ValueError(f"Raw Source 单条引用不能超过 {max_citation_lines} 行")
+        key = (
+            citation.source_id, citation.revision, citation.path,
+            citation.line_start, citation.line_end,
+        )
+        if key in seen:
+            raise ValueError("DeepQuery 结果包含重复的 Raw Source 引用")
+        seen.add(key)
+        evidence_payload = {
+            "raw_snapshot_id": raw_manifest["snapshot_id"],
+            "source_id": citation.source_id,
+            "revision": citation.revision,
+            "path": citation.path,
+            "line_start": citation.line_start,
+            "line_end": citation.line_end,
+            "file_sha256": digest,
+        }
+        evidence_id = hashlib.sha256(
+            json.dumps(evidence_payload, ensure_ascii=False, sort_keys=True,
+                       separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+        verified.append(VerifiedDeepQueryCitation(
+            evidence_id=evidence_id,
+            source_id=citation.source_id,
+            revision=citation.revision,
+            path=citation.path,
+            line_start=citation.line_start,
+            line_end=citation.line_end,
+            line_count=len(lines),
+            file_sha256=digest,
+            verified=True,
+        ).model_dump())
+    return verified
+
+
 class DeepQueryHost(Protocol):
     def execute(self, workspace: Path, prompt: str, checkpoint: Callable[[], None]) -> dict: ...
 
@@ -87,7 +236,8 @@ def make_deepquery_prompt(question: str, wiki_snapshot_id: str, raw_manifest: di
         "只读调查，不运行 shell/终端命令，不修改文件。"
         "先用 Wiki 建立上下文，再按问题定向读取 Raw；区分代码实现、设计意图、测试覆盖与推断。"
         "所有关键结论必须引用已授权的 Raw Source，引用字段必须精确来自 manifest："
-        "source_id、revision、path；能确定时同时给出 line_start 和 line_end。不得编造 Locator。"
+        "source_id、revision、path；必须同时给出 line_start 和 line_end，或两者都为 null 表示文件级引用。"
+        "行号从 1 开始且必须落在文件实际行数范围内；单条引用最多 200 行。不得编造 Locator。"
         "最终只返回一个 JSON 对象，不使用代码围栏，字段按 outcome、answer、citations 顺序输出。"
         "outcome 为 PASS/PARTIAL/BLOCKED/FAIL，answer 为中文 Markdown 字符串，"
         'citations 为 [{"source_id":"...","revision":"...","path":"...","line_start":1,"line_end":3}] 数组。'
@@ -222,10 +372,18 @@ class DeepQueryWorker:
             raw = self.host.execute(run_root, prompt, control.checkpoint)
             phase = "校验 DeepQuery 结果结构"
             answer = DeepQueryAnswer.validate_answer(raw)
+            phase = "校验 Raw Source Evidence Contract"
+            verified_citations = verify_deepquery_citations(
+                answer, raw_manifest, raw_view,
+            )
+            if answer.outcome == "PASS" and not verified_citations:
+                raise ValueError("PASS 必须包含至少一条已验证的 Raw Source 证据")
             self.verify_authorization(kb)
             control.checkpoint(force=True)
             control.progress("validating", "正在保存调查结果及原始证据定位。")
             result = answer.model_dump()
+            result["citations"] = verified_citations
+            result["evidence_contract_version"] = 1
             result["wiki_snapshot_id"] = wiki["snapshot_id"]
             result["raw_snapshot_id"] = raw_manifest["snapshot_id"]
             result["raw_sources"] = [
@@ -257,6 +415,8 @@ class DeepQueryWorker:
                 message = "无法读取固定 Wiki 快照"
             elif isinstance(error, ValidationError):
                 message = "DeepQuery 结果字段不符合契约"
+            elif isinstance(error, ValueError):
+                message = str(error)[:500]
             else:
                 message = f"{phase}失败（{type(error).__name__}），请检查运行环境"
             logger.warning("DeepQuery Run %s: %s", run_id, message)

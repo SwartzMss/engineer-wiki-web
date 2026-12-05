@@ -50,7 +50,7 @@ knowledge_bases:
 
 `GET /api/v1/knowledge-bases/{id}/deepquery-status` 只检查 DeepQuery Skill 文件及上述显式路径的存在性、类型和读取权限，不读取 Raw 内容、不解析 Git Revision，也不证明 Agent 已加载 Skill。返回 `ready` 仅表示具备进入下一阶段的配置条件，不表示已经可以安全执行调查。
 
-**当前实现进度：DeepQuery 已具备独立 Run 队列、Worker、TRAE ACP 调用和隔离视图构建；Raw Locator 的逐项绑定校验仍由后续 Evidence Contract 补齐。**
+**当前实现进度：DeepQuery 已具备独立 Run 队列、TRAE ACP Worker、固定 Wiki / Raw Snapshot，以及 Evidence Contract 的服务端校验。**
 
 `deepquery_snapshot.materialize_raw_sources()` 是供后续 Worker 调用的独立快照构建器：
 - Git 来源通过 `git rev-parse --verify <ref>^{commit}` 固定完整 Commit SHA，并从该 Commit 生成归档；不会把工作区未提交修改混入快照。
@@ -59,7 +59,7 @@ knowledge_bases:
 - 单来源最多 5000 个文件、64 MiB；单文件最多 16 MiB；Git 归档最多 128 MiB。超过上限、读取期间变化、符号链接、挂载点、特殊文件、路径冲突或不安全名称都会使整个快照失败并清理部分产物，不允许静默漏文件。
 - 该函数接受 Worker checkpoint，可响应取消和租约检查。
 
-**快照物化与 ACP View 构建已拆成两个独立、可验证的后端原语，但 DeepQuery 仍不可执行。**
+**快照物化、ACP View 构建和独立 DeepQuery Worker 已接通。**
 
 `deepquery_snapshot.materialize_raw_sources()` 负责固定来源 Revision 并生成只读 Raw Snapshot；`deepquery_view.prepare_deepquery_view()` 再校验 Manifest 摘要、每个文件的大小与 SHA-256、Filesystem inventory Revision，并将清单内文件复制到全新的 ACP 工作目录：
 - ACP View 只包含 `sources/<source-id>/...` 和 `deepquery-manifest.json`，不会暴露原始工作区路径。
@@ -76,7 +76,15 @@ knowledge_bases:
 - 取消、租约、进度事件和失败处理复用 Run Store 的控制面；DeepQuery Worker 心跳独立于 Query Worker。
 - 成功发布前清理临时快照和 ACP View；若无法确认 ACP 进程树停止，则保留目录并停止 Worker，避免误删仍在使用的文件。
 
-DeepQuery 结果目前校验 JSON 结构、Outcome 和 Locator 字段的基本形状；**尚未证明 source_id / revision / path / 行号确实对应本轮 Manifest 中的文件内容**。在后续 Evidence Contract 完成前，不能把模型返回的 Locator 标记为已验证证据。Web 目前只提供 API Run 创建能力，尚未开放 DeepQuery UI。请求必须先获取当前 Wiki 快照 ID，再提交独立 DeepQuery Run：
+DeepQuery 的模型输出只被视为不可信候选证据。Worker 在发布结果前执行 Evidence Contract：
+- `source_id` 必须属于本轮授权 Manifest，`revision` 必须与该来源固定 Revision 完全一致。
+- `path` 必须精确匹配本轮 Manifest 文件清单；拒绝绝对路径、路径穿越、符号链接、来源目录逃逸和清单外文件。
+- 文件大小与 SHA-256 必须与 Manifest 一致；只接受 UTF-8 文本作为行级证据。
+- 行号从 1 开始，必须同时提供起止行，或同时为空表示文件级引用；行范围必须在真实文件行数内，单条最多 200 行。
+- 拒绝重复引用。每条通过校验的引用由服务端生成稳定 `evidence_id`，并记录 `file_sha256`、`line_count`、`verified=true`。
+- `PASS` 必须包含至少一条已验证引用。任一引用无法绑定到本轮快照时，整份结果失败关闭，不发布部分验证结果。
+
+Evidence Contract 证明 Locator 指向本轮固定快照中的确切文件及有效行范围；它不证明模型对代码语义的解释必然正确，也不替代人工评审。Web 目前仍只提供 API Run 创建能力，尚未开放 DeepQuery UI。请求必须先获取当前 Wiki 快照 ID，再提交独立 DeepQuery Run：
 
 ```json
 {
