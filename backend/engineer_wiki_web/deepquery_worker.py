@@ -276,7 +276,7 @@ def make_deepquery_prompt(
         + json.dumps({"wiki_snapshot_id": wiki_snapshot_id, "raw_manifest": manifest},
                      ensure_ascii=False, separators=(",", ":"))
         + (
-            "\\n\\n上轮调查上下文（仅当存在 parent_run_id 时提供）：\\n"
+            "\n\n上轮调查上下文（仅当存在 parent_run_id 时提供）：\n"
             + json.dumps({
                 "parent_run_id": parent_context["run_id"],
                 "parent_question": parent_context["question"],
@@ -296,7 +296,7 @@ def make_deepquery_prompt(
             }, ensure_ascii=False, separators=(",", ":"))
             if parent_context else ""
         )
-        + "\\n\\n用户问题（JSON 字符串）：\\n"
+        + "\n\n用户问题（JSON 字符串）：\n"
         + json.dumps(question, ensure_ascii=False)
     )
 
