@@ -417,6 +417,8 @@ def create_run(request: RunCreateRequest | DeepQueryRunCreateRequest) -> dict:
                 request,
                 config_snapshot=knowledge_base.model_dump(mode="json"),
             )
+    except ReaderError as error:
+        raise _reader_error(error) from error
     except (IdempotencyConflict, RunStateConflict, RunNotFound) as error:
         raise _run_store_http_error(error) from error
     except (RunStoreError, OSError, sqlite3.Error) as error:
