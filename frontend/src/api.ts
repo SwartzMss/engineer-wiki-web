@@ -208,6 +208,107 @@ export async function cancelQueryRun(runId: string): Promise<QueryRun> {
   return await response.json() as QueryRun;
 }
 
+export interface DeepQueryCitation {
+  evidence_id: string;
+  source_id: string;
+  revision: string;
+  path: string;
+  line_start: number | null;
+  line_end: number | null;
+  line_count: number;
+  file_sha256: string;
+  verified: true;
+}
+
+export interface DeepQueryResult {
+  outcome: QueryOutcome;
+  answer: string;
+  citations: DeepQueryCitation[];
+  evidence_contract_version: number;
+  wiki_snapshot_id: string;
+  raw_snapshot_id: string;
+  raw_sources: Array<{
+    source_id: string;
+    adapter: 'git' | 'filesystem';
+    revision: string;
+    file_count: number;
+    total_bytes: number;
+  }>;
+}
+
+export interface DeepQueryRun {
+  run_id: string;
+  operation: 'deepquery';
+  request: { input: { question: string; snapshot_id: string } };
+  execution_status: QueryRun['execution_status'];
+  stage: string;
+  outcome: QueryOutcome | null;
+  query_result: DeepQueryResult | null;
+  runner_available?: boolean;
+  message?: string;
+}
+
+export async function createDeepQueryRun(
+  knowledgeBaseId: string,
+  question: string,
+  key: string,
+  snapshotId: string,
+): Promise<DeepQueryRun> {
+  const response = await fetch('/api/v1/runs', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      contract_version: '1',
+      idempotency_key: key,
+      knowledge_base_id: knowledgeBaseId,
+      operation: 'deepquery',
+      input: { question, snapshot_id: snapshotId },
+    }),
+  });
+  if (!response.ok) throw await readApiError(response);
+  return await response.json() as DeepQueryRun;
+}
+
+export async function fetchDeepQueryRun(runId: string, signal?: AbortSignal): Promise<DeepQueryRun> {
+  const response = await fetch('/api/v1/runs/' + encodeURIComponent(runId), {
+    signal, cache: 'no-store',
+  });
+  if (!response.ok) throw await readApiError(response);
+  return await response.json() as DeepQueryRun;
+}
+
+export async function cancelDeepQueryRun(runId: string): Promise<DeepQueryRun> {
+  const response = await fetch('/api/v1/runs/' + encodeURIComponent(runId) + '/cancel', {
+    method: 'POST',
+  });
+  if (!response.ok) throw await readApiError(response);
+  return await response.json() as DeepQueryRun;
+}
+
+export interface DeepQueryEvent {
+  event_id: number;
+  run_id: string;
+  cursor: number;
+  event_type: string;
+  stage: string;
+  level: string;
+  message: string;
+  created_at: string;
+}
+
+export async function fetchDeepQueryEvents(
+  runId: string,
+  signal?: AbortSignal,
+): Promise<DeepQueryEvent[]> {
+  const response = await fetch(
+    '/api/v1/runs/' + encodeURIComponent(runId) + '/events?cursor=0&limit=100',
+    { signal, cache: 'no-store' },
+  );
+  if (!response.ok) throw await readApiError(response);
+  const body = await response.json() as { events: DeepQueryEvent[] };
+  return body.events;
+}
+
 
 export interface ChatSummary {
   chat_id: string;

@@ -1,4 +1,5 @@
 import QueryPanel from './QueryPanel';
+import DeepQueryPanel from './DeepQueryPanel';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { MouseEvent, ReactNode } from 'react';
 import { SafeMarkdown } from './SafeMarkdown';
@@ -11,6 +12,7 @@ import {
   Network,
   RefreshCw,
   Search,
+  SearchCode,
   X,
 } from 'lucide-react';
 import { ApiError, fetchWikiGraph, fetchWikiPage, fetchWikiSearch, fetchWikiSnapshot } from './api';
@@ -32,11 +34,12 @@ interface ReaderProps {
   knowledgeBaseId: string;
 }
 
-type WorkspaceView = 'graph' | 'chat';
+type WorkspaceView = 'graph' | 'chat' | 'deepquery';
 
 const views = [
   { id: 'graph', label: '页面关系', icon: Network },
   { id: 'chat', label: '对话', icon: MessageCircle },
+  { id: 'deepquery', label: '深度调查', icon: SearchCode },
 ] as const;
 
 const searchFieldLabels: Record<SearchResult['matched_fields'][number], string> = {
@@ -45,7 +48,8 @@ const searchFieldLabels: Record<SearchResult['matched_fields'][number], string> 
 };
 
 function viewFromUrl(): WorkspaceView {
-  return new URLSearchParams(window.location.search).get('view') === 'chat' ? 'chat' : 'graph';
+  const view = new URLSearchParams(window.location.search).get('view');
+  return view === 'chat' || view === 'deepquery' ? view : 'graph';
 }
 
 function pageFromUrl(): string | null {
@@ -655,6 +659,11 @@ export default function ReaderView({ knowledgeBaseId }: ReaderProps) {
             <QueryPanel knowledgeBaseId={knowledgeBaseId} snapshotId={snapshot.snapshot_id}
               pages={snapshot.pages} onNavigate={handleNavigate} />
           ) : <p className="workspace-notice">知识库加载后可使用对话。</p>}
+        </div>
+        <div className="workspace-deepquery" hidden={view !== 'deepquery'}>
+          {snapshot ? (
+            <DeepQueryPanel knowledgeBaseId={knowledgeBaseId} snapshotId={snapshot.snapshot_id} />
+          ) : <p className="workspace-notice">知识库加载后可使用深度调查。</p>}
         </div>
         <dialog ref={articleDialog} className="workspace-article-dialog" aria-labelledby="article-dialog-title" onClose={closeArticle}>
           <header className="workspace-panel-heading">
