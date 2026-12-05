@@ -116,6 +116,9 @@ def verify_deepquery_citations(
         source_dir = source_root / citation.source_id
         target = source_dir.joinpath(*parts)
         try:
+            source_info = source_dir.lstat()
+            if stat.S_ISLNK(source_info.st_mode) or not stat.S_ISDIR(source_info.st_mode):
+                raise ValueError("Raw Source 来源目录无效")
             if not target.resolve(strict=True).is_relative_to(source_dir.resolve(strict=True)):
                 raise ValueError("Raw Source Locator 超出来源目录")
             current = source_dir
