@@ -145,7 +145,7 @@ async function fixture(page) {
       const evidenceId = parts.at(-1);
       return send({
         run_id: runId, evidence_id: evidenceId, source_id: 'source-code',
-        revision: 'd'.repeat(40), path: 'src/startup.c', line_start: 12, line_end: 13,
+        revision: 'd'.repeat(40), path: 'src/startup.c', line_start: 12, line_end: 18,
         file_sha256: 'f'.repeat(64), preview_start: 9, preview_end: 21,
         preview_lines: ['line 9', 'line 10', 'line 11', 'int main(void) {',
           '  return 0;', '}', 'line 15', 'line 16', 'line 17', 'line 18',
@@ -180,7 +180,7 @@ test('Workspace opens on the page graph, with articles available from nodes and 
   const state = await fixture(page);
   await openWorkspace(page);
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  await expect(page.locator('.reader-graph-node--page')).toHaveCount(7);
+  await expect(page.locator('.reader-graph-node--page')).toHaveCount(2);
   await expect(page.getByText('2 个页面', { exact: false })).toBeVisible();
   await expect(page.locator('.reader-graph-node--claim')).toHaveCount(0);
   await expect(page.getByLabel('图谱页面类型筛选')).toHaveCount(0);
@@ -360,9 +360,10 @@ test('DeepQuery runs as a separate investigation and displays verified Raw evide
         evidence_id: 'e'.repeat(64), source_id: 'source-code', revision: 'd'.repeat(40),
         path: 'src/startup.c', line_start: 12, line_end: 18, line_count: 120,
         file_sha256: 'f'.repeat(64), verified: true,
-        preview_start: 9, preview_end: 16,
+        preview_start: 9, preview_end: 21,
         preview_lines: ['line 9', 'line 10', 'line 11', 'int main(void) {',
-          '  return 0;', '}', 'line 15', 'line 16'],
+          '  return 0;', '}', 'line 15', 'line 16', 'line 17', 'line 18',
+          'line 19', 'line 20', 'line 21'],
         preview_truncated: false,
       }],
     },
@@ -382,7 +383,7 @@ test('DeepQuery runs as a separate investigation and displays verified Raw evide
   await page.getByRole('button', { name: '查看源码上下文' }).click();
   await expect(page.locator('.deepquery-source-preview')).toContainText('Revision 固定');
   await expect(page.locator('.deepquery-source-preview')).toContainText('int main(void) {');
-  await expect(page.locator('.deepquery-source-line.is-cited')).toHaveCount(2);
+  await expect(page.locator('.deepquery-source-line.is-cited')).toHaveCount(7);
   await page.getByText('证据完整性信息').click();
   await expect(page.locator('.deepquery-evidence-integrity')).toContainText('e'.repeat(64));
   await expect(page.locator('.deepquery-snapshot-meta')).toContainText('c'.repeat(64));
