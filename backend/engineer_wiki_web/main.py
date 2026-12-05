@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from .config import load_config
 from .settings import Settings
 from .skill_discovery import discover_skills
+from .deepquery import deepquery_status
 from .validation import validate_knowledge_base
 from .reader import (
     ReaderError,
@@ -105,6 +106,13 @@ def get_knowledge_base(knowledge_base_id: str) -> dict:
                 **entry,
             }
     raise HTTPException(status_code=404, detail="Knowledge Base 不存在")
+
+
+@app.get("/api/v1/knowledge-bases/{knowledge_base_id}/deepquery-status")
+def get_deepquery_status(knowledge_base_id: str) -> dict:
+    """Report DeepQuery Skill and explicitly authorized Raw Source readiness."""
+    settings, knowledge_base = _load_reader_knowledge_base(knowledge_base_id)
+    return deepquery_status(knowledge_base, settings.workspace_root)
 
 
 def _load_reader_knowledge_base(knowledge_base_id: str):

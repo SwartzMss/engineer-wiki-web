@@ -23,7 +23,34 @@ ACP Prompt 会明确要求 TRAE 使用 `wiki-query`，并将本轮隔离的只�
 
 TRAE 官方支持在提示词中明确指定 Skill，并按需加载 Skill 正文。Skill 文件存在不代表它在 TRAE 设置中已启用；用户仍需在 TRAE 的技能管理中启用它。当前 ACP 协议集成不能可靠证明 Agent 实际加载了 Skill，因此 UI 只展示“已发现”，不展示“已加载”或“已调用”。若 Agent 无法调用 Skill，系统要求其返回 BLOCKED，不得静默使用旧流程。
 
-本阶段不调用 `wiki-deepquery`，也不访问 Raw Source。DeepQuery 需要独立设计 Raw Source 授权、Revision 固定和证据对照流程。
+## DeepQuery 来源授权预检
+
+DeepQuery 的 Raw Source 权限由 Web 项目的受信任 `config.yaml` 显式授予，不由 Wiki 页面或 Wiki 目录中的 `sources.yaml` 自行授予。每个 Knowledge Base 可选配置最多 20 个来源：
+
+```yaml
+knowledge_bases:
+  - knowledge_base_id: product
+    display_name: Product Wiki
+    path: wiki/product
+    raw_sources:
+      - id: product-code
+        adapter: git
+        location: repositories/product
+        ref: main
+      - id: design-docs
+        adapter: filesystem
+        location: documents/design
+```
+
+- `location` 必须是相对于 `workspace_root` 的路径；不允许绝对路径、路径穿越、符号链接或跨挂载点。
+- `adapter` 当前允许 `git` 和 `filesystem`。Git 来源必须具有普通 `.git` 目录或 worktree 文件；filesystem 来源可以是普通文件或目录。
+- `id` 在同一 Knowledge Base 内唯一。Git 的 `ref` 可选，后续执行阶段必须将其解析为不可变 commit SHA。
+- 没有 `raw_sources` 时，DeepQuery 保持未配置状态。Web 不扫描工作区、父目录或兄弟目录来猜测代码仓库。
+- `sources.yaml` 可作为后续来源身份 / Revision 元数据，但不能替代 `config.yaml` 的访问授权。
+
+`GET /api/v1/knowledge-bases/{id}/deepquery-status` 只检查 DeepQuery Skill 文件及上述显式路径的存在性、类型和读取权限，不读取 Raw 内容、不解析 Git Revision，也不证明 Agent 已加载 Skill。返回 `ready` 仅表示具备进入下一阶段的配置条件，不表示已经可以安全执行调查。
+
+**当前阶段仅实现授权配置和预检。** 尚未将 Raw 内容物化到 ACP 只读视图，也尚未实现 Git commit / filesystem inventory Revision 固定、DeepQuery Run 模式和 Raw Locator 引用校验。UI 不应在这些能力完成前开放实际 DeepQuery 执行入口。
 
 Web 通过 ACP v1 与本地 TRAE Agent 通信，不需要模型 API、外部 JSON Adapter 或 engineer-llm-wiki Skill 仓库。Python SDK 固定为 agent-client-protocol 1.1.0。
 

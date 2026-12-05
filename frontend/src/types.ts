@@ -21,7 +21,15 @@ export interface KnowledgeBase {
   knowledge_base_id: string;
   display_name: string;
   path: string;
+  raw_sources?: RawSourceConfig[];
   validation: KnowledgeBaseValidation;
+}
+
+export interface RawSourceConfig {
+  id: string;
+  adapter: 'git' | 'filesystem';
+  location: string;
+  ref?: string | null;
 }
 
 export interface KnowledgeBaseCatalog {

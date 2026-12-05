@@ -58,3 +58,54 @@ def test_boolean_schema_version_is_rejected():
 
     with pytest.raises(ValidationError):
         KnowledgeBaseConfig.model_validate(payload)
+
+
+def test_config_accepts_explicit_git_and_filesystem_raw_sources():
+    payload = _config()
+    payload["knowledge_bases"][0]["raw_sources"] = [
+        {"id": "product-code", "adapter": "git", "location": "repos/product", "ref": "main"},
+        {"id": "design-docs", "adapter": "filesystem", "location": "docs"},
+    ]
+
+    parsed = KnowledgeBaseConfig.model_validate(payload)
+    sources = parsed.knowledge_bases[0].raw_sources
+
+    assert [(item.id, item.adapter, item.location) for item in sources] == [
+        ("product-code", "git", "repos/product"),
+        ("design-docs", "filesystem", "docs"),
+    ]
+
+
+@pytest.mark.parametrize("source", [
+    {"id": "Bad ID", "adapter": "filesystem", "location": "docs"},
+    {"id": "docs", "adapter": "http", "location": "docs"},
+    {"id": "docs", "adapter": "filesystem", "location": "../outside"},
+    {"id": "docs", "adapter": "filesystem", "location": "/etc"},
+    {"id": "docs", "adapter": "filesystem", "location": "docs", "ref": "main"},
+])
+def test_invalid_raw_source_configuration_is_rejected(source):
+    payload = _config()
+    payload["knowledge_bases"][0]["raw_sources"] = [source]
+
+    with pytest.raises(ValidationError):
+        KnowledgeBaseConfig.model_validate(payload)
+
+
+def test_duplicate_raw_source_ids_are_rejected():
+    payload = _config()
+    source = {"id": "docs", "adapter": "filesystem", "location": "docs"}
+    payload["knowledge_bases"][0]["raw_sources"] = [source, source]
+
+    with pytest.raises(ValidationError):
+        KnowledgeBaseConfig.model_validate(payload)
+
+
+@pytest.mark.parametrize("ref", ["-main", "main..test", "main//test", "main.lock", "main/", "main\\nnext"])
+def test_unsafe_git_refs_are_rejected(ref):
+    payload = _config()
+    payload["knowledge_bases"][0]["raw_sources"] = [
+        {"id": "code", "adapter": "git", "location": "repos/code", "ref": ref}
+    ]
+
+    with pytest.raises(ValidationError):
+        KnowledgeBaseConfig.model_validate(payload)

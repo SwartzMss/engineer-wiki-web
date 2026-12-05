@@ -34,6 +34,38 @@ export interface SkillDiscovery {
   note: string;
 }
 
+export interface DeepQuerySourceStatus {
+  id: string;
+  adapter: 'git' | 'filesystem';
+  location: string;
+  ref: string | null;
+  status: 'available' | 'invalid';
+  message: string;
+}
+
+export interface DeepQueryStatus {
+  knowledge_base_id: string;
+  status: 'unconfigured' | 'invalid' | 'skill_missing' | 'ready';
+  ready: boolean;
+  skill: SkillStatus | null;
+  raw_sources: DeepQuerySourceStatus[];
+  message: string;
+  revision_state: 'not_pinned';
+  note: string;
+}
+
+export async function fetchDeepQueryStatus(
+  knowledgeBaseId: string,
+  signal?: AbortSignal,
+): Promise<DeepQueryStatus> {
+  const response = await fetch(
+    '/api/v1/knowledge-bases/' + encodeURIComponent(knowledgeBaseId) + '/deepquery-status',
+    { signal, cache: 'no-store' },
+  );
+  if (!response.ok) throw await readApiError(response);
+  return await response.json() as DeepQueryStatus;
+}
+
 export async function fetchSkillStatus(signal?: AbortSignal): Promise<SkillDiscovery> {
   const response = await fetch('/api/v1/skills', { signal, cache: 'no-store' });
   if (!response.ok) throw await readApiError(response);
