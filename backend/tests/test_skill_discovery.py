@@ -72,7 +72,7 @@ def test_discovery_rejects_skill_that_disables_model_invocation(tmp_path):
     directory = tmp_path / ".trae-cn/skills/wiki-query"
     directory.mkdir(parents=True)
     (directory / "SKILL.md").write_text(
-        "---\\nname: wiki-query\\ndescription: 只在 Wiki 中查询\\ndisable-model-invocation: true\\n---\\n\\nbody",
+        "---\nname: wiki-query\ndescription: 只在 Wiki 中查询\ndisable-model-invocation: true\n---\n\nbody",
         encoding="utf-8",
     )
 
