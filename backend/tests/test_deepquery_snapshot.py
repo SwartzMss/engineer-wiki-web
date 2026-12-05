@@ -64,6 +64,20 @@ def test_filesystem_snapshot_has_stable_inventory_and_read_only_files(tmp_path):
     assert not (tmp_path / "snapshot-one/sources/design-docs/overview.md").stat().st_mode & 0o222
 
 
+def test_filesystem_snapshot_supports_absolute_source_outside_workspace(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    external = tmp_path / "external-project"
+    external.mkdir()
+    (external / "design.md").write_text("external design", encoding="utf-8")
+    kb = _kb({"id": "external-docs", "adapter": "filesystem", "location": str(external)})
+
+    result = materialize_raw_sources(kb, workspace, tmp_path / "snapshot")
+
+    assert result["sources"][0]["file_count"] == 1
+    assert (tmp_path / "snapshot/sources/external-docs/design.md").read_text() == "external design"
+
+
 def test_filesystem_single_file_source_is_supported(tmp_path):
     workspace = tmp_path / "workspace"
     workspace.mkdir()
