@@ -117,7 +117,7 @@ async function openWorkspace(page) {
 }
 
 test('Workspace opens on the page graph, with articles available from nodes and search', async ({ page }) => {
-  await fixture(page);
+  const state = await fixture(page);
   await openWorkspace(page);
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.locator('.reader-graph-node--page')).toHaveCount(2);
