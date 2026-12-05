@@ -29,12 +29,14 @@ engineering-wiki/
 
 直接编辑项目根目录的 `config.yaml`，无需复制模板或设置环境变量：
 
-- `workspace_root`：相对于项目根目录解析，也可以填写绝对路径；这是 Web 允许读取的工作区边界。
+- `workspace_root`：相对于项目根目录解析，也可以填写绝对路径；用于 Wiki 相对路径及 Web 运行数据，不限制显式配置的 DeepQuery Raw Source。
 - `knowledge_bases[].path`：相对于 `workspace_root`，填写 Wiki 的最终 Markdown 目录。
 
 默认配置即可读取内置演示 Wiki。接入 [Engineer LLM Wiki](https://github.com/SwartzMss/engineer-llm-wiki) 产物时，将 path 指向其 wiki/ 子目录，不需要复制源码、Skill 或生产端管理记录。详见[目录接入规则](docs/directory-reader.md#接入示例)。
 
 如果之前使用旧版 runtime/config 或 config/knowledge-bases.yaml 配置，将其中的 `knowledge_bases` 内容合并到项目根目录的 `config.yaml`，并按实际目录结构设置 `workspace_root`。
+
+DeepQuery 的 `knowledge_bases[].raw_sources[].location` 可以使用相对路径或任意磁盘上的绝对路径（例如 `E:/Rain`、`D:/Projects/Other`）。Web 只访问在受信任 `config.yaml` 中明确登记的来源，不会自动扫描其他目录。
 
 ### 2. 安装依赖（首次运行）
 
