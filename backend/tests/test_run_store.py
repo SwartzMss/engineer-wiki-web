@@ -4,7 +4,7 @@ import stat
 
 import pytest
 
-from engineer_wiki_web.run_models import RunCreateRequest
+from engineer_wiki_web.run_models import DeepQueryRunCreateRequest, RunCreateRequest
 from engineer_wiki_web.run_store import (
     IdempotencyConflict,
     RunStateConflict,
@@ -271,3 +271,68 @@ def test_web_store_reuses_initialized_database_and_reopens_replacement(tmp_path,
     assert second is not first
     assert len(calls) == 2
     assert not second.list_chats("demo")
+
+
+def _deepquery_request(key="deepquery-001", question="分析启动流程中的竞态"):
+    return DeepQueryRunCreateRequest.model_validate({
+        "contract_version": "1",
+        "idempotency_key": key,
+        "knowledge_base_id": "demo",
+        "operation": "deepquery",
+        "input": {"question": question},
+    })
+
+
+def test_deepquery_run_is_standalone_and_idempotent(tmp_path):
+    store = RunStore(tmp_path / "runs.sqlite3")
+    request = _deepquery_request()
+    config = {
+        "knowledge_base_id": "demo",
+        "path": "knowledge/wiki",
+        "raw_sources": [{"id": "code", "adapter": "git", "location": "code"}],
+    }
+
+    first, created = store.create_deepquery_run(request, config)
+    repeated, repeated_created = store.create_deepquery_run(request, config)
+
+    assert created is True
+    assert repeated_created is False
+    assert repeated["run_id"] == first["run_id"]
+    assert first["operation"] == "deepquery"
+    assert first["request"]["input"] == {"question": "分析启动流程中的竞态"}
+    assert store.claim_next_run("deepquery-worker", operation="query") is None
+    claimed = store.claim_next_run("deepquery-worker", operation="deepquery")
+    assert claimed["run_id"] == first["run_id"]
+    store.mark_running(first["run_id"], "deepquery-worker")
+
+    completed = store.complete_deepquery(first["run_id"], "deepquery-worker", {
+        "outcome": "PARTIAL",
+        "answer": "找到部分实现证据。",
+        "citations": [{
+            "source_id": "code", "revision": "a" * 40,
+            "path": "src/startup.c", "line_start": 10, "line_end": 20,
+        }],
+    })
+
+    assert completed["execution_status"] == "completed"
+    assert completed["query_result"]["citations"][0]["source_id"] == "code"
+
+
+def test_deepquery_worker_heartbeat_is_separate_from_query_worker(tmp_path):
+    store = RunStore(tmp_path / "runs.sqlite3")
+
+    store.announce_deepquery_worker("deepquery-worker")
+
+    assert store.deepquery_worker_available() is True
+    assert store.query_worker_available() is False
+    store.withdraw_deepquery_worker("deepquery-worker")
+    assert store.deepquery_worker_available() is False
+
+
+def test_query_worker_never_claims_deepquery_runs(tmp_path):
+    store = RunStore(tmp_path / "runs.sqlite3")
+    request = _deepquery_request()
+    run, _ = store.create_deepquery_run(request, config_snapshot={})
+
+    assert store.claim_next_run("query-worker", operation="query") is None
+    assert store.get_run(run["run_id"])["execution_status"] == "queued"
