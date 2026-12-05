@@ -35,17 +35,17 @@ knowledge_bases:
     raw_sources:
       - id: product-code
         adapter: git
-        location: repositories/product
+        location: E:/Projects/product
         ref: main
       - id: design-docs
         adapter: filesystem
-        location: documents/design
+        location: D:/Design/product
 ```
 
-- `location` 必须是相对于 `workspace_root` 的路径；不允许绝对路径、路径穿越、符号链接或跨挂载点。
+- `location` 可以是相对于 `workspace_root` 的路径，也可以是任意磁盘上的绝对路径；绝对路径仅在受信任的 `config.yaml` 中显式登记后才会被访问。相对路径仍禁止路径穿越；所有来源路径均拒绝符号链接 / Windows 重解析点、特殊文件和不安全的快照条目。
 - `adapter` 当前允许 `git` 和 `filesystem`。Git 来源必须具有普通 `.git` 目录或 worktree 文件；filesystem 来源可以是普通文件或目录。
 - `id` 在同一 Knowledge Base 内唯一。Git 的 `ref` 可选，后续执行阶段必须将其解析为不可变 commit SHA。
-- 没有 `raw_sources` 时，DeepQuery 保持未配置状态。Web 不扫描工作区、父目录或兄弟目录来猜测代码仓库。
+- 没有 `raw_sources` 时，DeepQuery 保持未配置状态。Web 不扫描磁盘、父目录或兄弟目录来猜测代码仓库。Raw Source 不受 `workspace_root` 包含关系限制；`workspace_root` 仅用于 Wiki 与 Web 运行数据。
 - `sources.yaml` 可作为后续来源身份 / Revision 元数据，但不能替代 `config.yaml` 的访问授权。
 
 `GET /api/v1/knowledge-bases/{id}/deepquery-status` 只检查 DeepQuery Skill 文件及上述显式路径的存在性、类型和读取权限，不读取 Raw 内容、不解析 Git Revision，也不证明 Agent 已加载 Skill。返回 `ready` 仅表示具备进入下一阶段的配置条件，不表示已经可以安全执行调查。
