@@ -120,7 +120,7 @@ def test_deepquery_worker_builds_isolated_wiki_and_raw_view_then_cleans_it(tmp_p
 
     assert result["run_id"] == run["run_id"]
     assert result["execution_status"] == "completed"
-    assert result["query_result"]["answer"] == "启动入口位于 startup.c。"
+    assert result["query_result"]["answer"] == "启动入口位于 startup.c。"\n    assert result["query_result"]["wiki_snapshot_id"]\n    assert result["query_result"]["raw_snapshot_id"] == host.manifest["snapshot_id"]
     assert result["query_result"]["citations"][0]["revision"] == host.manifest["sources"][0]["revision"]
     assert not host.workspace.exists()
     assert not (tmp_path / "runtime/state/deepquery-views").joinpath(run["run_id"]).exists()
