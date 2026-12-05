@@ -3,6 +3,7 @@ import type { FormEvent } from 'react';
 import {
   Check,
   Copy,
+  FileCode2,
   LoaderCircle,
   Play,
   RefreshCw,
@@ -13,12 +14,14 @@ import {
   cancelDeepQueryRun,
   createDeepQueryRun,
   fetchDeepQueryEvents,
+  fetchDeepQueryEvidencePreview,
   fetchDeepQueryRun,
   fetchDeepQueryStatus,
 } from './api';
 import type {
   DeepQueryCitation,
   DeepQueryEvent,
+  DeepQueryEvidencePreview,
   DeepQueryRun,
   DeepQueryStatus,
   QueryOutcome,
@@ -60,8 +63,38 @@ function citationLocator(citation: DeepQueryCitation): string {
   return citation.source_id + '@' + citation.revision + ':' + citation.path + range;
 }
 
-function EvidenceItem({ citation, index }: { citation: DeepQueryCitation; index: number }) {
+function EvidenceItem({ citation, index, runId }: {
+  citation: DeepQueryCitation;
+  index: number;
+  runId: string;
+}) {
   const [copied, setCopied] = useState(false);
+  const [preview, setPreview] = useState<DeepQueryEvidencePreview | null>(null);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+
+  async function togglePreview() {
+    if (previewOpen) {
+      setPreviewOpen(false);
+      return;
+    }
+    if (preview) {
+      setPreviewOpen(true);
+      return;
+    }
+    setPreviewLoading(true);
+    setPreviewError(null);
+    try {
+      const next = await fetchDeepQueryEvidencePreview(runId, citation.evidence_id);
+      setPreview(next);
+      setPreviewOpen(true);
+    } catch (err) {
+      setPreviewError(err instanceof Error ? err.message : '无法加载源码上下文');
+    } finally {
+      setPreviewLoading(false);
+    }
+  }
 
   async function copyLocator() {
     try {
@@ -91,6 +124,31 @@ function EvidenceItem({ citation, index }: { citation: DeepQueryCitation; index:
         <span>{citation.line_start === null ? '文件级引用' : '行 ' + citation.line_start + '–' + citation.line_end}</span>
         <span>共 {citation.line_count} 行</span>
       </div>
+      <button type="button" className="deepquery-preview-toggle"
+        onClick={() => void togglePreview()} disabled={previewLoading}
+        aria-expanded={previewOpen}>
+        {previewLoading ? <LoaderCircle size={14} className="spin" /> : <FileCode2 size={14} />}
+        {previewLoading ? '正在读取' : previewOpen ? '收起源码上下文' : '查看源码上下文'}
+      </button>
+      {previewError && <p className="deepquery-error" role="alert">{previewError}</p>}
+      {previewOpen && preview && <section className="deepquery-source-preview"
+        aria-label="已验证的源码上下文">
+        <header>
+          <span><ShieldCheck size={13} /> Revision 固定 · SHA-256 已验证</span>
+          <code>{preview.path}</code>
+        </header>
+        <pre>{preview.preview_lines.map((line, lineIndex) => {
+          const lineNumber = preview.preview_start + lineIndex;
+          const cited = citation.line_start !== null && citation.line_end !== null
+            && lineNumber >= citation.line_start && lineNumber <= citation.line_end;
+          return <span className={cited ? 'deepquery-source-line is-cited' : 'deepquery-source-line'}
+            key={lineNumber}>
+            <span className="deepquery-source-line-number">{lineNumber}</span>
+            <span className="deepquery-source-line-content">{line || ' '}</span>
+          </span>;
+        })}</pre>
+        {preview.preview_truncated && <p>部分超长行或上下文已截断；证据定位及文件摘要仍以服务端校验结果为准。</p>}
+      </section>}
       <details className="deepquery-evidence-integrity">
         <summary>证据完整性信息</summary>
         <dl>
@@ -328,7 +386,7 @@ export default function DeepQueryPanel({
             </header>
             {result.citations.length > 0 ? (
               <ol>{result.citations.map((citation, index) =>
-                <EvidenceItem key={citation.evidence_id} citation={citation} index={index} />,
+                <EvidenceItem key={citation.evidence_id} citation={citation} index={index} runId={run.run_id} />,
               )}</ol>
             ) : <p className="deepquery-empty-sources">本次调查没有可验证的 Raw Source 引用。</p>}
           </section>
