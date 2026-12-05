@@ -98,3 +98,14 @@ def test_duplicate_raw_source_ids_are_rejected():
 
     with pytest.raises(ValidationError):
         KnowledgeBaseConfig.model_validate(payload)
+
+
+@pytest.mark.parametrize("ref", ["-main", "main..test", "main//test", "main.lock", "main/", "main\\nnext"])
+def test_unsafe_git_refs_are_rejected(ref):
+    payload = _config()
+    payload["knowledge_bases"][0]["raw_sources"] = [
+        {"id": "code", "adapter": "git", "location": "repos/code", "ref": ref}
+    ]
+
+    with pytest.raises(ValidationError):
+        KnowledgeBaseConfig.model_validate(payload)
