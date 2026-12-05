@@ -60,7 +60,7 @@ def test_query_requires_chat_and_snapshot():
             RunCreateRequest.model_validate(payload)
 
 
-def test_deepquery_is_a_standalone_operation_without_chat_or_wiki_snapshot():
+def test_deepquery_is_a_standalone_operation_with_a_pinned_wiki_snapshot():
     parsed = DeepQueryRunCreateRequest.model_validate({
         "contract_version": "1",
         "idempotency_key": "deepquery-001",
