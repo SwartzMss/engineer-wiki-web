@@ -140,7 +140,9 @@ async function fixture(page) {
       return send({ run_id: id, events: state.deepEvents[index] ?? [], next_cursor: 0, has_more: false });
     }
     if (path.includes('/evidence/')) {
-      const [runId, evidenceId] = path.split('/').slice(-3).filter(Boolean);
+      const parts = path.split('/');
+      const runId = parts.at(-3);
+      const evidenceId = parts.at(-1);
       return send({
         run_id: runId, evidence_id: evidenceId, source_id: 'source-code',
         revision: 'd'.repeat(40), path: 'src/startup.c', line_start: 12, line_end: 13,
