@@ -13,7 +13,7 @@
 
 **状态边界：** `available` 仅表示发现了结构有效的 Skill 文件。TRAE ACP 没有在当前集成中提供可移植的 Skill 已加载/已调用查询接口，因此 API 固定返回 `agent_load_state: unknown`。前端也会明确提示这一点；不能把文件存在显示成“Agent 已加载”。
 
-此阶段只提供发现和状态展示，不自动安装、复制、更新或删除用户 Skill，也不改变现有 Query Prompt / ACP 执行行为。后续 Query Skill 接入会单独要求 Agent 明确调用 `wiki-query`，并补充执行层验收；DeepQuery 的 Raw 授权与 Revision 处理仍单独设计。
+Skill Discovery 仅负责只读检查，不自动安装、复制、更新或删除用户 Skill。当前 Query 已在 ACP Prompt 中显式要求使用 `wiki-query`；DeepQuery 的 Raw 授权与 Revision 处理仍单独设计。
 
 ## wiki-query Skill 执行
 
