@@ -187,6 +187,8 @@ class DeepQueryWorker:
             kb = KnowledgeBase.model_validate(config)
             kb = self.verify_authorization(kb)
             wiki = load_snapshot_data(kb, self.root, checkpoint=control.checkpoint, use_cache=False)
+            if request["input"]["snapshot_id"] != wiki["snapshot_id"]:
+                raise QueryFailure("Wiki 快照已变化，请刷新后重新提交 DeepQuery")
             if not wiki["page_details"]:
                 raise QueryFailure("当前 Wiki 没有可供 DeepQuery 建立上下文的页面")
             run_root = _run_root(self.store, run_id)
@@ -217,10 +219,19 @@ class DeepQueryWorker:
             self.verify_authorization(kb)
             control.checkpoint(force=True)
             control.progress("validating", "正在保存调查结果及原始证据定位。")
+            result = answer.model_dump()
+            result["wiki_snapshot_id"] = wiki["snapshot_id"]
+            result["raw_snapshot_id"] = raw_manifest["snapshot_id"]
+            result["raw_sources"] = [
+                {"source_id": item["id"], "adapter": item["adapter"],
+                 "revision": item["revision"], "file_count": item["file_count"],
+                 "total_bytes": item["total_bytes"]}
+                for item in raw_manifest["sources"]
+            ]
             cleanup_raw_snapshot(run_root)
             run_root = None
             control.checkpoint(force=True)
-            return self.store.complete_deepquery(run_id, self.worker_id, answer.model_dump())
+            return self.store.complete_deepquery(run_id, self.worker_id, result)
         except (HostStopUnconfirmed, KeyboardInterrupt):
             stopped = False
             logger.error("DeepQuery Run %s: ACP 进程停止未确认，保留调查视图并停止 Worker", run_id)
