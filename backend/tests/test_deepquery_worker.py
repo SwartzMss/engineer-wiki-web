@@ -8,9 +8,12 @@ from engineer_wiki_web.deepquery_worker import (
     DeepQueryAnswer,
     DeepQueryWorker,
     make_deepquery_prompt,
+    verify_deepquery_citations,
 )
 from engineer_wiki_web.models import KnowledgeBase
 from engineer_wiki_web.reader import load_snapshot_data
+from engineer_wiki_web.deepquery_snapshot import materialize_raw_sources
+from engineer_wiki_web.deepquery_view import prepare_deepquery_view
 from engineer_wiki_web.run_models import DeepQueryRunCreateRequest
 from engineer_wiki_web.run_store import RunStore
 from engineer_wiki_web.settings import Settings
@@ -123,7 +126,13 @@ def test_deepquery_worker_builds_isolated_wiki_and_raw_view_then_cleans_it(tmp_p
     assert result["query_result"]["answer"] == "启动入口位于 startup.c。"
     assert result["query_result"]["wiki_snapshot_id"]
     assert result["query_result"]["raw_snapshot_id"] == host.manifest["snapshot_id"]
-    assert result["query_result"]["citations"][0]["revision"] == host.manifest["sources"][0]["revision"]
+    assert result["query_result"]["evidence_contract_version"] == 1
+    citation = result["query_result"]["citations"][0]
+    assert citation["revision"] == host.manifest["sources"][0]["revision"]
+    assert citation["verified"] is True
+    assert citation["line_count"] == 3
+    assert len(citation["file_sha256"]) == 64
+    assert len(citation["evidence_id"]) == 64
     assert not host.workspace.exists()
     assert not (tmp_path / "runtime/state/deepquery-views").joinpath(run["run_id"]).exists()
     assert store.deepquery_worker_available("deepquery-test-worker")
@@ -201,3 +210,110 @@ def test_deepquery_prompt_pins_wiki_and_raw_manifest_metadata():
     assert "source-code" in prompt
     assert "a" * 40 in prompt
     assert "不得访问工作目录之外" in prompt
+
+
+def _evidence_fixture(tmp_path):
+    kb, _, _ = _setup(tmp_path)
+    snapshot_root = tmp_path / "raw-snapshot-evidence"
+    manifest = materialize_raw_sources(kb, tmp_path, snapshot_root)
+    raw_view = tmp_path / "raw-view-evidence"
+    prepare_deepquery_view(snapshot_root, raw_view)
+    source = manifest["sources"][0]
+    citation = {
+        "source_id": source["id"],
+        "revision": source["revision"],
+        "path": "startup.c",
+        "line_start": 1,
+        "line_end": 3,
+    }
+    answer = DeepQueryAnswer.validate_answer({
+        "outcome": "PASS",
+        "answer": "启动入口位于 startup.c。",
+        "citations": [citation],
+    })
+    return answer, manifest, raw_view, citation
+
+
+def test_evidence_contract_binds_citation_to_snapshot_file_hash_and_line_range(tmp_path):
+    answer, manifest, raw_view, citation = _evidence_fixture(tmp_path)
+
+    verified = verify_deepquery_citations(answer, manifest, raw_view)
+
+    assert len(verified) == 1
+    item = verified[0]
+    assert item["verified"] is True
+    assert item["source_id"] == citation["source_id"]
+    assert item["revision"] == citation["revision"]
+    assert item["path"] == citation["path"]
+    assert item["line_start"] == 1
+    assert item["line_end"] == 3
+    assert item["line_count"] == 3
+    assert item["file_sha256"] == manifest["sources"][0]["files"][0]["sha256"]
+    assert len(item["evidence_id"]) == 64
+
+
+@pytest.mark.parametrize("mutation,match", [
+    ({"source_id": "unapproved-source"}, "未授权"),
+    ({"revision": "a" * 40}, "Revision"),
+    ({"path": "../outside.txt"}, "路径穿越"),
+    ({"path": "not-in-manifest.txt"}, "不存在|Manifest"),
+    ({"line_start": 1, "line_end": 4}, "超出文件范围"),
+    ({"line_start": 1, "line_end": 201}, "超出文件范围|不能超过"),
+])
+def test_evidence_contract_rejects_unbound_or_invalid_locators(tmp_path, mutation, match):
+    answer, manifest, raw_view, citation = _evidence_fixture(tmp_path)
+    citation.update(mutation)
+    candidate = DeepQueryAnswer.validate_answer({
+        "outcome": "PASS", "answer": "启动入口位于 startup.c。", "citations": [citation],
+    })
+
+    with pytest.raises(ValueError, match=match):
+        verify_deepquery_citations(candidate, manifest, raw_view)
+
+
+def test_evidence_contract_rejects_duplicate_citations(tmp_path):
+    answer, manifest, raw_view, citation = _evidence_fixture(tmp_path)
+    duplicate = DeepQueryAnswer.validate_answer({
+        "outcome": "PASS", "answer": "重复证据。", "citations": [citation, citation],
+    })
+
+    with pytest.raises(ValueError, match="重复"):
+        verify_deepquery_citations(duplicate, manifest, raw_view)
+
+
+def test_evidence_contract_rejects_non_utf8_file_for_line_citations(tmp_path):
+    kb, _, _ = _setup(tmp_path)
+    source_file = tmp_path / "source-code/startup.c"
+    source_file.write_bytes(b"\\xff\\xfe\\x00")
+    snapshot_root = tmp_path / "raw-snapshot-binary"
+    manifest = materialize_raw_sources(kb, tmp_path, snapshot_root)
+    raw_view = tmp_path / "raw-view-binary"
+    prepare_deepquery_view(snapshot_root, raw_view)
+    source = manifest["sources"][0]
+    answer = DeepQueryAnswer.validate_answer({
+        "outcome": "PASS",
+        "answer": "无法读取文本行。",
+        "citations": [{
+            "source_id": source["id"], "revision": source["revision"],
+            "path": "startup.c", "line_start": 1, "line_end": 1,
+        }],
+    })
+
+    with pytest.raises(ValueError, match="不是 UTF-8 文本"):
+        verify_deepquery_citations(answer, manifest, raw_view)
+
+
+def test_evidence_contract_allows_verified_file_level_locator_without_line_numbers(tmp_path):
+    answer, manifest, raw_view, citation = _evidence_fixture(tmp_path)
+    citation["line_start"] = None
+    citation["line_end"] = None
+    candidate = DeepQueryAnswer.validate_answer({
+        "outcome": "PASS", "answer": "启动入口位于 startup.c。", "citations": [citation],
+    })
+
+    verified = verify_deepquery_citations(candidate, manifest, raw_view)
+
+    assert verified[0]["line_start"] is None
+    assert verified[0]["line_end"] is None
+    assert verified[0]["line_count"] == 3
+    assert verified[0]["verified"] is True
