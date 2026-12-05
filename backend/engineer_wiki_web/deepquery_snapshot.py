@@ -14,7 +14,7 @@ import stat
 import subprocess
 import tarfile
 import tempfile
-from pathlib import Path, PurePosixPath, PureWindowsPath
+from pathlib import Path, PureWindowsPath
 from typing import Any, Callable
 
 from .models import KnowledgeBase
@@ -324,9 +324,9 @@ def materialize_raw_sources(
     workspace = workspace_root.resolve(strict=True)
     target = _prepare_target(destination_root)
     source_root = target / "sources"
-    source_root.mkdir(mode=0o700)
     manifest_sources = []
     try:
+        source_root.mkdir(mode=0o700)
         for source in knowledge_base.raw_sources:
             _checkpoint(checkpoint)
             source_path = resolve_workspace_path(workspace, source.location)
@@ -379,6 +379,6 @@ def materialize_raw_sources(
     except Exception:
         try:
             cleanup_raw_snapshot(target)
-        except OSError:
+        except Exception:
             pass
         raise
