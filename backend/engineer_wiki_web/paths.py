@@ -96,7 +96,10 @@ def resolve_raw_source_path(workspace_root: Path, locator: str) -> Path:
         if resolved == Path(resolved.anchor):
             raise PathPolicyError("不能将磁盘根目录或文件系统根目录作为 Raw Source")
         return resolved
-    return resolve_workspace_path(workspace_root, locator)
+    root = workspace_root.resolve(strict=True)
+    relative_candidate = root / candidate
+    reject_symlink_components(relative_candidate)
+    return resolve_workspace_path(root, locator)
 
 
 # A page visible to the Reader must also be materializable in the ACP view.
