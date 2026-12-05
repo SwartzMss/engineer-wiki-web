@@ -56,7 +56,8 @@ def _read_manifest(snapshot_root: Path) -> dict[str, Any]:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as error:
         raise RawSnapshotError("无法读取 Raw Snapshot Manifest") from error
-    if not isinstance(manifest, dict) or manifest.get("schema_version") != 1:
+    if (not isinstance(manifest, dict) or type(manifest.get("schema_version")) is not int
+            or manifest.get("schema_version") != 1):
         raise RawSnapshotError("Raw Snapshot Manifest 版本不支持")
     snapshot_id = manifest.get("snapshot_id")
     payload = {key: value for key, value in manifest.items() if key != "snapshot_id"}
@@ -67,8 +68,9 @@ def _read_manifest(snapshot_root: Path) -> dict[str, Any]:
         r"[a-z0-9][a-z0-9-]{0,62}", manifest["knowledge_base_id"]
     ):
         raise RawSnapshotError("Raw Snapshot Knowledge Base ID 无效")
-    if not isinstance(manifest.get("sources"), list) or not manifest["sources"]:
-        raise RawSnapshotError("Raw Snapshot 不包含授权来源")
+    if (not isinstance(manifest.get("sources"), list) or not manifest["sources"]
+            or len(manifest["sources"]) > 20):
+        raise RawSnapshotError("Raw Snapshot 来源数量无效")
     return manifest
 
 
@@ -151,12 +153,14 @@ def prepare_deepquery_view(
                     raise RawSnapshotError("Filesystem Raw Snapshot Revision 无效")
             else:
                 raise RawSnapshotError("Raw Snapshot Adapter 不支持")
-            if not isinstance(source.get("location"), str) or not source["location"]:
+            location = source.get("location")
+            if not isinstance(location, str):
                 raise RawSnapshotError("Raw Snapshot 来源定位信息缺失")
+            _parts(location)
             entries = source.get("files")
             if not isinstance(entries, list) or len(entries) > MAX_FILES_PER_SOURCE:
                 raise RawSnapshotError("Raw Snapshot 文件清单无效")
-            if source.get("file_count") != len(entries):
+            if type(source.get("file_count")) is not int or source["file_count"] != len(entries):
                 raise RawSnapshotError("Raw Snapshot 文件数量与 Manifest 不一致")
             source_dir = source_root / source_id
             if source_dir.is_symlink() or not source_dir.is_dir():
@@ -197,7 +201,7 @@ def prepare_deepquery_view(
                 target = view_dir.joinpath(*parts)
                 target.parent.mkdir(parents=True, exist_ok=True)
                 _copy_verified_file(source_file, target, size, entry.get("sha256"), checkpoint)
-            if source.get("total_bytes") != source_total:
+            if type(source.get("total_bytes")) is not int or source["total_bytes"] != source_total:
                 raise RawSnapshotError("Raw Snapshot 来源总大小与 Manifest 不一致")
             if adapter == "filesystem":
                 inventory = hashlib.sha256(
