@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from .config import load_config
 from .settings import Settings
+from .skill_discovery import discover_skills
 from .validation import validate_knowledge_base
 from .reader import (
     ReaderError,
@@ -45,6 +46,12 @@ app.add_middleware(
 @app.get("/api/v1/health")
 def health() -> dict[str, str]:
     return {"status": "ok", "service": "engineer-wiki-web"}
+
+
+@app.get("/api/v1/skills")
+def get_skill_status() -> dict:
+    """Return user-level TRAE Skill file discovery; ACP load state is not observable."""
+    return discover_skills()
 
 
 def _load_catalog():
