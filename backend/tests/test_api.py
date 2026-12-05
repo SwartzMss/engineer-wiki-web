@@ -533,7 +533,8 @@ def test_create_deepquery_run_requires_explicit_authorization_and_worker_isolati
     assert body["execution_status"] == "queued"
     assert body["runner_available"] is False
     assert "DeepQuery Worker" in body["message"]
-    assert body["request"]["input"]["question"] == "分析启动流程"\n    assert len(body["request"]["input"]["snapshot_id"]) == 64
+    assert body["request"]["input"]["question"] == "分析启动流程"
+    assert len(body["request"]["input"]["snapshot_id"]) == 64
     store = RunStore.for_workspace(tmp_path)
     assert store.claim_next_run("query-worker", operation="query") is None
     assert store.claim_next_run("deepquery-worker", operation="deepquery")["run_id"] == body["run_id"]
