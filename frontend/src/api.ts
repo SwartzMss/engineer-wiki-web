@@ -116,6 +116,8 @@ export interface QueryCitation {
   page_id: string;
 }
 
+export type QueryOutcome = 'PASS' | 'PARTIAL' | 'BLOCKED' | 'FAIL';
+
 export interface QueryRun {
   run_id: string;
   request: { input: { question: string; snapshot_id: string; chat_id: string } };
@@ -123,9 +125,9 @@ export interface QueryRun {
   stage: string;
   runner_available: boolean;
   message?: string;
-  outcome: string | null;
+  outcome: QueryOutcome | null;
   query_result: {
-    outcome: string;
+    outcome: QueryOutcome;
     answer: string;
     snapshot_id: string;
     citations: QueryCitation[];

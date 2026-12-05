@@ -1,4 +1,5 @@
-const FOOTNOTE_HEADING = /^\s{0,3}#{1,6}\s*(?:footnotes?|references?|sources?|脚注|参考资料|参考文献|引用来源|来源)\s*[:：]?\s*#*\s*$/i;
+const HEADING = /^\s{0,3}(#{1,6})[ \t]+(.+?)\s*#*\s*$/;
+const FOOTNOTE_TITLE = /^(?:footnotes?|references?|sources?|脚注|参考资料|参考文献|引用来源|来源)\s*[:：]?$/i;
 
 export type AnswerSections = {
   answer: string;
@@ -6,13 +7,14 @@ export type AnswerSections = {
 };
 
 /**
- * Separate model-authored reference sections from the main answer.
- * These sections are preserved but collapsed and labelled as unverified by the UI.
+ * Separate a trailing model-authored reference section from the main answer.
+ * A later same-level or higher-level heading means the candidate is not a
+ * trailing section; nested headings remain part of the reference section.
  */
 export function splitAnswerSections(markdown: string): AnswerSections {
   const lines = markdown.split(/\r?\n/);
   let fence: { marker: string; length: number } | null = null;
-  let headingIndex = -1;
+  const headings: Array<{ index: number; level: number; isFootnote: boolean }> = [];
 
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index];
@@ -24,17 +26,30 @@ export function splitAnswerSections(markdown: string): AnswerSections {
       else if (fence.marker === marker && length >= fence.length) fence = null;
       continue;
     }
-    if (!fence && FOOTNOTE_HEADING.test(line)) {
-      headingIndex = index;
-      break;
-    }
+
+    if (fence) continue;
+    const headingMatch = line.match(HEADING);
+    if (!headingMatch) continue;
+    const title = headingMatch[2].replace(/\s+#+\s*$/, '').trim();
+    if (!title) continue;
+    headings.push({
+      index,
+      level: headingMatch[1].length,
+      isFootnote: FOOTNOTE_TITLE.test(title),
+    });
   }
 
-  if (headingIndex < 0) return { answer: markdown, footnotes: null };
+  for (const candidate of headings) {
+    if (!candidate.isFootnote) continue;
+    const hasFollowingSection = headings.some(
+      heading => heading.index > candidate.index && heading.level <= candidate.level,
+    );
+    if (hasFollowingSection) continue;
 
-  const answer = lines.slice(0, headingIndex).join("\n").trimEnd();
-  const footnotes = lines.slice(headingIndex + 1).join("\n").trim();
-  if (!answer.trim() || !footnotes) return { answer: markdown, footnotes: null };
+    const answer = lines.slice(0, candidate.index).join('\n').trimEnd();
+    const footnotes = lines.slice(candidate.index + 1).join('\n').trim();
+    if (answer.trim() && footnotes) return { answer, footnotes };
+  }
 
-  return { answer, footnotes };
+  return { answer: markdown, footnotes: null };
 }

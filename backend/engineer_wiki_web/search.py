@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import os
 import re
 import sqlite3
+import stat
 import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
@@ -51,16 +53,59 @@ def _ensure_index_directory(workspace_root: Path, knowledge_base_id: str) -> Pat
         if current.is_symlink():
             raise SearchError("搜索索引目录不允许经过符号链接")
         try:
-            current.mkdir(exist_ok=True)
+            current.mkdir(mode=0o700 if part == "search-index" and os.name != "nt" else 0o777,
+                          exist_ok=True)
             resolved = current.resolve(strict=True)
         except OSError as error:
             raise SearchError("无法创建搜索索引目录") from error
         if not resolved.is_relative_to(root) or not resolved.is_dir() or is_mount_point(current):
             raise SearchError("搜索索引目录超出授权 Workspace 或经过挂载点")
+        if part == "search-index" and os.name != "nt":
+            # Search documents contain the complete Wiki text. Keep the index
+            # directory private even when it already existed with loose modes.
+            try:
+                os.chmod(current, 0o700)
+            except OSError as error:
+                raise SearchError("无法限制搜索索引目录权限") from error
+        # On Windows, os.chmod cannot set a private DACL. Access is inherited
+        # from the configured workspace ACL; see the README boundary.
     database = current / f"{knowledge_base_id}.sqlite3"
     if database.is_symlink():
         raise SearchError("搜索索引文件不允许是符号链接")
     return database
+
+
+def _prepare_index_database(database: Path) -> None:
+    """Create/open the index without following links and restrict POSIX access."""
+    flags = os.O_RDWR | os.O_CREAT
+    flags |= getattr(os, "O_NOFOLLOW", 0)
+    flags |= getattr(os, "O_BINARY", 0)
+    try:
+        descriptor = os.open(database, flags, 0o600)
+    except OSError as error:
+        raise SearchError("无法安全打开搜索索引文件") from error
+    try:
+        opened = os.fstat(descriptor)
+        path_info = database.lstat()
+        reparse_point = bool(
+            getattr(path_info, "st_file_attributes", 0)
+            & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+        )
+        if (not stat.S_ISREG(opened.st_mode) or not stat.S_ISREG(path_info.st_mode)
+                or stat.S_ISLNK(path_info.st_mode) or reparse_point):
+            raise SearchError("搜索索引文件必须是普通文件，不能是链接或重解析点")
+        if (opened.st_dev, opened.st_ino) != (path_info.st_dev, path_info.st_ino):
+            raise SearchError("搜索索引文件在打开期间发生变化")
+        if os.name != "nt":
+            os.fchmod(descriptor, 0o600)
+        # Windows file ACLs are inherited from the configured workspace.
+        # chmod/fchmod on Windows does not provide POSIX-style ACL isolation.
+    except SearchError:
+        raise
+    except OSError as error:
+        raise SearchError("无法限制搜索索引文件权限") from error
+    finally:
+        os.close(descriptor)
 
 
 def _remove_database(database: Path) -> None:
@@ -96,6 +141,7 @@ def _recoverable(error: sqlite3.Error) -> bool:
 
 
 def _build_index(database: Path, knowledge_base: KnowledgeBase, snapshot: dict[str, Any]):
+    _prepare_index_database(database)
     connection = sqlite3.connect(database, timeout=15)
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA busy_timeout = 15000")
