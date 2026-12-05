@@ -80,7 +80,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: frontend-offline-npm-cache
-          path: .
+          path: frontend
       - name: Install dependencies without network
         run: node scripts/install-offline.mjs
       - name: Frontend regression tests
@@ -103,7 +103,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: frontend-offline-npm-cache
-          path: frontend/offline
+          path: frontend
       - name: Commit cache when it changed
         env:
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
