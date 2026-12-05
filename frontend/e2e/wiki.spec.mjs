@@ -334,7 +334,7 @@ test('DeepQuery runs as a separate investigation and displays verified Raw evide
     outcome: 'PASS',
     query_result: {
       outcome: 'PASS',
-      answer: '## 启动流程\\n\\n启动入口位于 **startup.c**。',
+      answer: '## 启动流程\n\n启动入口位于 **startup.c**。',
       evidence_contract_version: 1,
       wiki_snapshot_id: original,
       raw_snapshot_id: 'c'.repeat(64),
