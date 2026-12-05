@@ -436,3 +436,53 @@ def test_query_worker_heartbeat_controls_query_availability(tmp_path, monkeypatc
 
 
 
+
+
+def test_deepquery_status_endpoint_reports_explicit_source_authorization(tmp_path, monkeypatch):
+    import yaml
+    import engineer_wiki_web.deepquery as deepquery_module
+
+    _use_test_workspace(tmp_path, monkeypatch)
+    (tmp_path / "knowledge/wiki").mkdir(parents=True)
+    (tmp_path / "design").mkdir()
+    config = {
+        "schema_version": 1,
+        "workspace_root": ".",
+        "knowledge_bases": [{
+            "knowledge_base_id": "demo",
+            "display_name": "Demo Wiki",
+            "path": "knowledge/wiki",
+            "raw_sources": [{
+                "id": "design-docs",
+                "adapter": "filesystem",
+                "location": "design",
+            }],
+        }],
+    }
+    (tmp_path / "config.yaml").write_text(yaml.safe_dump(config), encoding="utf-8")
+    monkeypatch.setattr(
+        deepquery_module,
+        "discover_skills",
+        lambda: {"skills": [{"name": "wiki-deepquery", "status": "available"}]},
+    )
+
+    response = TestClient(app).get("/api/v1/knowledge-bases/demo/deepquery-status")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "ready"
+    assert body["ready"] is True
+    assert body["raw_sources"][0]["id"] == "design-docs"
+    assert body["revision_state"] == "not_pinned"
+
+
+def test_deepquery_status_endpoint_rejects_unknown_knowledge_base(tmp_path, monkeypatch):
+    _use_test_workspace(tmp_path, monkeypatch)
+    (tmp_path / "config.yaml").write_text(
+        "schema_version: 1\\nworkspace_root: .\\nknowledge_bases: []\\n",
+        encoding="utf-8",
+    )
+
+    response = TestClient(app).get("/api/v1/knowledge-bases/missing/deepquery-status")
+
+    assert response.status_code == 404
