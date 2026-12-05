@@ -390,7 +390,7 @@ export default function QueryPanel({ knowledgeBaseId, snapshotId, pages, onNavig
           Skill 检测失败：{skillError}
         </p>}
         {skillDiscovery && <p className="chat-skill-note" role="note">
-          当前只验证 Skill 文件存在及格式，不代表 TRAE Agent 已加载或调用；查询仍按现有执行规则运行。
+          已发现仅代表文件有效；请确认 TRAE 技能管理中已启用 wiki-query。Agent 是否实际加载仍无法由 ACP 独立证明。
         </p>}
         {pollError && <p role="alert">{pollError}，正在重新连接…</p>}
         {error && <p role="alert">{error}</p>}
