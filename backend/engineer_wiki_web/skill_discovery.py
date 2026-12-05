@@ -69,7 +69,8 @@ def _read_candidate(home: Path, relative_root: str, scope: str, name: str) -> di
         description = metadata.get("description")
         if not isinstance(description, str) or not description.strip():
             raise ValueError("Skill description 缺失")
-        if not content[sum(len(line) + 1 for line in lines[:closing + 1]):].strip():
+        body = "\\n".join(lines[closing + 1:]).strip()
+        if not body:
             raise ValueError("Skill 正文为空")
         return {
             "scope": scope,
