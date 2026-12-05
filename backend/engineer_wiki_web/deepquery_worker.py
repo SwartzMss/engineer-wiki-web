@@ -413,8 +413,10 @@ class DeepQueryWorker:
                 message = "DeepQuery ACP 请求超时"
             elif isinstance(error, ReaderError):
                 message = "无法读取固定 Wiki 快照"
-            elif isinstance(error, (ValidationError, ValueError)):
-                message = str(error)[:500] if isinstance(error, ValueError) else "DeepQuery 结果字段不符合契约"
+            elif isinstance(error, ValidationError):
+                message = "DeepQuery 结果字段不符合契约"
+            elif isinstance(error, ValueError):
+                message = str(error)[:500]
             else:
                 message = f"{phase}失败（{type(error).__name__}），请检查运行环境"
             logger.warning("DeepQuery Run %s: %s", run_id, message)
