@@ -30,7 +30,7 @@ class Host:
         on_preview("暂定答案")
         chat = self.store.get_chat(self.chat_id)
         assert chat["turns"][-1]["preview"] == "暂定答案"
-        return {"outcome": "PASS", "answer": "测试答案", "citations": [{"page_id": "overview"}]}, "acp-session"
+        return {"outcome": "PASS", "answer": "测试答案", "citations": [{"page_id": "index.md"}]}, "acp-session"
 
 
 def test_chat_turns_resume_same_session_and_cwd(tmp_path):

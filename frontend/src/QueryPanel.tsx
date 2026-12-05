@@ -7,16 +7,8 @@ import { applyRun, createChatRequestGate, mergeChatDelta, terminalPrefix } from 
 import { SafeMarkdown } from './SafeMarkdown';
 
 const labels: Record<QueryRun['execution_status'], string> = {
-  queued: '排队中', starting: '准备知识目录', running: '回答中', cancel_requested: '正在取消',
+  queued: '排队中', starting: '准备 Wiki 查询视图', running: '回答中', cancel_requested: '正在取消',
   completed: '已结束', failed: '执行失败', cancelled: '已取消', interrupted: '已中断',
-};
-
-const knowledgeStatusLabels: Record<string, string> = {
-  verified: '已验证', inferred: '推断', unknown: '未知', stale: '已过期',
-  contradicted: '存在矛盾', complete: '完整', incomplete: '不完整',
-  valid: '有效', unverified: '未验证', inaccessible: '无法访问',
-  conflicting: '冲突', redacted: '已脱敏', selected: '当前版本',
-  historical: '历史版本', mismatch: '版本不匹配', accessible: '可访问',
 };
 
 export default function QueryPanel({ knowledgeBaseId, snapshotId, pages, onNavigate }: {
@@ -254,7 +246,7 @@ export default function QueryPanel({ knowledgeBaseId, snapshotId, pages, onNavig
               <div className="chat-suggestions">
                 {suggestedPages.map(page => (
                   <button key={page.page_id} type="button" onClick={() => {
-                    setQuestion(`请简要介绍「${page.title}」，并列出参考文件名。`);
+                    setQuestion(`请简要介绍「${page.title}」，并引用相关 Wiki 页面。`);
                     composer.current?.focus();
                   }}>
                     {page.title} <ArrowUpRight size={15} aria-hidden="true" />
@@ -276,42 +268,6 @@ export default function QueryPanel({ knowledgeBaseId, snapshotId, pages, onNavig
                         <button type="button" disabled={result.snapshot_id !== snapshotId}
                           onClick={() => onNavigate(citation.page_id)}><BookOpen size={14} aria-hidden="true" />
                           {pages.find(page => page.page_id === citation.page_id)?.title ?? citation.page_id}</button>
-                        {((citation.claims?.length ?? 0) > 0 || (citation.evidence?.length ?? 0) > 0) && (
-                          <details className="chat-knowledge-citation">
-                            <summary>知识依据 · {citation.claims?.length ?? 0} 个观点 · {citation.evidence?.length ?? 0} 条证据</summary>
-                            {citation.claims?.map(claim => (
-                              <article className="chat-knowledge-claim" key={claim.claim_id}>
-                                <strong>观点 · {claim.claim_id}</strong>
-                                <p>{claim.statement}</p>
-                                <small>
-                                  {knowledgeStatusLabels[claim.status] ?? claim.status}
-                                  {' · '}{claim.scope_type}: {claim.scope_id}
-                                  {claim.evidence_integrity === 'incomplete' ? ' · 证据引用不完整' : ''}
-                                </small>
-                                {claim.evidence_refs.length > 0 && (
-                                  <small>证据关系：{claim.evidence_refs.map(ref =>
-                                    ref.evidence_id + '（' + ref.relation + '）').join('、')}</small>
-                                )}
-                              </article>
-                            ))}
-                            {citation.evidence?.map(evidence => (
-                              <article className="chat-knowledge-evidence" key={evidence.evidence_id}>
-                                <strong>证据 · {evidence.evidence_id}</strong>
-                                {evidence.excerpt && <blockquote>{evidence.excerpt}</blockquote>}
-                                <small>
-                                  {evidence.source_name ?? evidence.source_id}
-                                  {' · '}{evidence.evidence_type}
-                                  {' · Revision '}{evidence.revision_id}
-                                  {' · '}{knowledgeStatusLabels[evidence.status] ?? evidence.status}
-                                  {evidence.source_access_status && (
-                                    ' · Source ' + (knowledgeStatusLabels[evidence.source_access_status] ?? evidence.source_access_status)
-                                  )}
-                                  {' · '}{knowledgeStatusLabels[evidence.revision_status] ?? evidence.revision_status}
-                                </small>
-                              </article>
-                            ))}
-                          </details>
-                        )}
                       </li>
                     ))}
                   </ul>}

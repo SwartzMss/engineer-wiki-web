@@ -87,14 +87,8 @@ def test_search_endpoint_returns_results_from_reader_snapshot(tmp_path, monkeypa
                 "runtime.startup": {
                     "page_id": "runtime.startup",
                     "title": "系统启动时序",
-                    "page_type": "process",
                     "path": "wiki/processes/startup.md",
-                    "content_status": "accepted",
-                    "change_id": "change-001",
                     "markdown": "The startup sequence begins here.",
-                    "source_revisions": [
-                        {"source_id": "source-demo", "revision_id": "c" * 40}
-                    ],
                 }
             },
         },
@@ -102,7 +96,7 @@ def test_search_endpoint_returns_results_from_reader_snapshot(tmp_path, monkeypa
 
     response = TestClient(app).get(
         "/api/v1/knowledge-bases/demo/search",
-        params={"q": "startup", "source_id": "source-demo"},
+        params={"q": "startup"},
     )
 
     assert response.status_code == 200
@@ -110,7 +104,6 @@ def test_search_endpoint_returns_results_from_reader_snapshot(tmp_path, monkeypa
     assert body["snapshot_id"] == "snapshot-current"
     assert body["total"] == 1
     assert body["results"][0]["page_id"] == "runtime.startup"
-    assert body["results"][0]["source_ids"] == ["source-demo"]
     assert body["results"][0]["matched_fields"] == ["body"]
 
 
@@ -169,19 +162,13 @@ def _graph_snapshot():
             "runtime.startup": {
                 "page_id": "runtime.startup",
                 "title": "系统启动时序",
-                "page_type": "process",
                 "path": "wiki/processes/startup.md",
-                "content_status": "accepted",
-                "change_id": "change-001",
                 "markdown": "[电源管理](../power/power.md#startup)",
             },
             "runtime.power": {
                 "page_id": "runtime.power",
                 "title": "电源管理",
-                "page_type": "module",
                 "path": "wiki/power/power.md",
-                "content_status": "accepted",
-                "change_id": "change-001",
                 "markdown": "[启动流程](../processes/startup.md)",
             },
         },
@@ -215,8 +202,6 @@ def test_graph_endpoint_returns_reader_snapshot_relationships(tmp_path, monkeypa
     assert response.status_code == 200
     body = response.json()
     assert body["snapshot_id"] == "snapshot-current"
-    assert body["knowledge_graph"]["status"] == "not_present"
-    assert body["knowledge_graph"]["nodes"] == []
     assert [node["page_id"] for node in body["nodes"]] == [
         "runtime.power",
         "runtime.startup",
@@ -425,136 +410,3 @@ def test_query_worker_heartbeat_controls_query_availability(tmp_path, monkeypatc
 
 
 
-def test_search_endpoint_returns_structured_knowledge_matches(tmp_path, monkeypatch):
-    import engineer_wiki_web.main as main_module
-
-    _write_search_config(tmp_path, monkeypatch)
-    monkeypatch.setattr(
-        main_module,
-        "load_snapshot_data",
-        lambda knowledge_base, workspace_root: {
-            "knowledge_base_id": "demo",
-            "snapshot_id": "snapshot-with-knowledge",
-            "page_details": {
-                "telemetry": {
-                    "page_id": "telemetry",
-                    "title": "指标采集",
-                    "page_type": "module",
-                    "path": "wiki/modules/telemetry.md",
-                    "content_status": "accepted",
-                    "change_id": "change-001",
-                    "markdown": "正文没有提到队列机制。",
-                    "source_revisions": [
-                        {"source_id": "source-collector", "revision_id": "a" * 40}
-                    ],
-                    "knowledge": {
-                        "claims": [
-                            {
-                                "claim_id": "claim.telemetry.queue",
-                                "statement": "指标通过异步队列上报。",
-                                "scope_type": "page",
-                                "scope_id": "telemetry",
-                                "status": "verified",
-                                "evidence_integrity": "complete",
-                                "evidence_refs": [
-                                    {"evidence_id": "ev.queue", "relation": "supports"}
-                                ],
-                            }
-                        ],
-                        "evidence": [
-                            {
-                                "evidence_id": "ev.queue",
-                                "source_id": "source-collector",
-                                "source_name": "Telemetry Collector",
-                                "revision_id": "a" * 40,
-                                "revision_status": "selected",
-                                "evidence_type": "implementation",
-                                "status": "valid",
-                                "excerpt": "queue.push(metric)",
-                            }
-                        ],
-                    },
-                }
-            },
-        },
-    )
-
-    response = TestClient(app).get(
-        "/api/v1/knowledge-bases/demo/search",
-        params={"q": "异步队列", "snapshot_id": "snapshot-with-knowledge"},
-    )
-
-    assert response.status_code == 200
-    body = response.json()
-    assert body["total"] == 1
-    result = body["results"][0]
-    assert result["matched_fields"] == ["claim"]
-    assert result["knowledge_matches"]["claims"][0]["claim_id"] == "claim.telemetry.queue"
-    assert result["knowledge_matches"]["evidence"] == []
-
-
-
-def test_graph_endpoint_returns_structured_claim_evidence_and_source_nodes(tmp_path, monkeypatch):
-    import engineer_wiki_web.main as main_module
-
-    _write_search_config(tmp_path, monkeypatch)
-    snapshot = _graph_snapshot()
-    page = snapshot["page_details"]["runtime.startup"]
-    revision_id = "b" * 40
-    page["knowledge"] = {
-        "claims": [{
-            "claim_id": "claim.startup.order",
-            "statement": "先初始化配置，再启动服务。",
-            "scope_type": "process",
-            "scope_id": "startup",
-            "status": "verified",
-            "evidence_integrity": "complete",
-            "evidence_refs": [{"evidence_id": "ev.startup", "relation": "supports"}],
-        }],
-        "evidence": [{
-            "evidence_id": "ev.startup",
-            "source_id": "source.repo",
-            "source_name": "工程源码",
-            "revision_id": revision_id,
-            "revision_status": "selected",
-            "evidence_type": "implementation",
-            "status": "valid",
-            "excerpt": "initialize_config(); start_service();",
-            "locator": {"type": "git.line_range", "value": {"path": "src/startup.cpp"}},
-        }],
-        "sources": [{
-            "source_id": "source.repo",
-            "name": "工程源码",
-            "adapter": "git",
-            "access_status": "accessible",
-        }],
-        "source_revisions": [{"source_id": "source.repo", "revision_id": revision_id}],
-    }
-    snapshot["knowledge_summary"] = {
-        "status": "complete",
-        "source_count": 1,
-        "claim_count": 1,
-        "evidence_count": 1,
-        "mapped_page_count": 1,
-        "warning_count": 0,
-    }
-    snapshot["knowledge_warnings"] = []
-    monkeypatch.setattr(main_module, "load_snapshot_data", lambda knowledge_base, workspace_root: snapshot)
-
-    response = TestClient(app).get(
-        "/api/v1/knowledge-bases/demo/graph",
-        params={"snapshot_id": "snapshot-current"},
-    )
-
-    assert response.status_code == 200
-    body = response.json()
-    graph = body["knowledge_graph"]
-    assert graph["status"] == "complete"
-    assert {node["node_type"] for node in graph["nodes"]} == {
-        "claim", "evidence", "revision", "source",
-    }
-    assert {edge["relation_type"] for edge in graph["edges"]} >= {
-        "has_claim", "has_evidence", "supports", "from_revision",
-        "belongs_to_source", "references_source", "references_revision",
-    }
-    assert "locator" not in str(graph)

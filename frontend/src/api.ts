@@ -67,9 +67,6 @@ export interface SearchRequest {
   snapshotId: string;
   limit?: number;
   offset?: number;
-  pageType?: string;
-  contentStatus?: 'accepted' | 'stale' | 'unreviewed';
-  sourceId?: string;
 }
 
 export async function fetchWikiSearch(
@@ -83,9 +80,6 @@ export async function fetchWikiSearch(
     limit: String(request.limit ?? 20),
     offset: String(request.offset ?? 0),
   });
-  if (request.pageType) params.set('page_type', request.pageType);
-  if (request.contentStatus) params.set('content_status', request.contentStatus);
-  if (request.sourceId) params.set('source_id', request.sourceId);
 
   const response = await fetch(
     '/api/v1/knowledge-bases/' + encodeURIComponent(knowledgeBaseId) + '/search?' + params.toString(),
@@ -118,38 +112,8 @@ export async function fetchWikiGraph(
 }
 
 
-export interface QueryClaimCitation {
-  claim_id: string;
-  statement: string;
-  scope_type: string;
-  scope_id: string;
-  status: string;
-  evidence_integrity: string;
-  evidence_refs: Array<{ evidence_id: string; relation: 'supports' | 'contradicts' | 'qualifies' }>;
-  reasoning?: string | null;
-  limitations?: string | null;
-  assumptions: string[];
-}
-
-export interface QueryEvidenceCitation {
-  evidence_id: string;
-  evidence_type: string;
-  status: string;
-  source_id: string;
-  source_name?: string | null;
-  source_access_status?: string | null;
-  revision_id: string;
-  revision_status: string;
-  excerpt?: string | null;
-  checked_at?: string | null;
-}
-
 export interface QueryCitation {
   page_id: string;
-  claim_ids?: string[];
-  evidence_ids?: string[];
-  claims?: QueryClaimCitation[];
-  evidence?: QueryEvidenceCitation[];
 }
 
 export interface QueryRun {

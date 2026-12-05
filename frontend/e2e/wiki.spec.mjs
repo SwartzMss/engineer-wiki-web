@@ -2,12 +2,8 @@ import { test, expect } from '@playwright/test';
 
 const kb = 'demo';
 const original = 'a'.repeat(64);
-const summary = (id, title, path) => ({
-  page_id: id, title, path, page_type: 'document', content_status: 'accepted',
-  change_id: '', source_count: 0,
-});
-const overview = summary('overview', '演示总览', 'index.md');
-const core = { ...summary('core', '核心模块', 'modules/core.md'), page_type: 'module' };
+const overview = { page_id: 'overview', title: '演示总览', path: 'index.md' };
+const core = { page_id: 'core', title: '核心模块', path: 'modules/core.md' };
 const pages = [overview, core];
 
 async function fixture(page) {
@@ -16,8 +12,10 @@ async function fixture(page) {
     const turns = state.runs.filter(run => run.request.input.chat_id === chat.chat_id);
     const last = turns.at(-1);
     const active = !!last && ['queued', 'running', 'cancel_requested'].includes(last.execution_status);
-    return { ...chat, active, can_continue: !last || last.execution_status === 'completed',
-      runner_available: true, after_turn: after, turn_count: turns.length, turns: turns.slice(after) };
+    return {
+      ...chat, active, can_continue: !last || last.execution_status === 'completed',
+      runner_available: true, after_turn: after, turn_count: turns.length, turns: turns.slice(after),
+    };
   };
   await page.route('**/api/v1/**', async route => {
     const url = new URL(route.request().url());
@@ -27,105 +25,48 @@ async function fixture(page) {
     const base = '/api/v1/knowledge-bases/demo';
     if (path === '/api/v1/knowledge-bases') return send({
       config_status: 'loaded', config_file: 'config.yaml', errors: [],
-      knowledge_bases: [{ knowledge_base_id: kb, display_name: '演示知识库', path: 'examples/wiki',
-        validation: { status: 'ready', checks: [], error_count: 0, warning_count: 0 } }],
+      knowledge_bases: [{
+        knowledge_base_id: kb, display_name: '演示知识库', path: 'examples/wiki',
+        validation: { status: 'ready', checks: [], error_count: 0, warning_count: 0 },
+      }],
     });
     if (path === base + '/snapshot') return send({
       knowledge_base_id: kb, display_name: '演示知识库', snapshot_id: state.snapshot,
       page_count: 2, hidden_page_count: 0, warning_count: 0, pages, warnings: [],
     });
     if (path.startsWith(base + '/pages/')) {
-      const item = pages.find(p => path.endsWith('/' + p.page_id));
-      return send({ ...item, knowledge_base_id: kb, snapshot_id: state.snapshot, source_revisions: [],
-        markdown: item === overview ? '这里是演示入口。[阅读核心模块](modules/core.md)' : '启动流程：初始化后开始处理任务。' });
+      const item = pages.find(candidate => path.endsWith('/' + candidate.page_id));
+      return send({
+        ...item, knowledge_base_id: kb, snapshot_id: state.snapshot,
+        markdown: item === overview
+          ? '# 演示总览\n\n这里是演示入口。[阅读核心模块](modules/core.md)'
+          : '# 核心模块\n\n启动流程：初始化后开始处理任务。',
+      });
     }
     if (path === base + '/search') return send({
       knowledge_base_id: kb, snapshot_id: state.snapshot, query: url.searchParams.get('q'),
       total: 1, limit: 20, offset: 0, results: [{
         ...core,
-        snippet: '启动流程由初始化阶段驱动',
-        matched_fields: ['claim', 'evidence'],
-        source_ids: ['source-core'],
-        knowledge_matches: {
-          claims: [{
-            claim_id: 'claim.core.startup',
-            statement: '启动流程由初始化阶段驱动',
-            status: 'verified',
-            evidence_integrity: 'complete',
-            matched_fields: ['statement'],
-            matched_text: '启动流程由初始化阶段驱动',
-          }],
-          evidence: [{
-            evidence_id: 'ev.core.startup',
-            source_id: 'source-core',
-            source_name: 'Core Source',
-            evidence_type: 'implementation',
-            status: 'valid',
-            revision_status: 'selected',
-            matched_fields: ['excerpt'],
-            matched_text: 'startup.initialize()',
-          }],
-        },
+        snippet: '启动流程：初始化后开始处理任务。',
+        matched_fields: ['body'],
       }],
     });
     if (path === base + '/graph') return send({
       knowledge_base_id: kb, snapshot_id: state.snapshot, nodes: pages,
-      edges: [{ source_page_id: 'overview', target_page_id: 'core', link_text: '核心模块', target_path: 'modules/core.md', anchor: null }],
+      edges: [{
+        source_page_id: 'overview', target_page_id: 'core',
+        link_text: '阅读核心模块', target_path: 'modules/core.md', anchor: null,
+      }],
       warnings: [], truncated: false,
-      knowledge_graph: {
-        status: 'complete',
-        summary: {
-          source_count: 1, claim_count: 1, evidence_count: 1, mapped_page_count: 1,
-          warning_count: 0, visible_page_count: 1, visible_claim_count: 1,
-          visible_evidence_count: 1, visible_revision_count: 1, visible_source_count: 1,
-          relation_count: 6,
-        },
-        nodes: [
-          {
-            id: 'claim:claim.core.startup', node_type: 'claim',
-            label: '启动流程由初始化阶段驱动', subtitle: 'claim.core.startup',
-            status: 'verified', claim_id: 'claim.core.startup',
-            statement: '启动流程由初始化阶段驱动', scope_type: 'process', scope_id: 'startup',
-            evidence_integrity: 'complete', reasoning: '初始化完成后再进入服务启动。',
-          },
-          {
-            id: 'evidence:ev.core.startup', node_type: 'evidence',
-            label: 'startup.initialize()', subtitle: 'implementation · ev.core.startup',
-            status: 'valid', evidence_id: 'ev.core.startup',
-            evidence_type: 'implementation', source_id: 'source-core', source_name: 'Core Source',
-            revision_id: 'abc123', revision_status: 'selected',
-            excerpt: 'startup.initialize() precedes service.start().',
-          },
-          {
-            id: 'revision:source-core:abc123', node_type: 'revision',
-            label: 'abc123', subtitle: 'source-core · selected',
-            status: 'selected', source_id: 'source-core', revision_id: 'abc123',
-            revision_status: 'selected',
-          },
-          {
-            id: 'source:source-core', node_type: 'source',
-            label: 'Core Source', subtitle: 'source-core',
-            status: 'accessible', source_id: 'source-core', adapter: 'git',
-            access_status: 'accessible',
-          },
-        ],
-        edges: [
-          { id: '1', source_id: 'page:core', target_id: 'claim:claim.core.startup', relation_type: 'has_claim', label: '包含观点' },
-          { id: '2', source_id: 'page:core', target_id: 'evidence:ev.core.startup', relation_type: 'has_evidence', label: '关联证据' },
-          { id: '3', source_id: 'claim:claim.core.startup', target_id: 'evidence:ev.core.startup', relation_type: 'supports', label: '支持' },
-          { id: '4', source_id: 'evidence:ev.core.startup', target_id: 'revision:source-core:abc123', relation_type: 'from_revision', label: '来自版本' },
-          { id: '5', source_id: 'page:core', target_id: 'revision:source-core:abc123', relation_type: 'references_revision', label: '引用版本' },
-          { id: '6', source_id: 'revision:source-core:abc123', target_id: 'source:source-core', relation_type: 'belongs_to_source', label: '属于来源' },
-          { id: '7', source_id: 'page:core', target_id: 'source:source-core', relation_type: 'references_source', label: '引用来源' },
-        ],
-        warnings: [], truncated: false,
-      },
     });
     if (path === base + '/chat-status') return send({ runner_available: state.online });
     if (path === base + '/chats') {
       if (method === 'GET') return send({ chats: state.chats });
-      const chat = { chat_id: 'chat-' + (state.chats.length + 1), knowledge_base_id: kb,
-        snapshot_id: route.request().postDataJSON().snapshot_id, created_at: '2026-01-01T00:00:00Z', title: '' };
+      const chat = {
+        chat_id: 'chat-' + (state.chats.length + 1), knowledge_base_id: kb,
+        snapshot_id: route.request().postDataJSON().snapshot_id,
+        created_at: '2026-01-01T00:00:00Z', title: '',
+      };
       state.chats.unshift(chat);
       return send(session(chat));
     }
@@ -139,9 +80,11 @@ async function fixture(page) {
       const request = route.request().postDataJSON();
       const chat = state.chats.find(item => item.chat_id === request.input.chat_id);
       const previous = state.runs.filter(run => run.request.input.chat_id === chat.chat_id);
-      const run = { run_id: 'run-' + (state.runs.length + 1), request, turn: previous.length + 1,
+      const run = {
+        run_id: 'run-' + (state.runs.length + 1), request, turn: previous.length + 1,
         preview: '', failure_message: null, execution_status: 'queued', stage: 'queued',
-        runner_available: true, outcome: null, query_result: null };
+        runner_available: true, outcome: null, query_result: null,
+      };
       state.runs.push(run);
       if (!chat.title) chat.title = request.input.question;
       return send(run);
@@ -163,40 +106,26 @@ async function openWorkspace(page) {
   await expect(page.getByRole('heading', { name: '对话', exact: true })).toBeHidden();
 }
 
-test('Workspace opens on the graph, with articles available from nodes and search', async ({ page }) => {
+test('Workspace opens on the page graph, with articles available from nodes and search', async ({ page }) => {
   await fixture(page);
   await openWorkspace(page);
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.locator('.reader-graph-node--page')).toHaveCount(2);
   await expect(page.getByText('2 个页面', { exact: false })).toBeVisible();
-  const claimNode = page.locator('.reader-graph-node--claim');
-  await expect(claimNode).toHaveCount(1);
-  await claimNode.click();
-  await expect(page.locator('.reader-graph-selection')).toContainText('claim.core.startup');
-  await expect(page.locator('.reader-graph-selection')).toContainText('启动流程由初始化阶段驱动');
-  const evidenceNode = page.locator('.reader-graph-node--evidence');
-  await evidenceNode.click();
-  await expect(page.locator('.reader-graph-selection')).toContainText('startup.initialize() precedes service.start().');
-  const graphTypeFilter = page.getByLabel('图谱页面类型筛选');
-  await graphTypeFilter.selectOption('module');
-  await expect(page.locator('.reader-graph-node--page')).toHaveCount(1);
-  await expect(page.getByText('1 个页面', { exact: false })).toBeVisible();
-  await graphTypeFilter.selectOption('');
-  await expect(page.locator('.reader-graph-node--page')).toHaveCount(2);
+  await expect(page.locator('.reader-graph-node--claim')).toHaveCount(0);
+  await expect(page.getByLabel('图谱页面类型筛选')).toHaveCount(0);
+
   await page.getByRole('button', { name: '打开页面：演示总览' }).click();
   await page.getByRole('link', { name: '阅读核心模块' }).click();
   await expect(page.locator('.reader-article h1')).toHaveText('核心模块');
   await expect(page.locator('.reader-graph-node--page.is-selected')).toHaveCount(1);
-  await expect(page.locator('.reader-graph-node--claim.is-neighbor')).toHaveCount(1);
   await page.reload();
   await expect(page.getByRole('dialog').locator('h1')).toHaveText('核心模块');
   await page.getByRole('button', { name: '关闭正文' }).click();
-  await expect(page.locator('.reader-graph-node--page.is-selected')).toHaveCount(1);
-  await page.getByLabel('搜索知识').fill('启动流程');
+  await page.getByLabel('搜索 Wiki').fill('启动流程');
   const searchResult = page.locator('.reader-search-result');
-  await expect(searchResult.locator('.reader-search-match')).toHaveText(['观点', '证据']);
-  await expect(searchResult).toContainText('Claim · claim.core.startup · 已验证');
-  await expect(searchResult).toContainText('Evidence · ev.core.startup · Core Source · 有效');
+  await expect(searchResult.locator('.reader-search-match')).toHaveText(['正文']);
+  await expect(searchResult).toContainText('启动流程：初始化后开始处理任务。');
   await searchResult.click();
   await expect(page.locator('.reader-article h1')).toHaveText('核心模块');
 });
@@ -212,8 +141,7 @@ test('Chat renders Markdown, retains history, cancels follow-up and rejects stal
   const input = page.getByLabel('问题', { exact: true });
   await input.fill('介绍模块');
   await page.goBack();
-  await expect(page.getByRole('link', { name: '知识图谱', exact: true })).toHaveAttribute('aria-current', 'page');
-  await expect(page.getByRole('button', { name: '打开页面：演示总览' })).toBeVisible();
+  await expect(page.getByRole('link', { name: '页面关系', exact: true })).toHaveAttribute('aria-current', 'page');
   await page.goForward();
   await expect(input).toHaveValue('介绍模块');
   await page.getByRole('button', { name: '发送', exact: true }).click();
@@ -222,33 +150,14 @@ test('Chat renders Markdown, retains history, cancels follow-up and rejects stal
   Object.assign(state.runs[0], {
     execution_status: 'completed', stage: 'completed', outcome: 'PASS',
     query_result: {
-      outcome: 'PASS', answer: '## 模块职责\n\n**初始化**', snapshot_id: original,
-      citations: [{
-        page_id: 'core',
-        claim_ids: ['claim.core.startup'],
-        evidence_ids: ['ev.core.startup'],
-        claims: [{
-          claim_id: 'claim.core.startup', statement: '启动流程由初始化阶段驱动',
-          scope_type: 'process', scope_id: 'startup', status: 'verified',
-          evidence_integrity: 'complete',
-          evidence_refs: [{ evidence_id: 'ev.core.startup', relation: 'supports' }],
-          assumptions: [],
-        }],
-        evidence: [{
-          evidence_id: 'ev.core.startup', evidence_type: 'implementation', status: 'valid',
-          source_id: 'source-core', source_name: 'Core Source', source_access_status: 'accessible',
-          revision_id: 'abc123', revision_status: 'selected',
-          excerpt: 'startup.initialize() precedes service.start().',
-        }],
-      }],
+      outcome: 'PASS',
+      answer: '## 模块职责\n\n**初始化**',
+      snapshot_id: original,
+      citations: [{ page_id: 'core' }],
     },
   });
   await expect(page.locator('.chat-markdown h2')).toHaveText('模块职责');
-  await expect(page.locator('.chat-knowledge-citation')).toContainText('claim.core.startup');
-  await expect(page.locator('.chat-knowledge-citation')).toContainText('ev.core.startup');
-  await expect(page.locator('.chat-knowledge-citation')).toContainText('Core Source');
-  await expect(page.locator('.chat-knowledge-citation')).toContainText('Source 可访问');
-  await expect(page.locator('.chat-knowledge-citation')).toContainText('startup.initialize() precedes service.start().');
+  await expect(page.locator('.reader-query-citations')).toContainText('核心模块');
   await page.locator('.reader-query-citations').getByRole('button', { name: '核心模块' }).click();
   await expect(page.locator('.reader-article h1')).toHaveText('核心模块');
   await page.getByRole('button', { name: '关闭正文' }).click();
@@ -260,6 +169,7 @@ test('Chat renders Markdown, retains history, cancels follow-up and rejects stal
   await expect.poll(() => state.reads.includes(1)).toBe(true);
   await expect(page.locator('.chat-markdown h2')).toHaveText('模块职责');
   await expect(input).toBeDisabled();
+
   state.snapshot = 'b'.repeat(64);
   await page.getByRole('button', { name: '重新验证快照' }).click();
   await expect(page.getByText('Wiki 快照已变化，历史回答仅供参考，请新建会话。')).toBeVisible();
