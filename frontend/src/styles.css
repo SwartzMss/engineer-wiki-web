@@ -243,6 +243,22 @@ button:disabled { cursor: not-allowed; opacity: .55; }
   display: flex; align-items: center; gap: .4rem; color: var(--accent); font-size: .84rem;
 }
 .chat-connected::before { content: ""; inline-size: .42rem; block-size: .42rem; border-radius: 50%; background: currentColor; }
+.chat-runtime-status { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .45rem .9rem; }
+.chat-runtime-status .chat-connected { margin: 0; }
+.chat-skill-status {
+  display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .55rem;
+  color: var(--muted); font-size: .8rem;
+}
+.chat-skill-status > span { color: #dce7ec; font-weight: 650; }
+.chat-skill-status button {
+  padding: .12rem .4rem; border: 1px solid var(--line); border-radius: .35rem;
+  background: var(--surface); color: var(--accent); font-size: .75rem;
+}
+.chat-skill-status button:hover:not(:disabled) { border-color: #5c756d; background: var(--raised); }
+.chat-skill-warning, .chat-skill-note {
+  margin: .35rem 0; color: var(--warning); font-size: .8rem; overflow-wrap: anywhere;
+}
+.chat-skill-note { color: var(--muted); }
 .chat-transcript {
   flex: 1; min-block-size: 0; display: flex; flex-direction: column; gap: 1.35rem; padding: 1.2rem .55rem 1.2rem 0;
   overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; overflow-wrap: anywhere;

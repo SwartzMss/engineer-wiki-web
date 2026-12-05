@@ -1,5 +1,20 @@
 # TRAE ACP 问答
 
+## Skill 发现与状态边界
+
+工作台提供 `GET /api/v1/skills`，检查当前操作系统用户的全局 TRAE Skill 文件：
+
+- TRAE CN：`~/.trae-cn/skills/<skill-name>/SKILL.md`（Windows 对应用户目录）。
+- TRAE：`~/.trae/skills/<skill-name>/SKILL.md`。
+
+检查目标为 `wiki-query` 和 `wiki-deepquery`。由于 ACP Worker 在每个 Chat 的隔离查询目录中运行，本检查只识别用户级 Skill，不扫描 Wiki 目录或其他项目目录中的项目级 Skill。
+
+检查会验证普通文件、UTF-8、YAML Frontmatter、Skill 名称和非空描述/正文，并返回内容 SHA-256 指纹。若两个全局目录安装了内容不同的同名 Skill，会报告冲突。不会输出用户绝对路径，也不会跟随符号链接。
+
+**状态边界：** `available` 仅表示发现了结构有效的 Skill 文件。TRAE ACP 没有在当前集成中提供可移植的 Skill 已加载/已调用查询接口，因此 API 固定返回 `agent_load_state: unknown`。前端也会明确提示这一点；不能把文件存在显示成“Agent 已加载”。
+
+此阶段只提供发现和状态展示，不自动安装、复制、更新或删除用户 Skill，也不改变现有 Query Prompt / ACP 执行行为。后续 Query Skill 接入会单独要求 Agent 明确调用 `wiki-query`，并补充执行层验收；DeepQuery 的 Raw 授权与 Revision 处理仍单独设计。
+
 Web 通过 ACP v1 与本地 TRAE Agent 通信，不需要模型 API、外部 JSON Adapter 或 engineer-llm-wiki Skill 仓库。Python SDK 固定为 agent-client-protocol 1.1.0。
 
 ## 启动

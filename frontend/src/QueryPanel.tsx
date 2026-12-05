@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUp, ArrowUpRight, BookOpen, ChevronDown, MessageCircle, Plus } from 'lucide-react';
-import { cancelQueryRun, createChat, createQueryRun, fetchChat, fetchChatAvailability, fetchChats } from './api';
-import type { ChatSession, ChatSummary, QueryOutcome, QueryRun } from './api';
+import { cancelQueryRun, createChat, createQueryRun, fetchChat, fetchChatAvailability, fetchChats, fetchSkillStatus } from './api';
+import type { ChatSession, ChatSummary, QueryOutcome, QueryRun, SkillDiscovery } from './api';
 import type { WikiPageSummary } from './types';
 import { applyRun, createChatRequestGate, mergeChatDelta, terminalPrefix } from './chat-state';
 import { SafeMarkdown } from './SafeMarkdown';
@@ -37,6 +37,9 @@ export default function QueryPanel({ knowledgeBaseId, snapshotId, pages, onNavig
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [availability, setAvailability] = useState<'checking' | 'online' | 'offline' | 'unknown'>('checking');
+  const [skillDiscovery, setSkillDiscovery] = useState<SkillDiscovery | null>(null);
+  const [skillLoading, setSkillLoading] = useState(true);
+  const [skillError, setSkillError] = useState<string | null>(null);
   const gate = useRef(createChatRequestGate()).current;
   const [pollError, setPollError] = useState<string | null>(null);
   const retry = useRef<{ question: string; chatId: string; key: string } | null>(null);
@@ -51,6 +54,38 @@ export default function QueryPanel({ knowledgeBaseId, snapshotId, pages, onNavig
   const composer = useRef<HTMLTextAreaElement>(null);
   const stickToBottom = useRef(true);
   const suggestedPages = pages.filter(page => page.path !== 'index.md').slice(0, 2);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    async function refreshSkills() {
+      setSkillLoading(true);
+      setSkillError(null);
+      try {
+        const result = await fetchSkillStatus(controller.signal);
+        if (!controller.signal.aborted) setSkillDiscovery(result);
+      } catch (err) {
+        if (!controller.signal.aborted) {
+          setSkillError(err instanceof Error ? err.message : '无法检查 TRAE Skills');
+        }
+      } finally {
+        if (!controller.signal.aborted) setSkillLoading(false);
+      }
+    }
+    void refreshSkills();
+    return () => controller.abort();
+  }, [knowledgeBaseId]);
+
+  async function recheckSkills() {
+    setSkillLoading(true);
+    setSkillError(null);
+    try {
+      setSkillDiscovery(await fetchSkillStatus());
+    } catch (err) {
+      setSkillError(err instanceof Error ? err.message : '无法检查 TRAE Skills');
+    } finally {
+      setSkillLoading(false);
+    }
+  }
 
   useEffect(() => {
     const controller = new AbortController();
@@ -241,7 +276,21 @@ export default function QueryPanel({ knowledgeBaseId, snapshotId, pages, onNavig
       <section className="reader-query-panel" aria-labelledby="chat-heading">
         <header className="workspace-panel-heading chat-heading">
           <h1 id="chat-heading">对话</h1>
-          {availability === 'online' && <p className="chat-connected">TRAE 已连接</p>}
+          <div className="chat-runtime-status">
+            {availability === 'online' && <p className="chat-connected">TRAE 已连接</p>}
+            <div className="chat-skill-status" title={skillDiscovery?.note ?? skillError ?? '正在检查本机用户级 Skill'}>
+              <span>Skills</span>
+              {skillLoading ? '检查中…' : skillError ? '检查失败' : skillDiscovery?.skills.map(skill =>
+                (skill.name === 'wiki-query' ? 'Query' : 'DeepQuery') + ' ' + (
+                  skill.status === 'available' ? '已发现' :
+                  skill.status === 'missing' ? '未安装' :
+                  skill.status === 'invalid' ? '无效' : '冲突'
+                )
+              ).join(' · ') ?? '状态未知'}
+              <button type="button" onClick={() => void recheckSkills()} disabled={skillLoading}
+                aria-label="重新检查 Skills" title="重新检查本机用户级 Skills">重新检查</button>
+            </div>
+          </div>
         </header>
         <div className="chat-transcript" ref={transcript} aria-live="polite" onScroll={event => {
           const { scrollTop, clientHeight, scrollHeight } = event.currentTarget;
@@ -327,6 +376,12 @@ export default function QueryPanel({ knowledgeBaseId, snapshotId, pages, onNavig
           {current?.active && <button type="button" onClick={() => void cancel()}
             disabled={pending || last?.execution_status === 'cancel_requested'}>停止生成</button>}
         </form>
+        {skillError && <p className="chat-skill-warning" role="status">
+          Skill 检测失败：{skillError}
+        </p>}
+        {skillDiscovery && <p className="chat-skill-note" role="note">
+          当前只验证 Skill 文件存在及格式，不代表 TRAE Agent 已加载或调用；查询仍按现有执行规则运行。
+        </p>}
         {pollError && <p role="alert">{pollError}，正在重新连接…</p>}
         {error && <p role="alert">{error}</p>}
       </section>

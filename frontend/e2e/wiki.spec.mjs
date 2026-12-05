@@ -23,6 +23,16 @@ async function fixture(page) {
     const method = route.request().method();
     const send = json => route.fulfill({ json });
     const base = '/api/v1/knowledge-bases/demo';
+    if (path === '/api/v1/skills') return send({
+      runtime: 'trae-acp', agent_load_state: 'unknown',
+      skills: [
+        { name: 'wiki-query', status: 'available', installed: true, scopes: ['trae-cn-global'],
+          fingerprint: 'a'.repeat(64), description: '只在 Wiki 中查询', message: '已发现' },
+        { name: 'wiki-deepquery', status: 'missing', installed: false, scopes: [],
+          fingerprint: null, description: null, message: '未安装' },
+      ],
+      note: '仅检查文件，不代表 Agent 已加载。',
+    });
     if (path === '/api/v1/knowledge-bases') return send({
       config_status: 'loaded', config_file: 'config.yaml', errors: [],
       knowledge_bases: [{
@@ -152,6 +162,9 @@ test('Chat renders Markdown, retains history, cancels follow-up and rejects stal
   await chatLink.click();
   await expect(chatLink).toHaveAttribute('aria-current', 'page');
   await expect(page.getByRole('heading', { name: '对话', exact: true })).toBeVisible();
+  await expect(page.locator('.chat-skill-status')).toContainText('Query 已发现');
+  await expect(page.locator('.chat-skill-status')).toContainText('DeepQuery 未安装');
+  await expect(page.locator('.chat-skill-note')).toContainText('不代表 TRAE Agent 已加载');
   await expect(page.getByRole('button', { name: '打开页面：演示总览' })).toBeHidden();
   const input = page.getByLabel('问题', { exact: true });
   await input.fill('介绍模块');

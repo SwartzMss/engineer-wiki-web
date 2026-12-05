@@ -17,6 +17,29 @@ export class ApiError extends Error {
   }
 }
 
+export interface SkillStatus {
+  name: 'wiki-query' | 'wiki-deepquery';
+  status: 'available' | 'missing' | 'invalid' | 'conflict';
+  installed: boolean;
+  scopes: string[];
+  fingerprint: string | null;
+  description: string | null;
+  message: string;
+}
+
+export interface SkillDiscovery {
+  runtime: 'trae-acp';
+  agent_load_state: 'unknown';
+  skills: SkillStatus[];
+  note: string;
+}
+
+export async function fetchSkillStatus(signal?: AbortSignal): Promise<SkillDiscovery> {
+  const response = await fetch('/api/v1/skills', { signal, cache: 'no-store' });
+  if (!response.ok) throw await readApiError(response);
+  return await response.json() as SkillDiscovery;
+}
+
 async function readApiError(response: Response): Promise<ApiError> {
   try {
     const body = await response.json() as {

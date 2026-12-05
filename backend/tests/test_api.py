@@ -18,6 +18,32 @@ def test_health_endpoint():
     assert response.json()["status"] == "ok"
 
 
+def test_skill_status_endpoint_reports_discovery_without_claiming_loaded(monkeypatch):
+    import engineer_wiki_web.main as main_module
+
+    expected = {
+        "runtime": "trae-acp",
+        "agent_load_state": "unknown",
+        "skills": [{
+            "name": "wiki-query",
+            "status": "available",
+            "installed": True,
+            "scopes": ["trae-cn-global"],
+            "fingerprint": "a" * 64,
+            "description": "只在 Wiki 中查询",
+            "message": "已发现有效 Skill 文件；Agent 是否已加载需在 ACP 执行时确认",
+        }],
+        "note": "仅检查文件。",
+    }
+    monkeypatch.setattr(main_module, "discover_skills", lambda: expected)
+
+    response = TestClient(app).get("/api/v1/skills")
+
+    assert response.status_code == 200
+    assert response.json() == expected
+    assert response.json()["agent_load_state"] == "unknown"
+
+
 def test_missing_config_does_not_crash(tmp_path, monkeypatch):
     _use_test_workspace(tmp_path, monkeypatch)
     client = TestClient(app)
