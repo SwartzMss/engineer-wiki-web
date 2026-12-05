@@ -272,6 +272,8 @@ def make_deepquery_prompt(
         'citations 为 [{"source_id":"...","revision":"...","path":"...","line_start":1,"line_end":3}] 数组。'
         "PASS 必须包含至少一个 Raw Source 引用；无法核实的内容标为 PARTIAL 或 BLOCKED。"
         "不要生成脚注或独立参考资料章节，页面来源与 Raw Source Locator 统一放在 citations。"
+        "若提供上轮上下文，必须先回答用户的新问题并结合上轮结论；上轮 Evidence 仅为历史记录，"
+        "不得将其冒充为本轮已验证引用。只有本轮 manifest 中存在且本轮重新核验的 Locator 才能进入 citations。"
         "\n\n本轮固定上下文：\n"
         + json.dumps({"wiki_snapshot_id": wiki_snapshot_id, "raw_manifest": manifest},
                      ensure_ascii=False, separators=(",", ":"))
