@@ -479,7 +479,7 @@ def test_deepquery_status_endpoint_reports_explicit_source_authorization(tmp_pat
 def test_deepquery_status_endpoint_rejects_unknown_knowledge_base(tmp_path, monkeypatch):
     _use_test_workspace(tmp_path, monkeypatch)
     (tmp_path / "config.yaml").write_text(
-        "schema_version: 1\\nworkspace_root: .\\nknowledge_bases: []\\n",
+        "schema_version: 1\nworkspace_root: .\nknowledge_bases: []\n",
         encoding="utf-8",
     )
 
