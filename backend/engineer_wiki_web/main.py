@@ -402,6 +402,11 @@ def create_run(request: RunCreateRequest | DeepQueryRunCreateRequest) -> dict:
             readiness = deepquery_status(knowledge_base, settings.workspace_root)
             if not readiness["ready"]:
                 raise RunStateConflict(readiness["message"], "DEEPQUERY_NOT_READY")
+            wiki_snapshot = load_snapshot_data(
+                knowledge_base, settings.workspace_root, use_cache=False
+            )
+            if request.input.snapshot_id != wiki_snapshot["snapshot_id"]:
+                raise RunStateConflict("Wiki 快照已变化，请刷新后重新提交 DeepQuery", "CHAT_SNAPSHOT_CHANGED")
         if request.operation == "query":
             run, created = store.create_run(
                 request,
