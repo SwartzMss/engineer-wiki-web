@@ -4,10 +4,10 @@
 
 | 功能 | 说明 |
 |---|---|
-| Reader | 浏览 Markdown 页面、Claims、Evidence 与来源版本 |
-| Search | 检索 Markdown、Claims 与 Evidence，支持类型、状态和来源筛选 |
-| 知识图谱 | 联合展示页面、Claim、Evidence、Revision、Source 及 Markdown 链接，支持关系追溯与节点详情 |
-| Chat | 通过 TRAE ACP 按需读取 Wiki；结构化 Wiki 支持 Claim / Evidence 引用、Source / Revision 追溯，多轮对话、历史和取消 |
+| Reader | 浏览 Markdown 页面，解析页面内相对链接 |
+| Search | 检索 Markdown 标题与正文 |
+| 知识图谱 | 展示 Markdown 页面及其显式链接关系 |
+| Chat | 通过 TRAE ACP 按需读取 Markdown，支持页面引用、多轮对话、历史和取消 |
 
 Web 只消费知识，不负责生成、修改或发布知识。不依赖 Git、Skill 仓库、独立模型 API 或 Registry。
 
@@ -101,7 +101,7 @@ Windows PowerShell：
 ## 运行边界与数据
 
 - 本地可信单用户工作台，默认仅监听 127.0.0.1，不提供多租户、认证或远程生产部署。
-- 管理员负责选择授权且可供消费的知识目录。Web 读取 Markdown 和 Wiki `_meta/` 中固定位置的结构化知识记录，但不执行知识发布审核、不访问原始来源，也不渲染本地图片。
+- 管理员负责选择授权且可供消费的 Markdown Wiki 目录。Web 不读取源码目录、Git 历史、Skill 或生产端管理数据；Raw Source、Revision、Locator 等溯源信息由生产端写入 Markdown 正文或脚注，Web 按普通文本展示，不声称重新验证原始来源。
 - Chat、回答和事件保存在 runtime/state/runs.sqlite3（schema v4）；搜索索引可重建。备份、恢复或升级前停止后端及 Worker。旧数据库升级要求见[架构说明](docs/architecture.md)。
 - 同一 Chat 绑定固定 Wiki 内容快照；刷新后快照变化应新建会话。
 

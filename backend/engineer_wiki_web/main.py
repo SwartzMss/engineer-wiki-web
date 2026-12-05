@@ -147,9 +147,6 @@ def search_pages(
     q: str = Query(...),
     limit: int = 20,
     offset: int = 0,
-    page_type: str | None = None,
-    content_status: str | None = None,
-    source_id: str | None = None,
     snapshot_id: str | None = None,
 ) -> dict:
     settings, knowledge_base = _load_reader_knowledge_base(knowledge_base_id)
@@ -173,9 +170,6 @@ def search_pages(
             query=q,
             limit=limit,
             offset=offset,
-            page_type=page_type,
-            content_status=content_status,
-            source_id=source_id,
         )
     except ReaderError as error:
         raise _reader_error(error) from error

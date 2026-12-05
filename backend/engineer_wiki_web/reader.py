@@ -1,12 +1,12 @@
-"""Read an explicitly configured Markdown directory without Git or Skill dependencies."""
+"""Read a configured Markdown Wiki directory without Git or Skill dependencies."""
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import os
 import re
 import stat
-import copy
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass
@@ -14,11 +14,15 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .models import KnowledgeBase
-from .knowledge import load_knowledge_metadata
-from .paths import is_mount_point, PathPolicyError, resolve_workspace_path, is_internal_wiki_name, is_wiki_management_path, validate_wiki_component
-import yaml
+from .paths import (
+    PathPolicyError,
+    is_internal_wiki_name,
+    is_mount_point,
+    is_wiki_management_path,
+    resolve_workspace_path,
+    validate_wiki_component,
+)
 
-from .config import _UniqueKeyLoader
 
 class ReaderError(ValueError):
     def __init__(self, message: str, code: str = "reader_unavailable"):
@@ -26,26 +30,11 @@ class ReaderError(ValueError):
         self.code = code
 
 
-def _parse_yaml(data: bytes, label: str) -> dict[str, Any]:
-    if len(data) > 1024 * 1024:
-        raise ReaderError(f"{label} frontmatter 超过允许大小")
-    try:
-        value = yaml.load(data.decode("utf-8"), Loader=_UniqueKeyLoader)
-    except (UnicodeError, yaml.YAMLError) as error:
-        raise ReaderError(f"{label} frontmatter 无效") from error
-    if not isinstance(value, dict):
-        raise ReaderError(f"{label} frontmatter 必须是 mapping")
-    return value
-
-
 MAX_PAGE_BYTES = 2 * 1024 * 1024
 MAX_TOTAL_BYTES = 64 * 1024 * 1024
 MAX_ENTRIES = 50_000
 MAX_PAGES = 10_000
-MAX_METADATA_RECORD_FILES = 10_000
-MAX_METADATA_FILE_BYTES = 1024 * 1024
-MAX_METADATA_TOTAL_BYTES = 32 * 1024 * 1024
-_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+_ID = re.compile(r"^page-[0-9a-f]{64}$")
 
 
 def _digest(data: bytes) -> str:
@@ -54,33 +43,32 @@ def _digest(data: bytes) -> str:
 
 def _is_link(info: os.stat_result) -> bool:
     return stat.S_ISLNK(info.st_mode) or bool(
-        getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+        getattr(info, "st_file_attributes", 0)
+        & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
     )
 
 
 def _signature(info: os.stat_result) -> tuple:
-    return (info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns,
-            getattr(info, "st_uid", None), getattr(info, "st_gid", None),
-            getattr(info, "st_file_attributes", None))
+    return (
+        info.st_dev, info.st_ino, info.st_mode, info.st_size,
+        info.st_mtime_ns, info.st_ctime_ns,
+        getattr(info, "st_uid", None), getattr(info, "st_gid", None),
+        getattr(info, "st_file_attributes", None),
+    )
 
 
 def _same_open_file(path_info: os.stat_result, handle_info: os.stat_result) -> bool:
-    # Windows may synthesize mode/attribute fields differently for path and
-    # descriptor stat calls. Compare identity and content metadata across
-    # interfaces; compare the complete signatures within each interface.
+    # Windows lstat() and fstat() can report different ctime values for the
+    # same file. Keep the identity, size and mtime comparison cross-interface.
     if os.name != "nt":
         return _signature(path_info) == _signature(handle_info)
     return (
-        stat.S_ISREG(path_info.st_mode) and stat.S_ISREG(handle_info.st_mode)
-        and not _is_link(path_info) and not _is_link(handle_info)
-        # On Windows, lstat() and fstat() can report different ctime_ns
-        # values for the same open file (for example, due to timestamp
-        # conversion). Keep ctime checks within each stat interface, but do
-        # not compare ctime across the path and file-descriptor interfaces.
-        and (path_info.st_dev, path_info.st_ino, path_info.st_size,
-             path_info.st_mtime_ns)
-        == (handle_info.st_dev, handle_info.st_ino, handle_info.st_size,
-            handle_info.st_mtime_ns)
+        stat.S_ISREG(path_info.st_mode)
+        and stat.S_ISREG(handle_info.st_mode)
+        and not _is_link(path_info)
+        and not _is_link(handle_info)
+        and (path_info.st_dev, path_info.st_ino, path_info.st_size, path_info.st_mtime_ns)
+        == (handle_info.st_dev, handle_info.st_ino, handle_info.st_size, handle_info.st_mtime_ns)
     )
 
 
@@ -99,8 +87,10 @@ def _safe_path(root: Path, path: Path) -> None:
 
 def _read_page(root: Path, path: Path, expected: os.stat_result) -> bytes:
     _safe_path(root, path)
-    # Do not open special files; O_NOFOLLOW also rejects a swapped leaf on POSIX.
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    flags = (
+        os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    )
     fd = os.open(path, flags)
     with os.fdopen(fd, "rb") as stream:
         before = os.fstat(stream.fileno())
@@ -112,63 +102,25 @@ def _read_page(root: Path, path: Path, expected: os.stat_result) -> bytes:
         after = os.fstat(stream.fileno())
     _safe_path(root, path)
     current = path.lstat()
-    if (len(raw) > MAX_PAGE_BYTES or _signature(before) != _signature(after)
-            or _signature(expected) != _signature(current)
-            or not _same_open_file(current, after)):
+    if (
+        len(raw) > MAX_PAGE_BYTES
+        or _signature(before) != _signature(after)
+        or _signature(expected) != _signature(current)
+        or not _same_open_file(current, after)
+    ):
         raise ValueError("文件读取期间发生变化或超过大小限制")
     return raw
 
 
-def _parse_page(raw: bytes, relative: str) -> dict[str, Any] | None:
-    text = raw.decode("utf-8-sig")
-    lines = text.splitlines(keepends=True)
-    meta: dict[str, Any] = {}
-    if lines and lines[0].strip() == "---":
-        end = next((i for i in range(1, len(lines)) if lines[i].strip() in {"---", "..."}), None)
-        if end is None:
-            raise ValueError("YAML frontmatter 未闭合")
-        metadata = "".join(lines[1:end]).encode("utf-8")
-        if metadata.strip():
-            meta = _parse_yaml(metadata, relative)
-        text = "".join(lines[end + 1:])
-
-    status = meta.get("content_status", "unreviewed")
-    if not isinstance(status, str):
-        raise ValueError("content_status 不是字符串")
-    if status in {"candidate", "superseded"}:
-        return None
-    if status not in {"accepted", "stale", "unreviewed"}:
-        raise ValueError("未知的 content_status")
-    page_id = meta.get("id")
-    if not isinstance(page_id, str) or not _ID.fullmatch(page_id):
-        page_id = "page-" + _digest(relative.encode("utf-8"))
-    title = meta.get("title")
-    if not isinstance(title, str) or not title.strip():
-        heading = re.search(r"(?m)^#[ \t]+(.+)$", text)
-        title = heading.group(1).strip() if heading else Path(relative).stem
-    page_type = meta.get("type")
-    page_type_explicit = isinstance(page_type, str) and bool(page_type.strip())
-    if not page_type_explicit:
-        page_type = "document"
-    change_id = meta.get("change_id")
-    revisions = []
-    if isinstance(meta.get("source_revisions"), list):
-        for item in meta["source_revisions"]:
-            if isinstance(item, dict) and all(isinstance(item.get(k), str) and item[k] for k in ("source_id", "revision_id")):
-                pair = {k: item[k] for k in ("source_id", "revision_id")}
-                if pair not in revisions:
-                    revisions.append(pair)
+def _parse_page(raw: bytes, relative: str) -> dict[str, Any]:
+    markdown = raw.decode("utf-8-sig")
+    heading = re.search(r"(?m)^#[ \t]+(.+)$", markdown)
+    title = heading.group(1).strip() if heading else Path(relative).stem
     return {
-        "page_id": page_id,
-        "title": title.strip(),
-        "page_type": page_type.strip(),
-        "_page_type_explicit": page_type_explicit,
+        "page_id": "page-" + _digest(relative.encode("utf-8")),
+        "title": title or Path(relative).stem,
         "path": relative,
-        "content_status": status,
-        "change_id": change_id if isinstance(change_id, str) else "",
-        "markdown": text,
-        "source_revisions": revisions,
-        "source_count": len({r["source_id"] for r in revisions}),
+        "markdown": markdown,
     }
 
 
@@ -218,15 +170,15 @@ class _PageCache:
 _PAGE_CACHE = _PageCache()
 
 
-def _load_page(root: Path, path: Path, relative: str, info: os.stat_result,
-               cache_namespace: tuple, *, use_cache: bool, refresh: bool) -> tuple[_CachedPage, bool]:
+def _load_page(
+    root: Path, path: Path, relative: str, info: os.stat_result,
+    cache_namespace: tuple, *, use_cache: bool, refresh: bool,
+) -> tuple[_CachedPage, bool]:
     key = (*cache_namespace, relative)
     signature = _signature(info)
     if use_cache and not refresh:
         cached = _PAGE_CACHE.get(key, signature)
         if cached is not None:
-            # A cached file must still be inside the current directory and readable.
-            # Do not return old bytes after a rename, link swap or permission change.
             _safe_path(root, path)
             if _signature(path.lstat()) != signature or not os.access(path, os.R_OK):
                 raise ValueError("文件已变化或不可读")
@@ -235,9 +187,7 @@ def _load_page(root: Path, path: Path, relative: str, info: os.stat_result,
     digest = _digest(raw)
     try:
         page = _parse_page(raw, relative)
-    except (ReaderError, ValueError, UnicodeError, RecursionError):
-        # Invalid content still contributes to the snapshot digest and byte limit.
-        # Re-parse on the next scan instead of caching a failed read.
+    except (UnicodeError, ValueError, RecursionError):
         return _CachedPage(signature, len(raw), digest, None), False
     item = _CachedPage(signature, len(raw), digest, page)
     if use_cache:
@@ -245,59 +195,23 @@ def _load_page(root: Path, path: Path, relative: str, info: os.stat_result,
     return item, True
 
 
-def _read_metadata_file(root: Path, relative: str, remaining_bytes: int) -> bytes | None:
-    parts = relative.split("/")
-    if not parts or any(part in {"", ".", ".."} for part in parts):
-        raise ValueError("元数据路径无效")
-    path = root.joinpath(*parts)
-    try:
-        info = path.lstat()
-    except FileNotFoundError:
-        return None
-    if _is_link(info) or is_mount_point(path) or not stat.S_ISREG(info.st_mode):
-        raise ValueError("元数据不是安全的普通文件")
-    if info.st_size > MAX_METADATA_FILE_BYTES or info.st_size > remaining_bytes:
-        raise ValueError("元数据文件超过单文件或总大小限制")
-    return _read_page(root, path, info)
-
-
-def _list_metadata_files(root: Path, relative: str) -> list[str]:
-    parts = relative.split("/")
-    if not parts or any(part in {"", ".", ".."} for part in parts):
-        raise ValueError("元数据目录路径无效")
-    directory = root.joinpath(*parts)
-    try:
-        info = directory.lstat()
-    except FileNotFoundError:
-        return []
-    if _is_link(info) or is_mount_point(directory) or not stat.S_ISDIR(info.st_mode):
-        raise ValueError("元数据记录目录不是安全的普通目录")
-    _safe_path(root, directory)
-    with os.scandir(directory) as entries:
-        children = sorted(entries, key=lambda item: item.name)
-    if len(children) > MAX_METADATA_RECORD_FILES:
-        raise ValueError("元数据记录目录条目超过安全上限")
-    result = []
-    for entry in children:
-        path = Path(entry.path)
-        child_info = path.lstat()
-        if _is_link(child_info) or is_mount_point(path):
-            raise ValueError("元数据目录包含链接或挂载点")
-        if stat.S_ISDIR(child_info.st_mode):
-            raise ValueError("元数据记录目录不允许嵌套目录")
-        if stat.S_ISREG(child_info.st_mode) and path.suffix.lower() in {".yaml", ".yml"}:
-            result.append(f"{relative}/{entry.name}")
-    return result
-
-
-def load_snapshot_data(knowledge_base: KnowledgeBase, workspace_root: Path, *, checkpoint: Callable[[], None] | None = None, use_cache: bool = True, refresh: bool = False) -> dict[str, Any]:
+def load_snapshot_data(
+    knowledge_base: KnowledgeBase,
+    workspace_root: Path,
+    *,
+    checkpoint: Callable[[], None] | None = None,
+    use_cache: bool = True,
+    refresh: bool = False,
+) -> dict[str, Any]:
     try:
         root = resolve_workspace_path(workspace_root, knowledge_base.path)
         if not root.is_dir():
             raise ValueError("Wiki 路径不是目录")
         root_info = root.stat()
-        cache_namespace = (str(workspace_root.resolve()), str(root), root_info.st_dev, root_info.st_ino,
-                           knowledge_base.knowledge_base_id, knowledge_base.path)
+        cache_namespace = (
+            str(workspace_root.resolve()), str(root), root_info.st_dev, root_info.st_ino,
+            knowledge_base.knowledge_base_id, knowledge_base.path,
+        )
     except (PathPolicyError, OSError, ValueError) as error:
         raise ReaderError(f"Wiki 目录不可用：{error}", "workspace_unavailable") from error
 
@@ -319,11 +233,12 @@ def load_snapshot_data(knowledge_base: KnowledgeBase, workspace_root: Path, *, c
                     if visited > MAX_ENTRIES:
                         raise ReaderError("Wiki 目录条目超过安全上限")
                     children.append(entry)
-            children.sort(key=lambda e: e.name)
+            children.sort(key=lambda entry: entry.name)
         except ReaderError:
             raise
         except (OSError, ValueError) as error:
             raise ReaderError("无法完整枚举 Wiki 目录", "workspace_unavailable") from error
+
         for entry in children:
             if checkpoint is not None:
                 checkpoint()
@@ -335,13 +250,14 @@ def load_snapshot_data(knowledge_base: KnowledgeBase, workspace_root: Path, *, c
             try:
                 validate_wiki_component(entry.name)
             except PathPolicyError:
-                warnings.append({"message": "已跳过不安全或不可移植的 Wiki 路径：" + relative.encode("utf-8", errors="backslashreplace").decode("utf-8")})
+                warnings.append({
+                    "message": "已跳过不安全或不可移植的 Wiki 路径："
+                    + relative.encode("utf-8", errors="backslashreplace").decode("utf-8")
+                })
                 if is_markdown:
                     hidden += 1
                 continue
             try:
-                # DirEntry.stat on Windows 3.11 reports zero st_ino/st_dev.
-                # Use lstat for the same identity data as later path checks.
                 info = path.lstat()
                 if _is_link(info) or is_mount_point(path):
                     warnings.append({"message": f"已跳过链接或挂载点：{relative}"})
@@ -358,63 +274,43 @@ def load_snapshot_data(knowledge_base: KnowledgeBase, workspace_root: Path, *, c
                     raise ReaderError("Wiki Markdown 文件数量超过安全上限")
                 if not stat.S_ISREG(info.st_mode):
                     raise ValueError("不是普通文件")
-                item, valid = _load_page(root, path, relative, info, cache_namespace, use_cache=use_cache, refresh=refresh)
+                item, valid = _load_page(
+                    root, path, relative, info, cache_namespace,
+                    use_cache=use_cache, refresh=refresh,
+                )
                 total += item.size
                 if total > MAX_TOTAL_BYTES:
                     raise ReaderError("Wiki Markdown 总大小超过 64 MiB 安全上限")
                 material.append((relative, item.digest))
-                if not valid:
-                    raise ValueError("Markdown 元数据无效")
-                # The cached object is private; callers can never mutate it.
+                if not valid or item.page is None:
+                    raise ValueError("Markdown 文件不是有效 UTF-8 文本")
                 page = copy.deepcopy(item.page)
-                if page is None:
-                    hidden += 1
-                    continue
                 if page["page_id"] in pages:
-                    raise ReaderError("Wiki 存在重复页面 ID")
+                    raise ReaderError("Wiki 页面 ID 重复")
                 pages[page["page_id"]] = page
             except ReaderError:
                 raise
             except (OSError, UnicodeError, ValueError, RecursionError) as error:
                 if is_markdown:
                     hidden += 1
-                # Do not expose raw parser diagnostics or absolute OS paths.
-                warnings.append({"message": f"无法安全读取或解析：{relative} ({type(error).__name__})"})
-    metadata_bytes_read = 0
+                warnings.append({
+                    "message": f"无法安全读取或解析：{relative} ({type(error).__name__})"
+                })
 
-    def read_metadata_file(relative: str) -> bytes | None:
-        nonlocal metadata_bytes_read
-        raw = _read_metadata_file(root, relative, MAX_METADATA_TOTAL_BYTES - metadata_bytes_read)
-        if raw is not None:
-            metadata_bytes_read += len(raw)
-        return raw
-
-    knowledge = load_knowledge_metadata(
-        pages,
-        read_file=read_metadata_file,
-        list_files=lambda directory: _list_metadata_files(root, directory),
-        wiki_root_relative=str(knowledge_base.path).replace("\\", "/").strip("/"),
-    )
-    for item in knowledge["warnings"]:
-        warnings.append({
-            "message": f"知识元数据 {item['path']}: {item['message']}",
-        })
-    for page in pages.values():
-        page.pop("_page_type_explicit", None)
-    ordered = sorted(pages.values(), key=lambda p: (p["path"] != "index.md", p["path"]))
-    warnings.sort(key=lambda w: w["message"])
+    ordered = sorted(pages.values(), key=lambda page: (page["path"] != "index.md", page["path"]))
+    warnings.sort(key=lambda warning: warning["message"])
     snapshot_id = _digest(json.dumps(
         [
             knowledge_base.knowledge_base_id,
             knowledge_base.path,
             sorted(material),
-            knowledge["fingerprint"],
             warnings,
             hidden,
         ],
-        ensure_ascii=False, separators=(",", ":"),
+        ensure_ascii=False,
+        separators=(",", ":"),
     ).encode("utf-8"))
-    summary_keys = ("page_id", "title", "page_type", "path", "content_status", "change_id", "source_count")
+    summary_keys = ("page_id", "title", "path")
     return {
         "knowledge_base_id": knowledge_base.knowledge_base_id,
         "display_name": knowledge_base.display_name,
@@ -422,8 +318,6 @@ def load_snapshot_data(knowledge_base: KnowledgeBase, workspace_root: Path, *, c
         "page_count": len(ordered),
         "hidden_page_count": hidden,
         "warning_count": len(warnings),
-        "knowledge_summary": knowledge["summary"],
-        "knowledge_warnings": knowledge["warnings"],
         "pages": [{key: page[key] for key in summary_keys} for page in ordered],
         "warnings": warnings,
         "page_details": {page["page_id"]: page for page in ordered},
@@ -431,7 +325,6 @@ def load_snapshot_data(knowledge_base: KnowledgeBase, workspace_root: Path, *, c
 
 
 def read_snapshot(knowledge_base: KnowledgeBase, workspace_root: Path) -> dict[str, Any]:
-    # Explicit snapshot reload verifies bytes even when timestamps were preserved.
     result = load_snapshot_data(knowledge_base, workspace_root, refresh=True)
     result.pop("page_details", None)
     return result
@@ -444,4 +337,8 @@ def read_page(knowledge_base: KnowledgeBase, workspace_root: Path, page_id: str)
     page = snapshot["page_details"].get(page_id)
     if page is None:
         raise ReaderError("页面不存在或不可见", "page_not_found")
-    return {"knowledge_base_id": snapshot["knowledge_base_id"], "snapshot_id": snapshot["snapshot_id"], **page}
+    return {
+        "knowledge_base_id": snapshot["knowledge_base_id"],
+        "snapshot_id": snapshot["snapshot_id"],
+        **page,
+    }
