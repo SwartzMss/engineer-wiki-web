@@ -597,3 +597,10 @@ button:disabled { cursor: not-allowed; opacity: .55; }
   .deepquery-evidence-integrity dl, .deepquery-snapshot-meta dl { grid-template-columns: 1fr; gap: .1rem; }
   .deepquery-evidence-integrity dd, .deepquery-snapshot-meta dd { margin-block-end: .35rem; }
 }
+
+
+.deepquery-timeline { padding-block-start: .55rem; border-block-start: 1px solid var(--line); color: var(--muted); font-size: .82rem; }
+.deepquery-timeline summary { cursor: pointer; }
+.deepquery-timeline ol { display: grid; gap: .35rem; padding-inline-start: 1.15rem; margin-block: .6rem 0; }
+.deepquery-timeline li { padding-inline-start: .15rem; overflow-wrap: anywhere; }
+.deepquery-timeline time { margin-inline-end: .55rem; color: #8ea09f; font-variant-numeric: tabular-nums; font-size: .74rem; }
