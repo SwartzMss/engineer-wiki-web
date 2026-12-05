@@ -290,7 +290,7 @@ export default function DeepQueryPanel({
             disabled={cancelling || run.execution_status === 'cancel_requested'}>
             <Square size={13} /> {cancelling ? '正在取消' : '取消调查'}
           </button>}
-          {!active && <button type="button" className="deepquery-new" onClick={() => setRun(null)}>
+          {!active && <button type="button" className="deepquery-new" onClick={() => { setRun(null); setEvents([]); }}>
             新建调查
           </button>}
         </header>
