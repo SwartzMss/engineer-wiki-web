@@ -76,7 +76,22 @@ knowledge_bases:
 - 取消、租约、进度事件和失败处理复用 Run Store 的控制面；DeepQuery Worker 心跳独立于 Query Worker。
 - 成功发布前清理临时快照和 ACP View；若无法确认 ACP 进程树停止，则保留目录并停止 Worker，避免误删仍在使用的文件。
 
-DeepQuery 结果目前校验 JSON 结构、Outcome 和 Locator 字段的基本形状；**尚未证明 source_id / revision / path / 行号确实对应本轮 Manifest 中的文件内容**。在后续 Evidence Contract 完成前，不能把模型返回的 Locator 标记为已验证证据。Web 目前只提供 API Run 创建能力，尚未开放 DeepQuery UI。
+DeepQuery 结果目前校验 JSON 结构、Outcome 和 Locator 字段的基本形状；**尚未证明 source_id / revision / path / 行号确实对应本轮 Manifest 中的文件内容**。在后续 Evidence Contract 完成前，不能把模型返回的 Locator 标记为已验证证据。Web 目前只提供 API Run 创建能力，尚未开放 DeepQuery UI。请求必须先获取当前 Wiki 快照 ID，再提交独立 DeepQuery Run：
+
+```json
+{
+  "contract_version": "1",
+  "idempotency_key": "deepquery-001",
+  "knowledge_base_id": "product",
+  "operation": "deepquery",
+  "input": {
+    "question": "分析启动流程中的竞态",
+    "snapshot_id": "<当前 Wiki snapshot_id>"
+  }
+}
+```
+
+DeepQuery 不接受 `chat_id`、客户端指定的 Raw Source 路径或命令；来源范围只能来自服务端 `config.yaml` 的 allowlist。
 
 Web 通过 ACP v1 与本地 TRAE Agent 通信，不需要模型 API、外部 JSON Adapter 或 engineer-llm-wiki Skill 仓库。Python SDK 固定为 agent-client-protocol 1.1.0。
 
