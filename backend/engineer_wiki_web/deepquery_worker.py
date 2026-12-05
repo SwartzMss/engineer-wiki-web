@@ -3,21 +3,20 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import json
 import logging
 import os
 import re
 import shutil
-import stat
-import hashlib
 import signal
+import stat
 import time
 import uuid
 from pathlib import Path, PurePosixPath
-from typing import Callable, Protocol
+from typing import Callable, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from typing import Literal
 
 from .acp_client import AcpFailure, HostStopUnconfirmed, QueryCancelled, parse_final_answer, run_turn
 from .acp_process import SessionPersistenceError
@@ -167,7 +166,7 @@ def verify_deepquery_citations(
             text = content.decode("utf-8-sig")
         except UnicodeDecodeError as error:
             raise ValueError(f"Raw Source 文件不是 UTF-8 文本，不能作为行级证据：{citation.path}") from error
-        if "\\x00" in text:
+        if "\x00" in text:
             raise ValueError(f"Raw Source 文件包含二进制 NUL，不能作为文本证据：{citation.path}")
         lines = text.splitlines()
         if (citation.line_start is None) != (citation.line_end is None):
