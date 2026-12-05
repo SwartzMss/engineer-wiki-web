@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from .models import KnowledgeBase
-from .paths import PathPolicyError, is_mount_point, resolve_raw_source_path
+from .paths import PathPolicyError, is_mount_point, reject_symlink_components, resolve_raw_source_path
 from .skill_discovery import discover_skills
 
 
@@ -24,6 +24,7 @@ def inspect_raw_sources(knowledge_base: KnowledgeBase, workspace_root: Path) -> 
         }
         try:
             path = resolve_raw_source_path(workspace, source.location)
+            reject_symlink_components(path)
             if is_mount_point(path):
                 raise PathPolicyError("Raw Source 不允许跨越挂载点")
             info = path.lstat()
