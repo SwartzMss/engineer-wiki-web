@@ -12,11 +12,13 @@ import {
 import {
   cancelDeepQueryRun,
   createDeepQueryRun,
+  fetchDeepQueryEvents,
   fetchDeepQueryRun,
   fetchDeepQueryStatus,
 } from './api';
 import type {
   DeepQueryCitation,
+  DeepQueryEvent,
   DeepQueryRun,
   DeepQueryStatus,
   QueryOutcome,
@@ -112,6 +114,7 @@ export default function DeepQueryPanel({
   const [statusError, setStatusError] = useState<string | null>(null);
   const [question, setQuestion] = useState('');
   const [run, setRun] = useState<DeepQueryRun | null>(null);
+  const [events, setEvents] = useState<DeepQueryEvent[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -135,6 +138,7 @@ export default function DeepQueryPanel({
   useEffect(() => {
     const controller = new AbortController();
     setRun(null);
+    setEvents([]);
     setQuestion('');
     void refreshStatus(controller.signal);
     return () => controller.abort();
@@ -156,6 +160,15 @@ export default function DeepQueryPanel({
             setPollError(err instanceof Error ? err.message : '暂时无法获取调查进度');
           }
         });
+      void fetchDeepQueryEvents(run.run_id, controller.signal)
+        .then(next => {
+          if (!controller.signal.aborted) setEvents(next);
+        })
+        .catch(err => {
+          if (!controller.signal.aborted) {
+            setPollError(err instanceof Error ? err.message : '暂时无法获取调查事件');
+          }
+        });
     }, 1200);
     return () => {
       controller.abort();
@@ -171,6 +184,7 @@ export default function DeepQueryPanel({
     setError(null);
     setPollError(null);
     setRun(null);
+    setEvents([]);
     try {
       const created = await createDeepQueryRun(
         knowledgeBaseId,
@@ -180,6 +194,7 @@ export default function DeepQueryPanel({
       );
       setRun(created);
       setQuestion('');
+      void fetchDeepQueryEvents(created.run_id).then(setEvents).catch(() => undefined);
     } catch (err) {
       setError(err instanceof Error ? err.message : '无法创建 DeepQuery 调查');
     } finally {
@@ -193,6 +208,7 @@ export default function DeepQueryPanel({
     setError(null);
     try {
       setRun(await cancelDeepQueryRun(run.run_id));
+      setEvents(await fetchDeepQueryEvents(run.run_id));
     } catch (err) {
       setError(err instanceof Error ? err.message : '取消调查失败');
     } finally {
@@ -203,6 +219,7 @@ export default function DeepQueryPanel({
   const active = !!run && !terminalStatuses.has(run.execution_status);
   const result = run?.query_result;
   const sources = status?.raw_sources ?? [];
+  const failureEvent = [...events].reverse().find(event => event.level === 'error');
 
   return (
     <section className="deepquery-panel" aria-labelledby="deepquery-heading">
@@ -284,8 +301,15 @@ export default function DeepQueryPanel({
           {run.runner_available === false && <small>Worker 暂未连接，任务已排队等待接管。</small>}
         </div>}
         {pollError && <p className="deepquery-error" role="alert">{pollError}</p>}
-        {run.execution_status === 'failed' && <p className="deepquery-error">调查未能完成。请检查 Worker 日志后重试。</p>}
+        {run.execution_status === 'failed' && <p className="deepquery-error">{failureEvent?.message ?? '调查未能完成。请检查 Worker 日志后重试。'}</p>}
         {run.execution_status === 'interrupted' && <p className="deepquery-warning">Worker 中断，本次结果未发布。</p>}
+        {events.length > 0 && <details className="deepquery-timeline">
+          <summary>执行轨迹 · {events.length} 个事件</summary>
+          <ol>{events.slice(-8).reverse().map(event => <li key={event.event_id}>
+            <time dateTime={event.created_at}>{new Date(event.created_at).toLocaleTimeString()}</time>
+            <span>{event.message}</span>
+          </li>)}</ol>
+        </details>}
         {result && <>
           <div className="deepquery-result-status" data-outcome={result.outcome}>
             <strong>{outcomeLabels[result.outcome]}</strong>
