@@ -22,6 +22,7 @@ from .paths import is_mount_point, resolve_workspace_path
 
 MAX_FILES_PER_SOURCE = 5000
 MAX_SOURCE_BYTES = 64 * 1024 * 1024
+MAX_TOTAL_SNAPSHOT_BYTES = 256 * 1024 * 1024
 MAX_GIT_ARCHIVE_BYTES = 128 * 1024 * 1024
 MAX_FILE_BYTES = 16 * 1024 * 1024
 GIT_TIMEOUT_SECONDS = 30
@@ -325,6 +326,7 @@ def materialize_raw_sources(
     target = _prepare_target(destination_root)
     source_root = target / "sources"
     manifest_sources = []
+    total_snapshot_bytes = 0
     try:
         source_root.mkdir(mode=0o700)
         for source in knowledge_base.raw_sources:
@@ -353,6 +355,9 @@ def materialize_raw_sources(
                 captured = _capture_filesystem(
                     source_path, source_destination, source.id, checkpoint
                 )
+            total_snapshot_bytes += captured["total_bytes"]
+            if total_snapshot_bytes > MAX_TOTAL_SNAPSHOT_BYTES:
+                raise RawSnapshotError("Raw Snapshot 总大小超过 256 MiB 安全上限")
             captured["location"] = source.location
             captured["requested_ref"] = source.ref
             manifest_sources.append(captured)
