@@ -26,7 +26,7 @@ def validate_workspace_locator(value: str) -> str:
 def validate_raw_source_locator(value: str) -> str:
     """Accept an explicit absolute Raw Source path or a workspace-relative path."""
     value = value.strip()
-    if not value or "\\x00" in value:
+    if not value or "\x00" in value:
         raise ValueError("Raw Source 必须填写非空路径")
     posix = PurePosixPath(value)
     windows = PureWindowsPath(value)
@@ -39,7 +39,7 @@ def validate_raw_source_locator(value: str) -> str:
         return value
     if windows.drive:
         raise ValueError("Raw Source 路径不能使用不完整的盘符路径")
-    if "\\\\" in value:
+    if "\\" in value:
         raise ValueError("Raw Source 相对路径必须使用正斜杠")
     parts = posix.parts
     if not parts or any(part in {"..", ""} for part in parts):
