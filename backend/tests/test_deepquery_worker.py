@@ -261,7 +261,7 @@ def test_evidence_contract_binds_citation_to_snapshot_file_hash_and_line_range(t
     ({"line_start": 1, "line_end": 201}, "超出文件范围|不能超过"),
 ])
 def test_evidence_contract_rejects_unbound_or_invalid_locators(tmp_path, mutation, match):
-    answer, manifest, raw_view, citation = _evidence_fixture(tmp_path)
+    _answer, manifest, raw_view, citation = _evidence_fixture(tmp_path)
     citation.update(mutation)
     candidate = DeepQueryAnswer.validate_answer({
         "outcome": "PASS", "answer": "启动入口位于 startup.c。", "citations": [citation],
@@ -272,7 +272,7 @@ def test_evidence_contract_rejects_unbound_or_invalid_locators(tmp_path, mutatio
 
 
 def test_evidence_contract_rejects_duplicate_citations(tmp_path):
-    answer, manifest, raw_view, citation = _evidence_fixture(tmp_path)
+    _answer, manifest, raw_view, citation = _evidence_fixture(tmp_path)
     duplicate = DeepQueryAnswer.validate_answer({
         "outcome": "PASS", "answer": "重复证据。", "citations": [citation, citation],
     })
@@ -304,7 +304,7 @@ def test_evidence_contract_rejects_non_utf8_file_for_line_citations(tmp_path):
 
 
 def test_evidence_contract_allows_verified_file_level_locator_without_line_numbers(tmp_path):
-    answer, manifest, raw_view, citation = _evidence_fixture(tmp_path)
+    _answer, manifest, raw_view, citation = _evidence_fixture(tmp_path)
     citation["line_start"] = None
     citation["line_end"] = None
     candidate = DeepQueryAnswer.validate_answer({
