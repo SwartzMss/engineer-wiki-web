@@ -345,7 +345,7 @@ def test_evidence_contract_rejects_view_file_changed_after_manifest_verification
     answer, manifest, raw_view, _ = _evidence_fixture(tmp_path)
     source_file = raw_view / "sources/source-code/startup.c"
     source_file.chmod(0o600)
-    source_file.write_text("tampered\n", encoding="utf-8")
+    source_file.write_text("int fail(void) {\n  return 0;\n}\n", encoding="utf-8")
 
     with pytest.raises(ValueError, match="摘要与 Manifest 不一致"):
         verify_deepquery_citations(answer, manifest, raw_view)
