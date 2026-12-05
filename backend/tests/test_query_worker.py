@@ -377,6 +377,7 @@ def test_trae_acp_host_stops_after_one_failed_json_repair(tmp_path, monkeypatch)
 
     monkeypatch.setattr(module.shutil, "which", lambda _: "traecli")
     monkeypatch.setattr(module, "run_turn", fake_run_turn)
+    monkeypatch.setattr(module, "discover_skills", _available_skill_discovery)
     host = TraeAcpHost()
 
     with pytest.raises(QueryFailure, match="一次格式修复后"):
