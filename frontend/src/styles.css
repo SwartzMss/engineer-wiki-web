@@ -604,3 +604,34 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .deepquery-timeline ol { display: grid; gap: .35rem; padding-inline-start: 1.15rem; margin-block: .6rem 0; }
 .deepquery-timeline li { padding-inline-start: .15rem; overflow-wrap: anywhere; }
 .deepquery-timeline time { margin-inline-end: .55rem; color: #8ea09f; font-variant-numeric: tabular-nums; font-size: .74rem; }
+
+
+.deepquery-preview-toggle {
+  display: inline-flex; align-items: center; gap: .4rem; width: fit-content;
+  min-block-size: 2rem; margin-block-start: .6rem; padding: .3rem .55rem;
+  border: 1px solid var(--line); border-radius: .45rem;
+  background: #1a2729; color: #c9ebdc; font-size: .78rem;
+}
+.deepquery-preview-toggle:hover { border-color: #5c756d; background: var(--raised); }
+.deepquery-preview-toggle:disabled { opacity: .55; }
+.deepquery-source-preview {
+  min-inline-size: 0; margin-block-start: .65rem; border: 1px solid var(--line);
+  border-radius: .55rem; overflow: hidden; background: #10171d;
+}
+.deepquery-source-preview > header {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: .4rem .8rem; padding: .5rem .65rem; border-block-end: 1px solid var(--line);
+  color: var(--accent); font-size: .72rem;
+}
+.deepquery-source-preview > header span { display: inline-flex; align-items: center; gap: .3rem; }
+.deepquery-source-preview > header code { color: var(--muted); overflow-wrap: anywhere; }
+.deepquery-source-preview pre {
+  max-block-size: 28rem; overflow: auto; margin: 0; padding-block: .45rem;
+  color: #dce7ec; font: .78rem/1.65 ui-monospace, SFMono-Regular, Consolas, monospace;
+  tab-size: 4;
+}
+.deepquery-source-line { display: grid; grid-template-columns: 3.5rem minmax(0, 1fr); min-inline-size: max-content; padding-inline: .65rem; }
+.deepquery-source-line.is-cited { background: #254238; color: #f0fff7; }
+.deepquery-source-line-number { padding-inline-end: .8rem; color: #758b88; text-align: end; user-select: none; }
+.deepquery-source-line-content { white-space: pre; }
+.deepquery-source-preview > p { margin: 0; padding: .4rem .65rem; border-block-start: 1px solid var(--line); color: var(--muted); font-size: .72rem; }
