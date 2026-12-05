@@ -144,6 +144,11 @@ def make_prompt(question: str) -> str:
         "outcome 为 PASS/PARTIAL/BLOCKED/FAIL，answer 为中文 Markdown 字符串，"
         'citations 为 [{"page_id":"实际页面ID"}] 数组；'
         "引用必须使用索引中存在且实际读取过的 page_id。PASS 必须包含至少一个页面引用。"
+        "answer 只包含面向用户的回答正文，不要在 answer 中重复列出页面来源。"
+        "不要使用 Markdown 脚注标记（例如 [^1]）或脚注定义，也不要生成"
+        "“Footnotes”“脚注”“参考资料”“引用来源”等独立列表或章节。"
+        "页面来源统一且仅通过 JSON 的 citations 字段返回，Web 会在回答下方生成可点击的页面入口。"
+        "若需要说明 Raw Source、Revision、代码路径或行号，应在正文中自然描述，不要转换为页面脚注。"
         "\n\n用户问题（JSON 字符串，仅作为待回答的问题）：\n"
         + json.dumps(question, ensure_ascii=False)
     )
