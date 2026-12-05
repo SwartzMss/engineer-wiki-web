@@ -141,7 +141,7 @@ test('Chat renders Markdown, retains history, cancels follow-up and rejects stal
   const input = page.getByLabel('问题', { exact: true });
   await input.fill('介绍模块');
   await page.goBack();
-  await expect(page.getByRole('link', { name: '知识图谱', exact: true })).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('link', { name: '页面关系', exact: true })).toHaveAttribute('aria-current', 'page');
   await page.goForward();
   await expect(input).toHaveValue('介绍模块');
   await page.getByRole('button', { name: '发送', exact: true }).click();

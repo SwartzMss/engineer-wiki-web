@@ -34,7 +34,7 @@ interface ReaderProps {
 type WorkspaceView = 'graph' | 'chat';
 
 const views = [
-  { id: 'graph', label: '知识图谱', icon: Network },
+  { id: 'graph', label: '页面关系', icon: Network },
   { id: 'chat', label: '对话', icon: MessageCircle },
 ] as const;
 
