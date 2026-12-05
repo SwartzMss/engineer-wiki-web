@@ -69,13 +69,12 @@ def test_git_source_accepts_git_directory_or_worktree_file(tmp_path):
 def test_raw_source_symlink_is_rejected(tmp_path):
     outside = tmp_path.parent / (tmp_path.name + "-outside")
     outside.mkdir()
-    (tmp_path / "linked").symlink_to(outside, target_is_directory=True)
-    kb = _kb({"id": "linked-docs", "adapter": "filesystem", "location": "linked"})
-
     try:
-        result = inspect_raw_sources(kb, tmp_path)
+        (tmp_path / "linked").symlink_to(outside, target_is_directory=True)
     except OSError:
         pytest.skip("当前测试环境不允许创建目录符号链接")
+    kb = _kb({"id": "linked-docs", "adapter": "filesystem", "location": "linked"})
+    result = inspect_raw_sources(kb, tmp_path)
 
     assert result[0]["status"] == "invalid"
     assert "符号链接" in result[0]["message"]
