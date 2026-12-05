@@ -58,7 +58,9 @@ async function fixture(page) {
         matched_fields: ['body'],
       }],
     });
-    if (path === base + '/graph') {\n      state.graphRequests.push(url.searchParams.get('page_id'));\n      return send({
+    if (path === base + '/graph') {
+      state.graphRequests.push(url.searchParams.get('page_id'));
+      return send({
       knowledge_base_id: kb, snapshot_id: state.snapshot, nodes: pages,
       edges: [{
         source_page_id: 'overview', target_page_id: 'core',
