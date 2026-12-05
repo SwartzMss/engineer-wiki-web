@@ -20,6 +20,8 @@ from engineer_wiki_web.settings import Settings
 def test_chat_prompt_uses_web_page_citations_without_markdown_footnotes():
     prompt = make_prompt("管理员界面有哪些页面？")
 
+    assert "必须显式使用当前用户已安装的 TRAE Skill `wiki-query`" in prompt
+    assert "无法发现或调用 `wiki-query`" in prompt
     assert "不要使用 Markdown 脚注标记" in prompt
     assert "Footnotes" in prompt
     assert "参考资料" in prompt
@@ -291,6 +293,38 @@ def test_keyboard_interrupt_retains_view_until_process_stop_can_be_checked(tmp_p
             cleanup_view(host.views[0])
 
 
+def _available_skill_discovery():
+    return {
+        "skills": [
+            {"name": "wiki-query", "status": "available", "message": "已发现"},
+            {"name": "wiki-deepquery", "status": "missing", "message": "未安装"},
+        ],
+    }
+
+
+def test_trae_acp_host_fails_closed_when_wiki_query_skill_is_missing(tmp_path, monkeypatch):
+    import engineer_wiki_web.query_worker as module
+
+    called = False
+
+    async def fake_run_turn(command, **kwargs):
+        nonlocal called
+        called = True
+        raise AssertionError("ACP must not start without wiki-query")
+
+    monkeypatch.setattr(module.shutil, "which", lambda _: "traecli")
+    monkeypatch.setattr(module, "run_turn", fake_run_turn)
+    monkeypatch.setattr(module, "discover_skills", lambda: {
+        "skills": [{"name": "wiki-query", "status": "missing", "message": "未安装"}],
+    })
+    host = TraeAcpHost()
+
+    with pytest.raises(QueryFailure, match="无法调用 wiki-query Skill"):
+        host.execute_chat(tmp_path, "原始问题", lambda: None, None, lambda _preview: None)
+
+    assert called is False
+
+
 def test_trae_acp_host_repairs_invalid_json_once_in_same_session(tmp_path, monkeypatch):
     import engineer_wiki_web.query_worker as module
 
@@ -313,6 +347,7 @@ def test_trae_acp_host_repairs_invalid_json_once_in_same_session(tmp_path, monke
 
     monkeypatch.setattr(module.shutil, "which", lambda _: "traecli")
     monkeypatch.setattr(module, "run_turn", fake_run_turn)
+    monkeypatch.setattr(module, "discover_skills", _available_skill_discovery)
     host = TraeAcpHost()
     result, session_id = host.execute_chat(
         tmp_path, "原始问题", lambda: None, None, lambda _preview: None,
