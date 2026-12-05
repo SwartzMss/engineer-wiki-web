@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from engineer_wiki_web.run_models import RunCreateRequest
+from engineer_wiki_web.run_models import DeepQueryRunCreateRequest, RunCreateRequest
 
 
 def _request(input_data: dict, **overrides) -> dict:
@@ -58,3 +58,29 @@ def test_query_requires_chat_and_snapshot():
         del payload["input"][field]
         with pytest.raises(ValidationError):
             RunCreateRequest.model_validate(payload)
+
+
+def test_deepquery_is_a_standalone_operation_without_chat_or_wiki_snapshot():
+    parsed = DeepQueryRunCreateRequest.model_validate({
+        "contract_version": "1",
+        "idempotency_key": "deepquery-001",
+        "knowledge_base_id": "demo",
+        "operation": "deepquery",
+        "input": {"question": "分析启动流程中的竞态"},
+    })
+
+    assert parsed.operation == "deepquery"
+    assert parsed.input.question == "分析启动流程中的竞态"
+
+
+def test_deepquery_rejects_arbitrary_commands_and_client_selected_sources():
+    base = {
+        "contract_version": "1",
+        "idempotency_key": "deepquery-002",
+        "knowledge_base_id": "demo",
+        "operation": "deepquery",
+        "input": {"question": "分析启动流程"},
+    }
+    for extra in ({"command": "rm -rf /"}, {"source_paths": ["../../secret"]}):
+        with pytest.raises(ValidationError):
+            DeepQueryRunCreateRequest.model_validate({**base, "input": {**base["input"], **extra}})
