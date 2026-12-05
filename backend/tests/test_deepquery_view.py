@@ -51,7 +51,7 @@ def test_prepare_view_rejects_tampered_source_file_and_cleans_view(tmp_path):
     snapshot_root, _ = _snapshot(tmp_path)
     source_file = snapshot_root / "sources/design-docs/overview.md"
     source_file.chmod(0o600)
-    source_file.write_text("# Tampered", encoding="utf-8")
+    source_file.write_text("# Damage", encoding="utf-8")
 
     destination = tmp_path / "acp-view"
     with pytest.raises(RawSnapshotError, match="SHA-256"):
