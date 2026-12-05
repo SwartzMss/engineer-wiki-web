@@ -253,7 +253,7 @@ class DeepQueryWorker:
             if run_root is not None and stopped:
                 try:
                     cleanup_raw_snapshot(run_root)
-                except OSError:
+                except Exception:
                     logger.warning("DeepQuery Run %s: 工作目录清理失败，需管理员检查", run_id)
         self.store.interrupt_expired_leases()
         return self.store.get_run(run_id)
