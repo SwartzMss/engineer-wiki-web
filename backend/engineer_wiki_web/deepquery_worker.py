@@ -97,7 +97,11 @@ def verify_deepquery_citations(
     }
     verified: list[dict] = []
     seen: set[tuple[str, str, str, int | None, int | None]] = set()
+    if raw_view.is_symlink():
+        raise ValueError("Raw Source View 根目录不能是符号链接")
     root = raw_view.resolve(strict=True)
+    if not root.is_dir():
+        raise ValueError("Raw Source View 根目录无效")
     source_root = root / "sources"
     if source_root.is_symlink() or not source_root.is_dir():
         raise ValueError("Raw Source View 根目录无效")
@@ -141,7 +145,21 @@ def verify_deepquery_citations(
             raise ValueError(f"Raw Source 文件不在本轮 Manifest：{citation.path}")
         if type(entry.get("size")) is not int or info.st_size != entry["size"]:
             raise ValueError(f"Raw Source 文件大小与 Manifest 不一致：{citation.path}")
-        content = target.read_bytes()
+        try:
+            with target.open("rb") as stream:
+                opened = os.fstat(stream.fileno())
+                if (opened.st_dev, opened.st_ino, opened.st_size, opened.st_mtime_ns) != (
+                    info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+                ):
+                    raise ValueError(f"Raw Source 文件在验证前发生变化：{citation.path}")
+                content = stream.read(16 * 1024 * 1024 + 1)
+                after = os.fstat(stream.fileno())
+            if (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns) != (
+                info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+            ) or len(content) != info.st_size:
+                raise ValueError(f"Raw Source 文件在验证期间发生变化：{citation.path}")
+        except OSError as error:
+            raise ValueError(f"无法读取 Raw Source 文件：{citation.path}") from error
         digest = hashlib.sha256(content).hexdigest()
         if digest != entry.get("sha256"):
             raise ValueError(f"Raw Source 文件摘要与 Manifest 不一致：{citation.path}")
@@ -149,6 +167,8 @@ def verify_deepquery_citations(
             text = content.decode("utf-8-sig")
         except UnicodeDecodeError as error:
             raise ValueError(f"Raw Source 文件不是 UTF-8 文本，不能作为行级证据：{citation.path}") from error
+        if "\\x00" in text:
+            raise ValueError(f"Raw Source 文件包含二进制 NUL，不能作为文本证据：{citation.path}")
         lines = text.splitlines()
         if (citation.line_start is None) != (citation.line_end is None):
             raise ValueError("Raw Source 行号必须同时提供起始和结束位置")
