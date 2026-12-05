@@ -7,7 +7,10 @@ const core = { page_id: 'core', title: '核心模块', path: 'modules/core.md' }
 const pages = [overview, core];
 
 async function fixture(page) {
-  const state = { snapshot: original, chats: [], runs: [], reads: [], graphRequests: [], online: true };
+  const state = {
+    snapshot: original, chats: [], runs: [], deepRuns: [], deepEvents: [],
+    reads: [], graphRequests: [], online: true, deepqueryReady: true,
+  };
   const session = (chat, after = 0) => {
     const turns = state.runs.filter(run => run.request.input.chat_id === chat.chat_id);
     const last = turns.at(-1);
@@ -39,6 +42,18 @@ async function fixture(page) {
         knowledge_base_id: kb, display_name: '演示知识库', path: 'examples/wiki',
         validation: { status: 'ready', checks: [], error_count: 0, warning_count: 0 },
       }],
+    });
+    if (path === base + '/deepquery-status') return send({
+      knowledge_base_id: kb,
+      status: state.deepqueryReady ? 'ready' : 'skill_missing',
+      ready: state.deepqueryReady,
+      skill: { name: 'wiki-deepquery', status: state.deepqueryReady ? 'available' : 'missing',
+        installed: state.deepqueryReady, scopes: ['trae-cn-global'], fingerprint: 'b'.repeat(64),
+        description: '使用 Wiki 和 Raw Source 调查', message: state.deepqueryReady ? '已发现' : '未安装' },
+      raw_sources: [{ id: 'source-code', adapter: 'git', location: 'source-code', ref: 'main',
+        status: 'available', message: '路径已授权且可读取' }],
+      message: state.deepqueryReady ? 'Skill 文件和授权来源路径均可用' : 'wiki-deepquery Skill 不可用',
+      revision_state: 'not_pinned', note: '仅预检，不代表 Agent 已加载 Skill。',
     });
     if (path === base + '/snapshot') return send({
       knowledge_base_id: kb, display_name: '演示知识库', snapshot_id: state.snapshot,
@@ -98,6 +113,16 @@ async function fixture(page) {
     }
     if (path === '/api/v1/runs' && method === 'POST') {
       const request = route.request().postDataJSON();
+      if (request.operation === 'deepquery') {
+        const run = {
+          run_id: 'deep-run-' + (state.deepRuns.length + 1), operation: 'deepquery', request,
+          execution_status: 'queued', stage: 'awaiting_runner', runner_available: true,
+          outcome: null, query_result: null,
+        };
+        state.deepRuns.push(run);
+        state.deepEvents.push([]);
+        return send(run);
+      }
       const chat = state.chats.find(item => item.chat_id === request.input.chat_id);
       const previous = state.runs.filter(run => run.request.input.chat_id === chat.chat_id);
       const run = {
@@ -109,9 +134,20 @@ async function fixture(page) {
       if (!chat.title) chat.title = request.input.question;
       return send(run);
     }
+    if (path.endsWith('/events')) {
+      const id = path.split('/').at(-2);
+      const index = state.deepRuns.findIndex(item => item.run_id === id);
+      return send({ run_id: id, events: state.deepEvents[index] ?? [], next_cursor: 0, has_more: false });
+    }
+    if (path.startsWith('/api/v1/runs/') && method === 'GET') {
+      const id = path.split('/').at(-1);
+      const run = state.deepRuns.find(item => item.run_id === id);
+      return run ? send(run) : route.fulfill({ status: 404, json: { detail: 'run not found' } });
+    }
     if (path.endsWith('/cancel')) {
       const id = path.split('/').at(-2);
-      const run = state.runs.find(item => item.run_id === id);
+      const run = state.runs.find(item => item.run_id === id)
+        ?? state.deepRuns.find(item => item.run_id === id);
       Object.assign(run, { execution_status: 'cancelled', stage: 'cancelled', preview: '' });
       return send(run);
     }
@@ -274,4 +310,72 @@ test('Narrow workspace exposes chat directly and prevents submitting while offli
   expect(state.runs).toHaveLength(0);
   state.online = true;
   await expect(send).toBeEnabled({ timeout: 7000 });
+});
+
+
+test('DeepQuery runs as a separate investigation and displays verified Raw evidence', async ({ page }) => {
+  const state = await fixture(page);
+  await openWorkspace(page);
+  const deepqueryLink = page.getByRole('link', { name: '深度调查', exact: true });
+  await deepqueryLink.click();
+  await expect(deepqueryLink).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('heading', { name: 'DeepQuery 深度调查' })).toBeVisible();
+  await expect(page.getByText('可以调查', { exact: true })).toBeVisible();
+  await expect(page.locator('.deepquery-source-list')).toContainText('source-code');
+  await expect(page.locator('.deepquery-source-list')).toContainText('Git');
+
+  await page.getByLabel('调查问题').fill('分析启动流程，并给出源码证据');
+  await page.getByRole('button', { name: '开始深度调查' }).click();
+  await expect.poll(() => state.deepRuns.length).toBe(1);
+  const run = state.deepRuns[0];
+  Object.assign(run, {
+    execution_status: 'completed',
+    stage: 'finished',
+    outcome: 'PASS',
+    query_result: {
+      outcome: 'PASS',
+      answer: '## 启动流程\\n\\n启动入口位于 **startup.c**。',
+      evidence_contract_version: 1,
+      wiki_snapshot_id: original,
+      raw_snapshot_id: 'c'.repeat(64),
+      raw_sources: [{
+        source_id: 'source-code', adapter: 'git', revision: 'd'.repeat(40),
+        file_count: 1, total_bytes: 42,
+      }],
+      citations: [{
+        evidence_id: 'e'.repeat(64), source_id: 'source-code', revision: 'd'.repeat(40),
+        path: 'src/startup.c', line_start: 12, line_end: 18, line_count: 120,
+        file_sha256: 'f'.repeat(64), verified: true,
+      }],
+    },
+  });
+  state.deepEvents[0].push({
+    event_id: 1, run_id: run.run_id, cursor: 1, event_type: 'run.completed',
+    stage: 'finished', level: 'info', message: 'DeepQuery 已结束。',
+    created_at: '2026-12-05T09:00:00Z',
+  });
+
+  await expect(page.locator('.deepquery-answer h2')).toHaveText('启动流程');
+  await expect(page.locator('.deepquery-result-status')).toContainText('证据充分');
+  await expect(page.locator('.deepquery-evidence-item')).toContainText('服务端已验证');
+  await expect(page.locator('.deepquery-evidence-item')).toContainText('src/startup.c');
+  await expect(page.locator('.deepquery-evidence-item')).toContainText('行 12–18');
+  await expect(page.locator('.deepquery-evidence-item')).toContainText('d'.repeat(40));
+  await page.getByText('证据完整性信息').click();
+  await expect(page.locator('.deepquery-evidence-integrity')).toContainText('e'.repeat(64));
+  await expect(page.locator('.deepquery-snapshot-meta')).toContainText('c'.repeat(64));
+  await expect(page.getByText('执行轨迹 · 1 个事件')).toBeVisible();
+  await expect(page.locator('.deepquery-timeline')).toContainText('DeepQuery 已结束。');
+});
+
+test('DeepQuery stays unavailable when preflight does not find the Skill', async ({ page }) => {
+  const state = await fixture(page);
+  state.deepqueryReady = false;
+  await openWorkspace(page);
+  await page.getByRole('link', { name: '深度调查', exact: true }).click();
+  await expect(page.getByText('尚未就绪', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '开始深度调查' })).toBeDisabled();
+  await page.getByLabel('调查问题').fill('分析启动流程');
+  await expect(page.getByRole('button', { name: '开始深度调查' })).toBeDisabled();
+  expect(state.deepRuns).toHaveLength(0);
 });
