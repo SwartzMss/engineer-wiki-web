@@ -66,7 +66,7 @@ def test_deepquery_is_a_standalone_operation_without_chat_or_wiki_snapshot():
         "idempotency_key": "deepquery-001",
         "knowledge_base_id": "demo",
         "operation": "deepquery",
-        "input": {"question": "分析启动流程中的竞态"},
+        "input": {"question": "分析启动流程中的竞态", "snapshot_id": "a" * 64},
     })
 
     assert parsed.operation == "deepquery"
@@ -79,7 +79,7 @@ def test_deepquery_rejects_arbitrary_commands_and_client_selected_sources():
         "idempotency_key": "deepquery-002",
         "knowledge_base_id": "demo",
         "operation": "deepquery",
-        "input": {"question": "分析启动流程"},
+        "input": {"question": "分析启动流程", "snapshot_id": "a" * 64},
     }
     for extra in ({"command": "rm -rf /"}, {"source_paths": ["../../secret"]}):
         with pytest.raises(ValidationError):
