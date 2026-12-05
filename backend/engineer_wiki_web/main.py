@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import sqlite3
 
 from fastapi import FastAPI, HTTPException, Query, Response
@@ -454,6 +455,53 @@ def get_run(run_id: str) -> dict:
         }
     except (RunStoreError, OSError, sqlite3.Error) as error:
         raise _run_store_http_error(error) from error
+
+
+@app.get("/api/v1/runs/{run_id}/evidence/{evidence_id}")
+def get_deepquery_evidence_preview(run_id: str, evidence_id: str) -> dict:
+    """Return only the bounded excerpt retained from this completed Run's verified snapshot."""
+    if not re.fullmatch(r"[0-9a-f]{64}", evidence_id):
+        raise HTTPException(status_code=404, detail={"code": "EVIDENCE_NOT_FOUND"})
+    settings = Settings.from_project()
+    store = _load_run_store(settings)
+    try:
+        run = store.get_run(run_id)
+    except (RunStoreError, OSError, sqlite3.Error) as error:
+        raise _run_store_http_error(error) from error
+    if run["operation"] != "deepquery":
+        raise HTTPException(status_code=404, detail={"code": "EVIDENCE_NOT_FOUND"})
+    if run["execution_status"] != "completed" or not isinstance(run.get("query_result"), dict):
+        raise HTTPException(status_code=409, detail={"code": "EVIDENCE_NOT_READY"})
+    citations = run["query_result"].get("citations", [])
+    citation = next(
+        (item for item in citations
+         if isinstance(item, dict) and item.get("evidence_id") == evidence_id
+         and item.get("verified") is True),
+        None,
+    )
+    if citation is None:
+        raise HTTPException(status_code=404, detail={"code": "EVIDENCE_NOT_FOUND"})
+    preview_lines = citation.get("preview_lines")
+    preview_start = citation.get("preview_start")
+    if (not isinstance(preview_lines, list) or not preview_lines
+            or not all(isinstance(line, str) for line in preview_lines)
+            or type(preview_start) is not int or preview_start < 1):
+        raise HTTPException(status_code=404, detail={"code": "EVIDENCE_PREVIEW_UNAVAILABLE"})
+    return {
+        "run_id": run_id,
+        "evidence_id": evidence_id,
+        "source_id": citation["source_id"],
+        "revision": citation["revision"],
+        "path": citation["path"],
+        "line_start": citation["line_start"],
+        "line_end": citation["line_end"],
+        "file_sha256": citation["file_sha256"],
+        "preview_start": preview_start,
+        "preview_end": citation.get("preview_end"),
+        "preview_lines": preview_lines,
+        "preview_truncated": citation.get("preview_truncated", False),
+        "verified": True,
+    }
 
 
 @app.get("/api/v1/runs/{run_id}/events")
