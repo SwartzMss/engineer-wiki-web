@@ -96,3 +96,32 @@ def test_root_management_log_not_materializable():
     with pytest.raises(PathPolicyError):
         wiki_page_parts("log.md")
     assert wiki_page_parts("modules/log.md") == ("modules", "log.md")
+
+
+
+def test_resolve_absolute_raw_source_outside_workspace(tmp_path: Path):
+    from engineer_wiki_web.paths import resolve_raw_source_path
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    external = tmp_path / "external-project"
+    external.mkdir()
+
+    assert resolve_raw_source_path(workspace, str(external)) == external.resolve()
+
+
+def test_raw_source_rejects_symlink_in_absolute_path(tmp_path: Path):
+    from engineer_wiki_web.paths import resolve_raw_source_path
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    external = tmp_path / "external-project"
+    external.mkdir()
+    link = tmp_path / "external-link"
+    try:
+        link.symlink_to(external, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("host does not permit symlink creation")
+
+    with pytest.raises(PathPolicyError, match="符号链接"):
+        resolve_raw_source_path(workspace, str(link))
