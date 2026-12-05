@@ -251,6 +251,10 @@ def test_evidence_contract_binds_citation_to_snapshot_file_hash_and_line_range(t
     assert item["line_count"] == 3
     assert item["file_sha256"] == manifest["sources"][0]["files"][0]["sha256"]
     assert len(item["evidence_id"]) == 64
+    assert item["preview_start"] == 1
+    assert item["preview_end"] == 3
+    assert item["preview_lines"] == ["int main(void) {", "  return 0;", "}"]
+    assert item["preview_truncated"] is False
 
 
 @pytest.mark.parametrize("mutation,match", [
