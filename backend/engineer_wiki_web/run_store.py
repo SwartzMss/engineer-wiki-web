@@ -135,9 +135,9 @@ class RunStore:
             connection.execute("BEGIN IMMEDIATE")
             try:
                 version = int(connection.execute("PRAGMA user_version").fetchone()[0])
-                if version not in {0, 3, 4}:
+                if version not in {0, 3, 4, 5}:
                     raise RunStoreError(f"Run Store schema {version} 不支持直接升级；请先备份并使用 v3 版本升级")
-                if version != 4:
+                if version not in {4, 5}:
                     table = "runs_v4" if version == 3 else "runs"
                     connection.execute(f"""CREATE TABLE {table} (
                         run_id TEXT PRIMARY KEY, knowledge_base_id TEXT NOT NULL,
@@ -205,6 +205,7 @@ class RunStore:
                 connection.execute("""CREATE TABLE IF NOT EXISTS deepquery_workers (
                     worker_id TEXT PRIMARY KEY, expires_at TEXT NOT NULL
                 )""")
+                connection.execute("PRAGMA user_version=5")
                 required = {"runs", "run_events", "query_workers", "deepquery_workers", "chat_sessions", "chat_turns"}
                 tables = {row["name"] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
                 if not required.issubset(tables):
