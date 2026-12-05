@@ -131,7 +131,7 @@ def test_deepquery_worker_rejects_changed_raw_source_allowlist(tmp_path, monkeyp
     import engineer_wiki_web.deepquery as deepquery_module
 
     kb, store, settings = _setup(tmp_path)
-    run = _enqueue(store, kb)
+    run = _enqueue(store, kb, tmp_path)
     monkeypatch.setattr(
         deepquery_module,
         "discover_skills",
@@ -153,7 +153,7 @@ def test_deepquery_worker_cancellation_does_not_publish_answer(tmp_path, monkeyp
     import engineer_wiki_web.deepquery as deepquery_module
 
     kb, store, settings = _setup(tmp_path)
-    run = _enqueue(store, kb)
+    run = _enqueue(store, kb, tmp_path)
     monkeypatch.setattr(
         deepquery_module,
         "discover_skills",
