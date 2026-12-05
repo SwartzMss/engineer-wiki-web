@@ -413,7 +413,7 @@ test('DeepQuery runs as a separate investigation and displays verified Raw evide
   await expect(page.locator('.deepquery-followup-context')).toContainText('基于上一轮调查继续');
   await expect(page.locator('.deepquery-history')).toContainText('启动入口位于');
   await expect(page.locator('.deepquery-history')).toContainText(run.run_id);
-  await expect(page.locator('.deepquery-answer')).toContainText('调用关系仍需进一步核实。');
+  await expect(page.locator('.deepquery-run > .deepquery-answer')).toContainText('调用关系仍需进一步核实。');
 });
 
 test('DeepQuery stays unavailable when preflight does not find the Skill', async ({ page }) => {
