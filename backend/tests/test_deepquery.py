@@ -131,3 +131,16 @@ def test_deepquery_ready_does_not_claim_revision_or_agent_load(tmp_path, monkeyp
     assert result["ready"] is True
     assert result["revision_state"] == "not_pinned"
     assert "不会读取来源内容" in result["note"]
+
+
+
+def test_absolute_raw_source_outside_workspace_is_available(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    external = tmp_path / "external-project"
+    external.mkdir()
+    kb = _kb({"id": "external-docs", "adapter": "filesystem", "location": str(external)})
+
+    result = inspect_raw_sources(kb, workspace)
+
+    assert result[0]["status"] == "available"
