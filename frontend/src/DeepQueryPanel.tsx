@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import type { FormEvent } from 'react';
 import {
   Check,
   Copy,
@@ -143,7 +144,7 @@ export default function DeepQueryPanel({
   useEffect(() => {
     if (!run || terminalStatuses.has(run.execution_status)) return;
     const controller = new AbortController();
-    const timer = window.setTimeout(() => {
+    const timer = window.setInterval(() => {
       void fetchDeepQueryRun(run.run_id, controller.signal)
         .then(next => {
           if (!controller.signal.aborted) {
@@ -159,11 +160,11 @@ export default function DeepQueryPanel({
     }, 1200);
     return () => {
       controller.abort();
-      window.clearTimeout(timer);
+      window.clearInterval(timer);
     };
-  }, [run?.run_id, run?.execution_status, run?.updated_at]);
+  }, [run?.run_id, run?.execution_status]);
 
-  async function submit(event: React.FormEvent<HTMLFormElement>) {
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const trimmed = question.trim();
     if (!trimmed || !status?.ready || submitting || (run && !terminalStatuses.has(run.execution_status))) return;
