@@ -80,7 +80,7 @@ def test_config_accepts_explicit_git_and_filesystem_raw_sources():
     {"id": "Bad ID", "adapter": "filesystem", "location": "docs"},
     {"id": "docs", "adapter": "http", "location": "docs"},
     {"id": "docs", "adapter": "filesystem", "location": "../outside"},
-    {"id": "docs", "adapter": "filesystem", "location": "/etc"},
+    {"id": "docs", "adapter": "filesystem", "location": "/"},
     {"id": "docs", "adapter": "filesystem", "location": "docs", "ref": "main"},
 ])
 def test_invalid_raw_source_configuration_is_rejected(source):
