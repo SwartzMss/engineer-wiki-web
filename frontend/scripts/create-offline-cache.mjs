@@ -134,6 +134,24 @@ run(npmCommand, [
   "--no-fund",
 ]);
 
+// npm ci primarily consumes lockfile tarballs. Windows npm can still request
+// packument metadata for direct dependencies in offline mode, so cache those
+// registry responses explicitly as part of the portable bundle.
+const directDependencies = Object.keys(lock.packages?.[""]?.dependencies ?? {});
+for (const name of directDependencies) {
+  const lockedPackage = lock.packages?.[`node_modules/${name}`];
+  if (!lockedPackage?.version) continue;
+  commandOutput(npmCommand, [
+    "view",
+    `${name}@${lockedPackage.version}`,
+    "version",
+    "--cache",
+    cacheDir,
+    "--no-audit",
+    "--no-fund",
+  ]);
+}
+
 for (let index = 0; index < platformUrls.length; index += 1) {
   console.log(`缓存跨平台可选依赖 ${index + 1}/${platformUrls.length}`);
   run(npmCommand, [
