@@ -279,7 +279,7 @@ def _deepquery_request(key="deepquery-001", question="分析启动流程中的�
         "idempotency_key": key,
         "knowledge_base_id": "demo",
         "operation": "deepquery",
-        "input": {"question": question},
+        "input": {"question": question, "snapshot_id": "a" * 64},
     })
 
 
