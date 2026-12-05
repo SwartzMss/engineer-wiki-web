@@ -96,6 +96,25 @@ def test_deepquery_requires_both_skill_and_authorized_source(tmp_path, monkeypat
     assert result["ready"] is False
 
 
+def test_deepquery_fails_closed_when_any_configured_source_is_invalid(tmp_path, monkeypatch):
+    (tmp_path / "design").mkdir()
+    monkeypatch.setattr(
+        "engineer_wiki_web.deepquery.discover_skills",
+        lambda: {"skills": [{"name": "wiki-deepquery", "status": "available"}]},
+    )
+
+    result = deepquery_status(
+        _kb(
+            {"id": "design-docs", "adapter": "filesystem", "location": "design"},
+            {"id": "missing-code", "adapter": "filesystem", "location": "missing"},
+        ),
+        tmp_path,
+    )
+
+    assert result["status"] == "invalid"
+    assert result["ready"] is False
+
+
 def test_deepquery_ready_does_not_claim_revision_or_agent_load(tmp_path, monkeypatch):
     (tmp_path / "design").mkdir()
     monkeypatch.setattr(
