@@ -48,13 +48,14 @@ def _setup(tmp_path):
     return kb, store, settings
 
 
-def _enqueue(store, kb, key="deepquery-001"):
+def _enqueue(store, kb, root, key="deepquery-001"):
+    snapshot = load_snapshot_data(kb, root, use_cache=False)
     request = DeepQueryRunCreateRequest.model_validate({
         "contract_version": "1",
         "idempotency_key": key,
         "knowledge_base_id": kb.knowledge_base_id,
         "operation": "deepquery",
-        "input": {"question": "分析启动流程"},
+        "input": {"question": "分析启动流程", "snapshot_id": snapshot["snapshot_id"]},
     })
     return store.create_deepquery_run(request, kb.model_dump(mode="json"))[0]
 
@@ -107,7 +108,7 @@ def test_deepquery_worker_builds_isolated_wiki_and_raw_view_then_cleans_it(tmp_p
     import engineer_wiki_web.deepquery as deepquery_module
 
     kb, store, settings = _setup(tmp_path)
-    run = _enqueue(store, kb)
+    run = _enqueue(store, kb, tmp_path)
     monkeypatch.setattr(
         deepquery_module,
         "discover_skills",
