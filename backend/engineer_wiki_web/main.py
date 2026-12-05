@@ -355,6 +355,28 @@ def list_chats(knowledge_base_id: str) -> dict:
         raise _run_store_http_error(error) from error
 
 
+@app.get("/api/v1/knowledge-bases/{knowledge_base_id}/deepquery-sessions")
+def list_deepquery_sessions(knowledge_base_id: str) -> dict:
+    settings, _ = _load_reader_knowledge_base(knowledge_base_id)
+    try:
+        store = _load_run_store(settings)
+        store.interrupt_expired_leases()
+        return {"sessions": store.list_deepquery_sessions(knowledge_base_id)}
+    except (RunStoreError, OSError, sqlite3.Error) as error:
+        raise _run_store_http_error(error) from error
+
+
+@app.get("/api/v1/knowledge-bases/{knowledge_base_id}/deepquery-sessions/{session_id}")
+def get_deepquery_session(knowledge_base_id: str, session_id: str) -> dict:
+    settings, _ = _load_reader_knowledge_base(knowledge_base_id)
+    try:
+        store = _load_run_store(settings)
+        store.interrupt_expired_leases()
+        return store.get_deepquery_session(knowledge_base_id, session_id)
+    except (RunStoreError, OSError, sqlite3.Error) as error:
+        raise _run_store_http_error(error) from error
+
+
 @app.post("/api/v1/knowledge-bases/{knowledge_base_id}/chats", status_code=201)
 def create_chat(knowledge_base_id: str, request: ChatCreateRequest) -> dict:
     settings, kb = _load_reader_knowledge_base(knowledge_base_id)

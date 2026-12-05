@@ -55,6 +55,26 @@ async function fixture(page) {
       message: state.deepqueryReady ? 'Skill 文件和授权来源路径均可用' : 'wiki-deepquery Skill 不可用',
       revision_state: 'not_pinned', note: '仅预检，不代表 Agent 已加载 Skill。',
     });
+    const deepSessions = base + '/deepquery-sessions';
+    if (path === deepSessions || path.startsWith(deepSessions + '/')) {
+      const sessions = state.deepRuns.filter(run => !run.request.input.parent_run_id).map(root => {
+        const runs = [root];
+        for (const run of state.deepRuns) {
+          if (run.request.input.parent_run_id === runs.at(-1).run_id) runs.push(run);
+        }
+        const latest = runs.at(-1);
+        return {
+          session_id: root.run_id, knowledge_base_id: kb,
+          snapshot_id: root.request.input.snapshot_id, title: root.request.input.question,
+          created_at: '2026-12-05T09:00:00Z', updated_at: '2026-12-05T09:00:00Z',
+          latest_run_id: latest.run_id, execution_status: latest.execution_status,
+          outcome: latest.outcome, turn_count: runs.length, runs,
+        };
+      });
+      if (path === deepSessions) return send({ sessions: sessions.map(({ runs, ...summary }) => summary) });
+      const sessionId = path.slice(deepSessions.length + 1);
+      return send(sessions.find(item => item.session_id === sessionId));
+    }
     if (path === base + '/snapshot') return send({
       knowledge_base_id: kb, display_name: '演示知识库', snapshot_id: state.snapshot,
       page_count: 2, hidden_page_count: 0, warning_count: 0, pages, warnings: [],
@@ -212,9 +232,7 @@ test('Chat renders Markdown, retains history, cancels follow-up and rejects stal
   await chatLink.click();
   await expect(chatLink).toHaveAttribute('aria-current', 'page');
   await expect(page.getByRole('heading', { name: '对话', exact: true })).toBeVisible();
-  await expect(page.locator('.chat-skill-status')).toContainText('Query 已发现');
-  await expect(page.locator('.chat-skill-status')).toContainText('DeepQuery 未安装');
-  await expect(page.locator('.chat-skill-note')).toContainText('无法由 ACP 独立证明');
+  await expect(page.locator('.chat-skill-status')).toHaveCount(0);
   await expect(page.getByRole('button', { name: '打开页面：演示总览' })).toBeHidden();
   const input = page.getByLabel('问题', { exact: true });
   await input.fill('介绍模块');
@@ -333,13 +351,17 @@ test('DeepQuery runs as a separate investigation and displays verified Raw evide
   const deepqueryLink = page.getByRole('link', { name: '深度调查', exact: true });
   await deepqueryLink.click();
   await expect(deepqueryLink).toHaveAttribute('aria-current', 'page');
-  await expect(page.getByRole('heading', { name: 'DeepQuery 深度调查' })).toBeVisible();
-  await expect(page.getByText('可以调查', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '深度调查', exact: true })).toBeVisible();
+  await expect(page.getByText('可调查', { exact: true })).toBeVisible();
+  await expect(page.locator('.deepquery-source-list')).toBeHidden();
+  await page.getByText('来源与设置', { exact: true }).click();
+  await expect(page.locator('.deepquery-source-list')).toBeVisible();
   await expect(page.locator('.deepquery-source-list')).toContainText('source-code');
   await expect(page.locator('.deepquery-source-list')).toContainText('Git');
 
+  await page.getByText('来源与设置', { exact: true }).click();
   await page.getByLabel('调查问题').fill('分析启动流程，并给出源码证据');
-  await page.getByRole('button', { name: '开始深度调查' }).click();
+  await page.getByRole('button', { name: '调查', exact: true }).click();
   await expect.poll(() => state.deepRuns.length).toBe(1);
   const run = state.deepRuns[0];
   Object.assign(run, {
@@ -376,6 +398,8 @@ test('DeepQuery runs as a separate investigation and displays verified Raw evide
 
   await expect(page.locator('.deepquery-answer h2')).toHaveText('启动流程');
   await expect(page.locator('.deepquery-result-status')).toContainText('证据充分');
+  await expect(page.locator('.deepquery-evidence-item')).toBeHidden();
+  await page.getByText('已验证证据 · 1 条', { exact: true }).click();
   await expect(page.locator('.deepquery-evidence-item')).toContainText('服务端已验证');
   await expect(page.locator('.deepquery-evidence-item')).toContainText('src/startup.c');
   await expect(page.locator('.deepquery-evidence-item')).toContainText('行 12–18');
@@ -386,12 +410,10 @@ test('DeepQuery runs as a separate investigation and displays verified Raw evide
   await expect(page.locator('.deepquery-source-line.is-cited')).toHaveCount(7);
   await page.getByText('证据完整性信息').click();
   await expect(page.locator('.deepquery-evidence-integrity')).toContainText('e'.repeat(64));
-  await expect(page.locator('.deepquery-snapshot-meta')).toContainText('c'.repeat(64));
-  await expect(page.getByText('执行轨迹 · 1 个事件')).toBeVisible();
-  await expect(page.locator('.deepquery-timeline')).toContainText('DeepQuery 已结束。');
+  await expect(page.locator('.deepquery-snapshot-meta')).toContainText(original);
 
-  await page.getByLabel('继续追问').fill('刚才提到的入口由谁调用？');
-  await page.getByRole('button', { name: '继续调查' }).click();
+  await page.getByLabel('调查问题').fill('刚才提到的入口由谁调用？');
+  await page.getByRole('button', { name: '追问', exact: true }).click();
   await expect.poll(() => state.deepRuns.length).toBe(2);
   const followup = state.deepRuns[1];
   expect(followup.request.input.parent_run_id).toBe(run.run_id);
@@ -410,10 +432,14 @@ test('DeepQuery runs as a separate investigation and displays verified Raw evide
       raw_sources: [],
     },
   });
-  await expect(page.locator('.deepquery-followup-context')).toContainText('基于上一轮调查继续');
-  await expect(page.locator('.deepquery-history')).toContainText('启动入口位于');
-  await expect(page.locator('.deepquery-history')).toContainText(run.run_id);
-  await expect(page.locator('.deepquery-run > .deepquery-answer')).toContainText('调用关系仍需进一步核实。');
+  const answers = page.locator('.deepquery-turn .deepquery-answer');
+  await expect(answers.last()).toContainText('调用关系仍需进一步核实。');
+  await page.reload();
+  await page.getByRole('complementary', { name: '调查记录' })
+    .getByRole('button', { name: /分析启动流程，并给出源码证据/ }).click();
+  await expect(answers).toHaveCount(2);
+  await expect(answers.first()).toContainText('启动入口位于');
+  await expect(answers.last()).toContainText('调用关系仍需进一步核实。');
 });
 
 test('DeepQuery stays unavailable when preflight does not find the Skill', async ({ page }) => {
@@ -421,9 +447,9 @@ test('DeepQuery stays unavailable when preflight does not find the Skill', async
   state.deepqueryReady = false;
   await openWorkspace(page);
   await page.getByRole('link', { name: '深度调查', exact: true }).click();
-  await expect(page.getByText('尚未就绪', { exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: '开始深度调查' })).toBeDisabled();
+  await expect(page.getByText('不可用', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '调查', exact: true })).toBeDisabled();
   await page.getByLabel('调查问题').fill('分析启动流程');
-  await expect(page.getByRole('button', { name: '开始深度调查' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: '调查', exact: true })).toBeDisabled();
   expect(state.deepRuns).toHaveLength(0);
 });

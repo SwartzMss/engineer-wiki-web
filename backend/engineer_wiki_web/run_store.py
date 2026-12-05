@@ -515,6 +515,95 @@ class RunStore:
             row = self._get_row(connection, run_id)
             return self._public_run(row)
 
+    @staticmethod
+    def _deepquery_session_rows(connection, knowledge_base_id: str):
+        rows = connection.execute(
+            """SELECT run_id, request_json, execution_status, outcome, created_at, updated_at
+               FROM runs WHERE knowledge_base_id=? AND operation='deepquery'
+               ORDER BY created_at ASC, run_id ASC""",
+            (knowledge_base_id,),
+        ).fetchall()
+        indexed = {row["run_id"]: row for row in rows}
+        roots = []
+        children: dict[str, list[sqlite3.Row]] = {}
+        for row in rows:
+            request = json.loads(row["request_json"])
+            parent_id = request.get("input", {}).get("parent_run_id")
+            if parent_id and parent_id in indexed:
+                children.setdefault(parent_id, []).append(row)
+            elif not parent_id:
+                roots.append(row)
+        return indexed, children, roots
+
+    @staticmethod
+    def _deepquery_session_chain(
+        indexed: dict[str, sqlite3.Row],
+        children: dict[str, list[sqlite3.Row]],
+        root_id: str,
+    ) -> list[str]:
+        chain = [root_id]
+        while len(chain) < 8:
+            options = children.get(chain[-1], [])
+            if not options:
+                break
+            latest = max(options, key=lambda row: (row["created_at"], row["run_id"]))
+            if latest["run_id"] not in indexed or latest["run_id"] in chain:
+                break
+            chain.append(latest["run_id"])
+        return chain
+
+    def list_deepquery_sessions(self, knowledge_base_id: str) -> list[dict]:
+        with self._connection() as connection:
+            indexed, children, roots = self._deepquery_session_rows(connection, knowledge_base_id)
+            roots.sort(key=lambda row: (row["created_at"], row["run_id"]), reverse=True)
+            sessions = []
+            for root in roots[:100]:
+                chain = self._deepquery_session_chain(indexed, children, root["run_id"])
+                latest = indexed[chain[-1]]
+                root_input = json.loads(root["request_json"])["input"]
+                sessions.append({
+                    "session_id": root["run_id"],
+                    "knowledge_base_id": knowledge_base_id,
+                    "snapshot_id": root_input["snapshot_id"],
+                    "title": root_input["question"],
+                    "created_at": root["created_at"],
+                    "updated_at": latest["updated_at"],
+                    "latest_run_id": latest["run_id"],
+                    "execution_status": latest["execution_status"],
+                    "outcome": latest["outcome"],
+                    "turn_count": len(chain),
+                })
+            return sessions
+
+    def get_deepquery_session(self, knowledge_base_id: str, session_id: str) -> dict:
+        with self._connection() as connection:
+            indexed, children, _ = self._deepquery_session_rows(connection, knowledge_base_id)
+            root = indexed.get(session_id)
+            if root is None or json.loads(root["request_json"]).get("input", {}).get("parent_run_id"):
+                raise RunNotFound("DeepQuery 会话不存在")
+            chain = self._deepquery_session_chain(indexed, children, session_id)
+            placeholders = ",".join("?" for _ in chain)
+            rows = connection.execute(
+                f"SELECT * FROM runs WHERE run_id IN ({placeholders})",
+                tuple(chain),
+            ).fetchall()
+            full_runs = {row["run_id"]: self._public_run(row) for row in rows}
+            root_input = json.loads(root["request_json"])["input"]
+            latest = indexed[chain[-1]]
+            return {
+                "session_id": session_id,
+                "knowledge_base_id": knowledge_base_id,
+                "snapshot_id": root_input["snapshot_id"],
+                "title": root_input["question"],
+                "created_at": root["created_at"],
+                "updated_at": latest["updated_at"],
+                "latest_run_id": latest["run_id"],
+                "execution_status": latest["execution_status"],
+                "outcome": latest["outcome"],
+                "turn_count": len(chain),
+                "runs": [full_runs[run_id] for run_id in chain],
+            }
+
     def list_events(self, run_id: str, *, cursor: int = 0, limit: int = 100) -> dict:
         with self._connection() as connection:
             self._get_row(connection, run_id)

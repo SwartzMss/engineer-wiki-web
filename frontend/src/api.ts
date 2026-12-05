@@ -241,12 +241,31 @@ export interface DeepQueryRun {
   run_id: string;
   operation: 'deepquery';
   request: { input: { question: string; snapshot_id: string; parent_run_id?: string | null } };
+  created_at?: string;
+  updated_at?: string;
   execution_status: QueryRun['execution_status'];
   stage: string;
   outcome: QueryOutcome | null;
   query_result: DeepQueryResult | null;
   runner_available?: boolean;
   message?: string;
+}
+
+export interface DeepQuerySessionSummary {
+  session_id: string;
+  knowledge_base_id: string;
+  snapshot_id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+  latest_run_id: string;
+  execution_status: DeepQueryRun['execution_status'];
+  outcome: QueryOutcome | null;
+  turn_count: number;
+}
+
+export interface DeepQuerySession extends DeepQuerySessionSummary {
+  runs: DeepQueryRun[];
 }
 
 export async function createDeepQueryRun(
@@ -309,6 +328,32 @@ export async function fetchDeepQueryEvents(
   if (!response.ok) throw await readApiError(response);
   const body = await response.json() as { events: DeepQueryEvent[] };
   return body.events;
+}
+
+export async function fetchDeepQuerySessions(
+  knowledgeBaseId: string,
+  signal?: AbortSignal,
+): Promise<DeepQuerySessionSummary[]> {
+  const response = await fetch(
+    '/api/v1/knowledge-bases/' + encodeURIComponent(knowledgeBaseId) + '/deepquery-sessions',
+    { signal, cache: 'no-store' },
+  );
+  if (!response.ok) throw await readApiError(response);
+  return ((await response.json()) as { sessions: DeepQuerySessionSummary[] }).sessions;
+}
+
+export async function fetchDeepQuerySession(
+  knowledgeBaseId: string,
+  sessionId: string,
+  signal?: AbortSignal,
+): Promise<DeepQuerySession> {
+  const response = await fetch(
+    '/api/v1/knowledge-bases/' + encodeURIComponent(knowledgeBaseId)
+      + '/deepquery-sessions/' + encodeURIComponent(sessionId),
+    { signal, cache: 'no-store' },
+  );
+  if (!response.ok) throw await readApiError(response);
+  return await response.json() as DeepQuerySession;
 }
 
 export interface DeepQueryEvidencePreview {
