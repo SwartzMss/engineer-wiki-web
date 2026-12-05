@@ -24,13 +24,6 @@ GLOBAL_SKILL_ROOTS = (
 )
 
 
-def _is_real_directory(path: Path) -> bool:
-    try:
-        return stat.S_ISDIR(path.lstat().st_mode)
-    except OSError:
-        return False
-
-
 def _read_candidate(home: Path, relative_root: str, scope: str, name: str) -> dict[str, Any] | None:
     root = home / relative_root
     skill_dir = root / name
