@@ -407,6 +407,43 @@ class RunStore:
             row = self._get_row(connection, run_id)
             return self._public_run(row), True
 
+    def _validate_deepquery_parent(
+        self, connection: sqlite3.Connection, parent_run_id: str,
+        knowledge_base_id: str, snapshot_id: str,
+    ) -> dict:
+        row = self._get_row(connection, parent_run_id)
+        if row["operation"] != "deepquery" or row["knowledge_base_id"] != knowledge_base_id:
+            raise RunStateConflict("追问必须引用同一知识库的 DeepQuery 调查", "DEEPQUERY_PARENT_INVALID")
+        if row["execution_status"] != "completed" or not row["query_result_json"]:
+            raise RunStateConflict("只能基于已完成的 DeepQuery 结果继续追问", "DEEPQUERY_PARENT_NOT_READY")
+        result = json.loads(row["query_result_json"])
+        if result.get("wiki_snapshot_id") != snapshot_id:
+            raise RunStateConflict("追问必须沿用上轮 Wiki Snapshot；快照变化后请新建调查", "DEEPQUERY_PARENT_SNAPSHOT_CHANGED")
+        depth = 1
+        current = json.loads(row["request_json"]).get("input", {}).get("parent_run_id")
+        while current:
+            depth += 1
+            if depth >= 8:
+                raise RunStateConflict("单条 DeepQuery 调查链最多 8 轮，请新建调查", "DEEPQUERY_TURN_LIMIT")
+            ancestor = self._get_row(connection, current)
+            if ancestor["operation"] != "deepquery" or ancestor["knowledge_base_id"] != knowledge_base_id:
+                raise RunStateConflict("DeepQuery 调查链包含无效的上轮记录", "DEEPQUERY_PARENT_INVALID")
+            current = json.loads(ancestor["request_json"]).get("input", {}).get("parent_run_id")
+        return {
+            "run_id": row["run_id"],
+            "question": json.loads(row["request_json"])["input"]["question"],
+            "outcome": row["outcome"],
+            "result": result,
+        }
+
+    def get_deepquery_parent_context(
+        self, parent_run_id: str, knowledge_base_id: str, snapshot_id: str,
+    ) -> dict:
+        with self._connection() as connection:
+            return self._validate_deepquery_parent(
+                connection, parent_run_id, knowledge_base_id, snapshot_id,
+            )
+
     def create_deepquery_run(
         self, request, config_snapshot: dict
     ) -> tuple[dict, bool]:
@@ -421,6 +458,11 @@ class RunStore:
         config_json = json.dumps(config_snapshot, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
         now = _timestamp()
         with self._transaction() as connection:
+            if request.input.parent_run_id:
+                self._validate_deepquery_parent(
+                    connection, request.input.parent_run_id,
+                    request.knowledge_base_id, request.input.snapshot_id,
+                )
             existing = connection.execute(
                 "SELECT * FROM runs WHERE knowledge_base_id=? AND idempotency_key=?",
                 (request.knowledge_base_id, request.idempotency_key),
