@@ -40,7 +40,7 @@ def _checkpoint(checkpoint: Callable[[], None] | None) -> None:
 
 
 def _safe_parts(name: str) -> tuple[str, ...]:
-    if not name or "\x00" in name or "\\\\" in name or name.startswith("/"):
+    if not name or "\x00" in name or "\\" in name or name.startswith("/"):
         raise RawSnapshotError("Raw Source 包含不安全的绝对路径或分隔符")
     path = PurePosixPath(name)
     parts = path.parts
@@ -183,8 +183,43 @@ def _capture_git(source_path: Path, destination: Path, source_id: str,
         archive_path.unlink(missing_ok=True)
 
 
+def _capture_filesystem_file(source_path: Path, destination: Path,
+                              checkpoint: Callable[[], None] | None) -> dict[str, Any]:
+    parts = _safe_parts(source_path.name)
+    info = source_path.lstat()
+    if not stat.S_ISREG(info.st_mode):
+        raise RawSnapshotError("Filesystem Raw Source 必须是普通文件")
+    target = _safe_destination(destination, parts)
+    with source_path.open("rb") as stream:
+        opened = os.fstat(stream.fileno())
+        if (opened.st_dev, opened.st_ino, opened.st_size, opened.st_mtime_ns) != (
+            info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+        ):
+            raise RawSnapshotError("Filesystem Raw Source 在打开前发生变化")
+        digest, size = _write_stream(
+            stream, target, expected_size=info.st_size, total=0,
+            checkpoint=checkpoint,
+        )
+        after = os.fstat(stream.fileno())
+    if (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns) != (
+        info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+    ):
+        raise RawSnapshotError("Filesystem Raw Source 在读取期间发生变化")
+    files = [{"path": "/".join(parts), "size": size, "sha256": digest}]
+    inventory = hashlib.sha256(
+        json.dumps(files, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    return {
+        "adapter": "filesystem", "revision": "sha256:" + inventory,
+        "files": files, "file_count": 1, "total_bytes": size,
+    }
+
+
 def _capture_filesystem(source_path: Path, destination: Path, source_id: str,
                         checkpoint: Callable[[], None] | None) -> dict[str, Any]:
+    if source_path.is_file():
+        captured = _capture_filesystem_file(source_path, destination, checkpoint)
+        return {"id": source_id, **captured}
     files: list[dict[str, Any]] = []
     seen: set[str] = set()
     total = 0
@@ -283,8 +318,6 @@ def materialize_raw_sources(
                 raise RawSnapshotError("Raw Source 必须是普通文件或目录")
             if source.adapter == "git" and not stat.S_ISDIR(info.st_mode):
                 raise RawSnapshotError("Git Raw Source 必须是仓库目录")
-            if source.adapter == "filesystem" and not stat.S_ISDIR(info.st_mode):
-                raise RawSnapshotError("Filesystem Raw Source 必须是目录")
             source_destination = source_root / source.id
             source_destination.mkdir(mode=0o700)
             if source.adapter == "git":
