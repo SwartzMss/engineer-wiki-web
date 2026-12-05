@@ -227,6 +227,7 @@ export interface DeepQueryResult {
   evidence_contract_version: number;
   wiki_snapshot_id: string;
   raw_snapshot_id: string;
+  parent_run_id?: string | null;
   raw_sources: Array<{
     source_id: string;
     adapter: 'git' | 'filesystem';
@@ -239,7 +240,7 @@ export interface DeepQueryResult {
 export interface DeepQueryRun {
   run_id: string;
   operation: 'deepquery';
-  request: { input: { question: string; snapshot_id: string } };
+  request: { input: { question: string; snapshot_id: string; parent_run_id?: string | null } };
   execution_status: QueryRun['execution_status'];
   stage: string;
   outcome: QueryOutcome | null;
@@ -253,6 +254,7 @@ export async function createDeepQueryRun(
   question: string,
   key: string,
   snapshotId: string,
+  parentRunId?: string,
 ): Promise<DeepQueryRun> {
   const response = await fetch('/api/v1/runs', {
     method: 'POST',
@@ -262,7 +264,7 @@ export async function createDeepQueryRun(
       idempotency_key: key,
       knowledge_base_id: knowledgeBaseId,
       operation: 'deepquery',
-      input: { question, snapshot_id: snapshotId },
+      input: { question, snapshot_id: snapshotId, ...(parentRunId ? { parent_run_id: parentRunId } : {}) },
     }),
   });
   if (!response.ok) throw await readApiError(response);

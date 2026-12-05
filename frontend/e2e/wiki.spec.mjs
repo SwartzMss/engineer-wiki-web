@@ -389,6 +389,31 @@ test('DeepQuery runs as a separate investigation and displays verified Raw evide
   await expect(page.locator('.deepquery-snapshot-meta')).toContainText('c'.repeat(64));
   await expect(page.getByText('执行轨迹 · 1 个事件')).toBeVisible();
   await expect(page.locator('.deepquery-timeline')).toContainText('DeepQuery 已结束。');
+
+  await page.getByLabel('继续追问').fill('刚才提到的入口由谁调用？');
+  await page.getByRole('button', { name: '继续调查' }).click();
+  await expect.poll(() => state.deepRuns.length).toBe(2);
+  const followup = state.deepRuns[1];
+  expect(followup.request.input.parent_run_id).toBe(run.run_id);
+  Object.assign(followup, {
+    execution_status: 'completed',
+    stage: 'finished',
+    outcome: 'PARTIAL',
+    query_result: {
+      outcome: 'PARTIAL',
+      answer: '调用关系仍需进一步核实。',
+      citations: [],
+      evidence_contract_version: 1,
+      wiki_snapshot_id: original,
+      raw_snapshot_id: 'a'.repeat(64),
+      parent_run_id: run.run_id,
+      raw_sources: [],
+    },
+  });
+  await expect(page.locator('.deepquery-followup-context')).toContainText('基于上一轮调查继续');
+  await expect(page.locator('.deepquery-history')).toContainText('启动入口位于');
+  await expect(page.locator('.deepquery-history')).toContainText(run.run_id);
+  await expect(page.locator('.deepquery-run > .deepquery-answer')).toContainText('调用关系仍需进一步核实。');
 });
 
 test('DeepQuery stays unavailable when preflight does not find the Skill', async ({ page }) => {

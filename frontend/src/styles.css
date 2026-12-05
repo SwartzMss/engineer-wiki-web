@@ -635,3 +635,27 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .deepquery-source-line-number { padding-inline-end: .8rem; color: #758b88; text-align: end; user-select: none; }
 .deepquery-source-line-content { white-space: pre; }
 .deepquery-source-preview > p { margin: 0; padding: .4rem .65rem; border-block-start: 1px solid var(--line); color: var(--muted); font-size: .72rem; }
+
+
+.deepquery-followup-compose {
+  display: grid; gap: .65rem; margin-block-start: 1rem; padding: .9rem;
+  border: 1px solid var(--line); border-radius: .65rem; background: var(--raised);
+}
+.deepquery-followup-compose > label { color: var(--text); font-size: .85rem; font-weight: 650; }
+.deepquery-followup-compose textarea {
+  inline-size: 100%; resize: vertical; padding: .7rem .8rem;
+  border: 1px solid var(--line); border-radius: .5rem; background: var(--surface);
+  color: var(--text); font: inherit; line-height: 1.55;
+}
+.deepquery-followup-compose textarea:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.deepquery-followup-context {
+  display: flex; align-items: center; gap: .4rem; margin: .75rem 0;
+  color: var(--accent); font-size: .78rem;
+}
+.deepquery-history { margin-block: .9rem; border: 1px solid var(--line); border-radius: .6rem; }
+.deepquery-history > h2 { margin: 0; padding: .65rem .8rem; font-size: .82rem; }
+.deepquery-history > details { border-block-start: 1px solid var(--line); }
+.deepquery-history > details > summary { padding: .65rem .8rem; cursor: pointer; color: var(--text); font-size: .8rem; }
+.deepquery-history-meta { display: flex; flex-wrap: wrap; gap: .4rem .8rem; padding: 0 .8rem; color: var(--muted); font-size: .72rem; }
+.deepquery-history-meta code { overflow-wrap: anywhere; }
+.deepquery-history .deepquery-answer { padding: 0 .8rem .8rem; }
