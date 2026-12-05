@@ -381,13 +381,6 @@ def create_run(request: RunCreateRequest | DeepQueryRunCreateRequest) -> dict:
     store = _load_run_store(settings)
     try:
         store.interrupt_expired_leases()
-        if request.operation == "deepquery":
-            readiness = deepquery_status(knowledge_base, settings.workspace_root)
-            if not readiness["ready"]:
-                raise RunStateConflict(
-                    readiness["message"],
-                    "DEEPQUERY_NOT_READY",
-                )
         existing = store.find_idempotent_run(request)
         if existing is not None:
             available = (
@@ -402,6 +395,10 @@ def create_run(request: RunCreateRequest | DeepQueryRunCreateRequest) -> dict:
                     else "TRAE ACP DeepQuery Worker 由管理员独立启动。",
             }
 
+        if request.operation == "deepquery":
+            readiness = deepquery_status(knowledge_base, settings.workspace_root)
+            if not readiness["ready"]:
+                raise RunStateConflict(readiness["message"], "DEEPQUERY_NOT_READY")
         if request.operation == "query":
             run, created = store.create_run(
                 request,
@@ -437,7 +434,11 @@ def get_run(run_id: str) -> dict:
         run = store.get_run(run_id)
         return {
             **run,
-            "runner_available": run["operation"] == "query" and store.query_worker_available(),
+            "runner_available": (
+                store.query_worker_available() if run["operation"] == "query"
+                else store.deepquery_worker_available() if run["operation"] == "deepquery"
+                else False
+            ),
             "message": _RUNNER_NOT_CONNECTED_MESSAGE,
         }
     except (RunStoreError, OSError, sqlite3.Error) as error:
@@ -456,7 +457,11 @@ def get_run_events(
         store.interrupt_expired_leases()
         return {
             **store.list_events(run_id, cursor=cursor, limit=limit),
-            "runner_available": store.get_run(run_id)["operation"] == "query" and store.query_worker_available(),
+            "runner_available": (
+                store.query_worker_available() if store.get_run(run_id)["operation"] == "query"
+                else store.deepquery_worker_available() if store.get_run(run_id)["operation"] == "deepquery"
+                else False
+            ),
         }
     except (RunStoreError, OSError, sqlite3.Error) as error:
         raise _run_store_http_error(error) from error
@@ -470,7 +475,11 @@ def cancel_run(run_id: str) -> dict:
         store.interrupt_expired_leases()
         return {
             **store.request_cancel(run_id),
-            "runner_available": store.get_run(run_id)["operation"] == "query" and store.query_worker_available(),
+            "runner_available": (
+                store.query_worker_available() if store.get_run(run_id)["operation"] == "query"
+                else store.deepquery_worker_available() if store.get_run(run_id)["operation"] == "deepquery"
+                else False
+            ),
             "message": _RUNNER_NOT_CONNECTED_MESSAGE,
         }
     except (RunStoreError, OSError, sqlite3.Error) as error:
