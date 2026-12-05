@@ -13,7 +13,7 @@
 
 **状态边界：** `available` 仅表示发现了结构有效的 Skill 文件。TRAE ACP 没有在当前集成中提供可移植的 Skill 已加载/已调用查询接口，因此 API 固定返回 `agent_load_state: unknown`。前端也会明确提示这一点；不能把文件存在显示成“Agent 已加载”。
 
-Skill Discovery 仅负责只读检查，不自动安装、复制、更新或删除用户 Skill。当前 Query 已在 ACP Prompt 中显式要求使用 `wiki-query`；DeepQuery 的 Raw 授权与 Revision 处理仍单独设计。
+Skill Discovery 仅负责只读检查，不自动安装、复制、更新或删除用户 Skill。Query 与 DeepQuery 分别在独立 ACP Worker Prompt 中要求调用 `wiki-query` 和 `wiki-deepquery`。
 
 ## wiki-query Skill 执行
 
@@ -50,7 +50,7 @@ knowledge_bases:
 
 `GET /api/v1/knowledge-bases/{id}/deepquery-status` 只检查 DeepQuery Skill 文件及上述显式路径的存在性、类型和读取权限，不读取 Raw 内容、不解析 Git Revision，也不证明 Agent 已加载 Skill。返回 `ready` 仅表示具备进入下一阶段的配置条件，不表示已经可以安全执行调查。
 
-**当前实现进度：授权配置、预检和快照物化基础能力已具备，但 DeepQuery 尚不可执行。**
+**当前实现进度：DeepQuery 已具备独立 Run 队列、Worker、TRAE ACP 调用和隔离视图构建；Raw Locator 的逐项绑定校验仍由后续 Evidence Contract 补齐。**
 
 `deepquery_snapshot.materialize_raw_sources()` 是供后续 Worker 调用的独立快照构建器：
 - Git 来源通过 `git rev-parse --verify <ref>^{commit}` 固定完整 Commit SHA，并从该 Commit 生成归档；不会把工作区未提交修改混入快照。
@@ -67,19 +67,32 @@ knowledge_bases:
 - 清单缺失、路径穿越、符号链接、文件篡改、Revision 不匹配或取消都会使构建失败，并清理不完整的 View。
 - 单来源最多 64 MiB，全部来源合计最多 256 MiB；单文件最多 16 MiB。
 
-**当前 PR 仅提供并测试 ACP View 构建器，不启动 ACP，也不创建 DeepQuery Run。** 下一步需要将其接入独立 DeepQuery Worker：重新核对可信授权配置、创建和销毁快照/View、固定本轮 Manifest / Revision、隔离 DeepQuery 会话，并验证 Agent 返回的 Raw Locator。UI 在该 Worker 和引用契约完成前不开放实际 DeepQuery 执行入口。
+**DeepQuery Worker 的执行边界：**
+- DeepQuery 使用独立的 `deepquery` operation 和独立队列，不进入 Query Chat，也不复用 Query ACP Session。
+- Worker 执行前重新读取可信 `config.yaml`，要求 Knowledge Base 路径与 Raw Source allowlist 和提交 Run 时一致；Skill 不可用或来源授权变化时失败关闭。
+- 每个 Run 新建独立目录，先通过 Reader 构建 Wiki-only 视图，再固定 Raw Snapshot 并构建经过 Manifest / SHA-256 校验的 Raw View。TRAE ACP 的 cwd 仅为该组合视图，不是原始工作区。
+- Wiki 视图位于 `./wiki`，Raw 视图位于 `./raw`；完整 Raw Manifest 位于 `./raw/deepquery-manifest.json`。原始来源路径不会传给 ACP。
+- Worker 使用 TRAE ACP 的 `--sandbox read-only`，不允许额外权限请求；每个 Run 使用全新 Session，不恢复或共享 Query Session。
+- 取消、租约、进度事件和失败处理复用 Run Store 的控制面；DeepQuery Worker 心跳独立于 Query Worker。
+- 成功发布前清理临时快照和 ACP View；若无法确认 ACP 进程树停止，则保留目录并停止 Worker，避免误删仍在使用的文件。
+
+DeepQuery 结果目前校验 JSON 结构、Outcome 和 Locator 字段的基本形状；**尚未证明 source_id / revision / path / 行号确实对应本轮 Manifest 中的文件内容**。在后续 Evidence Contract 完成前，不能把模型返回的 Locator 标记为已验证证据。Web 目前只提供 API Run 创建能力，尚未开放 DeepQuery UI。
 
 Web 通过 ACP v1 与本地 TRAE Agent 通信，不需要模型 API、外部 JSON Adapter 或 engineer-llm-wiki Skill 仓库。Python SDK 固定为 agent-client-protocol 1.1.0。
 
 ## 启动
 
-安装并登录 TRAE CLI 后，运行 python -m engineer_wiki_web.launch。启动器先运行 ACP 诊断，再启动 Web 和 Worker。单独调试 Worker：
+安装并登录 TRAE CLI 后，运行 `python -m engineer_wiki_web.launch`。启动器先运行 Query ACP 诊断，再启动 Web、Query Worker；当至少一个 Knowledge Base 配置了 Raw Sources 时，也会启动独立 DeepQuery Worker。单独调试 Worker：
 
 ```bash
 python -m engineer_wiki_web.query_worker
+python -m engineer_wiki_web.deepquery_worker
 ```
 
-- --timeout 默认 300 秒，范围 1–3600 秒。
+也可通过安装后的命令入口启动：`engineer-wiki-query-worker` 与 `engineer-wiki-deepquery-worker`。
+
+- Query `--timeout` 默认 300 秒，范围 1–3600 秒。
+- DeepQuery `--timeout` 默认 900 秒，范围 1–3600 秒。
 - --once 只执行一次领取。
 - ACP Server 由 Worker 启动：
 
