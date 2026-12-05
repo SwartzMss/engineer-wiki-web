@@ -186,6 +186,7 @@ class DeepQueryWorker:
             request, config = self.store.turn_inputs(run_id, self.worker_id)
             kb = KnowledgeBase.model_validate(config)
             kb = self.verify_authorization(kb)
+            control.progress("snapshotting", "正在固定本轮 Wiki 与授权 Raw Source 版本。")
             wiki = load_snapshot_data(kb, self.root, checkpoint=control.checkpoint, use_cache=False)
             if request["input"]["snapshot_id"] != wiki["snapshot_id"]:
                 raise QueryFailure("Wiki 快照已变化，请刷新后重新提交 DeepQuery")
@@ -195,6 +196,11 @@ class DeepQueryWorker:
             raw_snapshot_root = run_root / "raw-snapshot"
             raw_manifest = materialize_raw_sources(
                 kb, self.root, raw_snapshot_root, checkpoint=control.checkpoint,
+            )
+            control.progress(
+                "snapshot_pinned",
+                f"已固定 Raw Snapshot {raw_manifest['snapshot_id'][:16]}，"
+                f"共 {len(raw_manifest['sources'])} 个授权来源。",
             )
             control.checkpoint(force=True)
             phase = "构建只读调查视图"
