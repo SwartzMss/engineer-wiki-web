@@ -162,6 +162,12 @@ def test_deepquery_parent_must_be_completed_and_keep_wiki_snapshot(tmp_path):
     with pytest.raises(RunStateConflict, match="已完成"):
         _enqueue(store, kb, tmp_path, key="deepquery-child", parent_run_id=parent["run_id"])
 
+    snapshot_id = parent["request"]["input"]["snapshot_id"]
+    with store._connection() as connection:
+        connection.execute(
+            "UPDATE runs SET execution_status='completed', outcome='PASS', query_result_json=? WHERE run_id=?",
+            (json.dumps({"wiki_snapshot_id": snapshot_id, "answer": "parent"}), parent["run_id"]),
+        )
     with pytest.raises(RunStateConflict, match="Wiki Snapshot"):
         store.get_deepquery_parent_context(
             parent["run_id"], kb.knowledge_base_id, "f" * 64,
