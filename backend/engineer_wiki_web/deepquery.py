@@ -7,25 +7,13 @@ from pathlib import Path
 from typing import Any
 
 from .models import KnowledgeBase
-from .paths import PathPolicyError, is_mount_point, resolve_workspace_path
+from .paths import PathPolicyError, is_mount_point, resolve_raw_source_path
 from .skill_discovery import discover_skills
-
-
-def _has_symlink_component(root: Path, location: str) -> bool:
-    current = root
-    for part in Path(location).parts:
-        current = current / part
-        try:
-            if stat.S_ISLNK(current.lstat().st_mode):
-                return True
-        except OSError:
-            return False
-    return False
 
 
 def inspect_raw_sources(knowledge_base: KnowledgeBase, workspace_root: Path) -> list[dict[str, Any]]:
     """Check only explicitly configured paths; never discover arbitrary nearby repos."""
-    root = workspace_root.resolve(strict=True)
+    workspace = workspace_root.resolve(strict=True)
     results = []
     for source in knowledge_base.raw_sources:
         base = {
@@ -35,9 +23,7 @@ def inspect_raw_sources(knowledge_base: KnowledgeBase, workspace_root: Path) -> 
             "ref": source.ref,
         }
         try:
-            if _has_symlink_component(root, source.location):
-                raise PathPolicyError("Raw Source 路径包含符号链接")
-            path = resolve_workspace_path(root, source.location)
+            path = resolve_raw_source_path(workspace, source.location)
             if is_mount_point(path):
                 raise PathPolicyError("Raw Source 不允许跨越挂载点")
             info = path.lstat()
