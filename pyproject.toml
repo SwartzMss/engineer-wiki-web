@@ -17,6 +17,10 @@ dependencies = [
   "uvicorn[standard]>=0.30,<1.0",
 ]
 
+[project.scripts]
+engineer-wiki-query-worker = "engineer_wiki_web.query_worker:main"
+engineer-wiki-deepquery-worker = "engineer_wiki_web.deepquery_worker:main"
+
 [project.optional-dependencies]
 dev = [
   "httpx>=0.27,<1.0",
