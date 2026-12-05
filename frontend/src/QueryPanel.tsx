@@ -5,6 +5,7 @@ import type { ChatSession, ChatSummary, QueryRun } from './api';
 import type { WikiPageSummary } from './types';
 import { applyRun, createChatRequestGate, mergeChatDelta, terminalPrefix } from './chat-state';
 import { SafeMarkdown } from './SafeMarkdown';
+import { splitAnswerSections } from './answer-sections';
 
 const labels: Record<QueryRun['execution_status'], string> = {
   queued: '排队中', starting: '准备 Wiki 查询视图', running: '回答中', cancel_requested: '正在取消',
@@ -257,20 +258,38 @@ export default function QueryPanel({ knowledgeBaseId, snapshotId, pages, onNavig
           </div>}
           {current?.turns.map(turn => {
             const result = turn.query_result;
+            const answerSections = result ? splitAnswerSections(result.answer) : null;
             return <section className="chat-turn" key={turn.run_id}>
               <div className="chat-user-message">{turn.request.input.question}</div>
               <div className="chat-agent-message">
                 {result ? <>
-                  <div className="markdown-body chat-markdown"><SafeMarkdown markdown={result.answer} /></div>
-                  {result.citations.length > 0 && <ul className="reader-query-citations">
-                    {result.citations.map(citation => (
-                      <li key={citation.page_id}>
-                        <button type="button" disabled={result.snapshot_id !== snapshotId}
-                          onClick={() => onNavigate(citation.page_id)}><BookOpen size={14} aria-hidden="true" />
-                          {pages.find(page => page.page_id === citation.page_id)?.title ?? citation.page_id}</button>
-                      </li>
-                    ))}
-                  </ul>}
+                  <div className="markdown-body chat-markdown">
+                    <SafeMarkdown markdown={answerSections?.answer ?? result.answer} />
+                  </div>
+                  {answerSections?.footnotes && <details className="chat-generated-footnotes">
+                    <summary>
+                      <span className="chat-generated-footnotes-title">模型生成的补充说明</span>
+                      <span className="chat-generated-footnotes-note">未经独立验证</span>
+                    </summary>
+                    <div className="chat-generated-footnotes-content">
+                      <div className="markdown-body chat-markdown">
+                        <SafeMarkdown markdown={answerSections.footnotes} />
+                      </div>
+                    </div>
+                  </details>}
+                  {result.citations.length > 0 && <section className="reader-query-citation-section"
+                    aria-label="Wiki 页面引用">
+                    <div className="reader-query-citation-heading">Wiki 页面引用</div>
+                    <ul className="reader-query-citations">
+                      {result.citations.map(citation => (
+                        <li key={citation.page_id}>
+                          <button type="button" disabled={result.snapshot_id !== snapshotId}
+                            onClick={() => onNavigate(citation.page_id)}><BookOpen size={14} aria-hidden="true" />
+                            {pages.find(page => page.page_id === citation.page_id)?.title ?? citation.page_id}</button>
+                        </li>
+                      ))}
+                    </ul>
+                  </section>}
                 </> : <>
                   <small>{labels[turn.execution_status]}</small>
                   {turn.failure_message && <p role="alert">{turn.failure_message}</p>}

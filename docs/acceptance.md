@@ -29,6 +29,7 @@ Windows 和 Linux 分别记录；真实 TRAE 未验证的平台不得标记为�
 | R09 | 接入包含旧版 _meta 记录的 Wiki | 旧管理记录不作为页面或知识实体展示；Markdown 正常读取 |
 | R10 | 页面引用 Wiki 内相对图片 | PNG/JPEG/GIF/WebP/AVIF/BMP 正常预览；远程图片、SVG、超大图片和目录穿越被拒绝 |
 | R11 | Reader / Chat 包含 Mermaid 流程图、时序图及普通代码块 | Mermaid 图表正常渲染；非法图表回退显示源码；普通代码块保持原样 |
+| R12 | Chat 回答包含 `## Footnotes` 且返回 `citations` | Footnotes 默认折叠并标注未经独立验证；Wiki 页面引用单独显示为可点击入口 |
 
 ## 2. ACP 实机诊断及安全边界
 

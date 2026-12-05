@@ -270,7 +270,51 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .chat-markdown { margin: 0; }
 .chat-markdown > :first-child { margin-block-start: 0; }
 .chat-markdown > :last-child { margin-block-end: 0; }
-.reader-query-citations { list-style: none; padding: 0; margin: .75rem 0 0; display: flex; flex-wrap: wrap; gap: .4rem; }
+.chat-generated-footnotes {
+  margin-block-start: .7rem;
+  border: 1px solid var(--line);
+  border-radius: .55rem;
+  background: var(--surface);
+}
+.chat-generated-footnotes > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .4rem .55rem;
+  padding: .55rem .7rem;
+  color: var(--muted);
+  font-size: .84rem;
+  list-style: none;
+}
+.chat-generated-footnotes > summary::-webkit-details-marker { display: none; }
+.chat-generated-footnotes > summary::after {
+  content: "展开";
+  margin-inline-start: auto;
+  color: var(--accent);
+  font-size: .78rem;
+}
+.chat-generated-footnotes[open] > summary::after { content: "收起"; }
+.chat-generated-footnotes-title { color: #dce7ec; font-weight: 600; }
+.chat-generated-footnotes-note {
+  padding: .08rem .4rem;
+  border: 1px solid #665438;
+  border-radius: 999px;
+  color: var(--warning);
+  font-size: .72rem;
+}
+.chat-generated-footnotes-content {
+  padding: .05rem .75rem .7rem;
+  border-block-start: 1px solid var(--line);
+}
+.chat-generated-footnotes-content .chat-markdown { font-size: .9rem; }
+.reader-query-citation-section { margin-block-start: .8rem; }
+.reader-query-citation-heading {
+  margin-block-end: .35rem;
+  color: var(--muted);
+  font-size: .78rem;
+  font-weight: 650;
+}
+.reader-query-citations { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: .4rem; }
 .reader-query-citations button {
   display: inline-flex; align-items: center; gap: .4rem; padding: .35rem .55rem;
   color: var(--accent); background: var(--accent-wash); border: 1px solid #396452; border-radius: .45rem; text-align: start;
