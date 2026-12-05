@@ -38,7 +38,7 @@ wiki/
 ```
 
 - 递归读取 UTF-8 Markdown（扩展名 .md，大小写不敏感）。
-- 不要求 Frontmatter、页面 ID、页面类型、审核状态或固定目录结构。
+- 不要求 Frontmatter、页面 ID、页面类型、审核状态或固定目录结构。Reader 不解析 YAML Frontmatter；如果仍保留旧 Frontmatter，它会作为 Markdown 内容显示。
 - 页面标题优先取正文第一个一级标题（# Title）；没有一级标题时使用文件名。
 - 页面 ID 由 Wiki 根目录相对路径的 SHA-256 派生。同一路径内容修改时 ID 保持不变；移动或重命名文件会产生新 ID。
 - 页面之间使用普通相对 Markdown 链接。Graph 只展示这些显式链接。

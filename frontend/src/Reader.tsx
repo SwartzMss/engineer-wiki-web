@@ -209,7 +209,7 @@ function PageGraphPanel({
                     return (
                       <path
                         key={edge.id}
-                        className={'reader-graph-edge reader-graph-edge--page-link'
+                        className={'reader-graph-edge reader-graph-edge--page_link'
                           + (related ? ' is-related' : ' is-dimmed')}
                         d={edge.path}
                         markerEnd="url(#reader-graph-arrow)"
