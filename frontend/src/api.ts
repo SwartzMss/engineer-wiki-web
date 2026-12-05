@@ -5,7 +5,6 @@ import type {
   WikiSnapshot,
   SearchResponse,
   WikiPage,
-  RawSourceConfig,
 } from './types';
 
 export class ApiError extends Error {
