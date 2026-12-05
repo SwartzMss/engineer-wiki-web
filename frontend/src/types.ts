@@ -21,6 +21,7 @@ export interface KnowledgeBase {
   knowledge_base_id: string;
   display_name: string;
   path: string;
+  raw_sources?: RawSourceConfig[];
   validation: KnowledgeBaseValidation;
 }
 
