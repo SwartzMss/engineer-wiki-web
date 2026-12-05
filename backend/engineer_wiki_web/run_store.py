@@ -128,7 +128,7 @@ class RunStore:
             connection.close()
 
     def _initialize(self) -> None:
-        # Schema v4 keeps conversation/run/event records, not obsolete workflow
+        # Schema v5 keeps conversation/run/event records, not obsolete workflow
         # and worktree columns. Stop the previous Worker before upgrading.
         with self._connection() as connection:
             connection.execute("PRAGMA foreign_keys=OFF")
