@@ -61,13 +61,14 @@ async function fixture(page) {
     if (path === base + '/graph') {
       state.graphRequests.push(url.searchParams.get('page_id'));
       return send({
-      knowledge_base_id: kb, snapshot_id: state.snapshot, nodes: pages,
-      edges: [{
-        source_page_id: 'overview', target_page_id: 'core',
-        link_text: '阅读核心模块', target_path: 'modules/core.md', anchor: null,
-      }],
-      warnings: [], truncated: false,
-    });
+        knowledge_base_id: kb, snapshot_id: state.snapshot, nodes: pages,
+        edges: [{
+          source_page_id: 'overview', target_page_id: 'core',
+          link_text: '阅读核心模块', target_path: 'modules/core.md', anchor: null,
+        }],
+        warnings: [], truncated: false,
+      });
+    }
     if (path === base + '/chat-status') return send({ runner_available: state.online });
     if (path === base + '/chats') {
       if (method === 'GET') return send({ chats: state.chats });
