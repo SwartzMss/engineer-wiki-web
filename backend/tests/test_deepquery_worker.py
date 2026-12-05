@@ -284,7 +284,7 @@ def test_evidence_contract_rejects_duplicate_citations(tmp_path):
 def test_evidence_contract_rejects_non_utf8_file_for_line_citations(tmp_path):
     kb, _, _ = _setup(tmp_path)
     source_file = tmp_path / "source-code/startup.c"
-    source_file.write_bytes(b"\\xff\\xfe\\x00")
+    source_file.write_bytes(b"\xff\xfe\x00")
     snapshot_root = tmp_path / "raw-snapshot-binary"
     manifest = materialize_raw_sources(kb, tmp_path, snapshot_root)
     raw_view = tmp_path / "raw-view-binary"
@@ -322,7 +322,7 @@ def test_evidence_contract_allows_verified_file_level_locator_without_line_numbe
 def test_evidence_contract_rejects_line_ranges_over_200_lines(tmp_path):
     kb, _, _ = _setup(tmp_path)
     source_file = tmp_path / "source-code/startup.c"
-    source_file.write_text("\\n".join(f"line {index}" for index in range(1, 251)), encoding="utf-8")
+    source_file.write_text("\n".join(f"line {index}" for index in range(1, 251)), encoding="utf-8")
     snapshot_root = tmp_path / "raw-snapshot-long"
     manifest = materialize_raw_sources(kb, tmp_path, snapshot_root)
     raw_view = tmp_path / "raw-view-long"
@@ -344,7 +344,7 @@ def test_evidence_contract_rejects_view_file_changed_after_manifest_verification
     answer, manifest, raw_view, _ = _evidence_fixture(tmp_path)
     source_file = raw_view / "sources/source-code/startup.c"
     source_file.chmod(0o600)
-    source_file.write_text("tampered\\n", encoding="utf-8")
+    source_file.write_text("tampered\n", encoding="utf-8")
 
     with pytest.raises(ValueError, match="摘要与 Manifest 不一致"):
         verify_deepquery_citations(answer, manifest, raw_view)
