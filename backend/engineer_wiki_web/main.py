@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 from .config import load_config
@@ -11,6 +11,7 @@ from .validation import validate_knowledge_base
 from .reader import (
     ReaderError,
     load_snapshot_data,
+    read_asset,
     read_page,
     read_snapshot,
 )
@@ -114,7 +115,15 @@ def _load_reader_knowledge_base(knowledge_base_id: str):
 
 
 def _reader_error(error: ReaderError) -> HTTPException:
-    status_code = 404 if error.code in {"page_not_found", "invalid_page_id"} else 409
+    status_code = {
+        "page_not_found": 404,
+        "asset_not_found": 404,
+        "invalid_page_id": 404,
+        "invalid_asset_path": 422,
+        "unsupported_asset_type": 415,
+        "asset_too_large": 413,
+        "snapshot_changed": 409,
+    }.get(error.code, 409)
     return HTTPException(
         status_code=status_code,
         detail={"code": error.code, "message": str(error)},
@@ -231,6 +240,37 @@ def get_page(knowledge_base_id: str, page_id: str) -> dict:
     settings, knowledge_base = _load_reader_knowledge_base(knowledge_base_id)
     try:
         return read_page(knowledge_base, settings.workspace_root, page_id)
+    except ReaderError as error:
+        raise _reader_error(error) from error
+
+
+@app.get("/api/v1/knowledge-bases/{knowledge_base_id}/assets")
+def get_asset(
+    knowledge_base_id: str,
+    page_id: str = Query(..., max_length=128),
+    path: str = Query(..., min_length=1, max_length=1024),
+    snapshot_id: str = Query(..., max_length=128),
+    root_relative: bool = False,
+) -> Response:
+    settings, knowledge_base = _load_reader_knowledge_base(knowledge_base_id)
+    try:
+        content, media_type = read_asset(
+            knowledge_base,
+            settings.workspace_root,
+            page_id=page_id,
+            asset_path=path,
+            snapshot_id=snapshot_id,
+            root_relative=root_relative,
+        )
+        return Response(
+            content=content,
+            media_type=media_type,
+            headers={
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+                "Cross-Origin-Resource-Policy": "same-origin",
+            },
+        )
     except ReaderError as error:
         raise _reader_error(error) from error
 

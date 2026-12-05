@@ -376,3 +376,37 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 
 .reader-query-citations > li { display: grid; justify-items: start; gap: .35rem; min-inline-size: 0; }
 .chat-knowledge-citation { width: 100%; box-sizing: border-box; }
+
+
+/* Wiki-local images and sanitized Mermaid diagrams */
+.markdown-body .wiki-image {
+  display: block;
+  max-inline-size: 100%;
+  max-block-size: min(70vh, 48rem);
+  block-size: auto;
+  margin: 1rem auto;
+  object-fit: contain;
+  border: 1px solid var(--line);
+  border-radius: .6rem;
+  background: #11191d;
+}
+.markdown-body .wiki-mermaid {
+  display: block;
+  max-inline-size: 100%;
+  margin: 1rem 0;
+  padding: .85rem;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: .6rem;
+  background: #11191d;
+}
+.markdown-body .wiki-mermaid-svg svg {
+  display: block;
+  max-inline-size: 100%;
+  block-size: auto;
+  margin-inline: auto;
+}
+.markdown-body .wiki-mermaid-loading { color: var(--muted); font-size: .85rem; }
+.markdown-body .wiki-mermaid--error { color: var(--warning); }
+.markdown-body .wiki-mermaid--error p { margin-block-start: 0; }
+.markdown-body .wiki-mermaid--error pre { color: #dce7ec; }

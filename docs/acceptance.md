@@ -27,6 +27,8 @@ Windows 和 Linux 分别记录；真实 TRAE 未验证的平台不得标记为�
 | R07 | 使用无 Frontmatter 的 Wiki | 页面标题、ID 和链接正常；不要求专有目录或元数据 |
 | R08 | Wiki 页面含 Raw Source / Revision / Locator 脚注 | 原样安全渲染；Web 不声称重新读取或验证原始来源 |
 | R09 | 接入包含旧版 _meta 记录的 Wiki | 旧管理记录不作为页面或知识实体展示；Markdown 正常读取 |
+| R10 | 页面引用 Wiki 内相对图片 | PNG/JPEG/GIF/WebP/AVIF/BMP 正常预览；远程图片、SVG、超大图片和目录穿越被拒绝 |
+| R11 | 页面包含 Mermaid 流程图、时序图及普通代码块 | Mermaid 图表正常渲染；非法图表回退显示源码；普通代码块保持原样 |
 
 ## 2. ACP 实机诊断及安全边界
 

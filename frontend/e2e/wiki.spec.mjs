@@ -34,13 +34,20 @@ async function fixture(page) {
       knowledge_base_id: kb, display_name: '演示知识库', snapshot_id: state.snapshot,
       page_count: 2, hidden_page_count: 0, warning_count: 0, pages, warnings: [],
     });
+    if (path === base + '/assets') {
+      return route.fulfill({
+        status: 200,
+        contentType: 'image/png',
+        body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADUlEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC', 'base64'),
+      });
+    }
     if (path.startsWith(base + '/pages/')) {
       const item = pages.find(candidate => path.endsWith('/' + candidate.page_id));
       return send({
         ...item, knowledge_base_id: kb, snapshot_id: state.snapshot,
         markdown: item === overview
           ? '# 演示总览\n\n这里是演示入口。[阅读核心模块](modules/core.md)'
-          : '# 核心模块\n\n启动流程：初始化后开始处理任务。',
+          : '# 核心模块\n\n启动流程：初始化后开始处理任务。\n\n![模块图](../assets/core.png)\n\n~~~mermaid\nflowchart TD\n  A[初始化] --> B[处理任务]\n~~~',
       });
     }
     if (path === base + '/search') return send({
@@ -118,6 +125,9 @@ test('Workspace opens on the page graph, with articles available from nodes and 
   await page.getByRole('button', { name: '打开页面：演示总览' }).click();
   await page.getByRole('link', { name: '阅读核心模块' }).click();
   await expect(page.locator('.reader-article h1')).toHaveText('核心模块');
+  await expect(page.locator('.reader-article img[alt="模块图"]')).toBeVisible();
+  await expect(page.locator('.reader-article img[alt="模块图"]')).toHaveAttribute('src', /\/assets\?/);
+  await expect(page.locator('.reader-article .wiki-mermaid svg')).toBeVisible({ timeout: 15000 });
   await expect(page.locator('.reader-graph-node--page.is-selected')).toHaveCount(1);
   await page.reload();
   await expect(page.getByRole('dialog').locator('h1')).toHaveText('核心模块');

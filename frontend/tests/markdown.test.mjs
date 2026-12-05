@@ -38,3 +38,21 @@ test('raw HTML, dangerous links and image loads are blocked', () => {
 test('unfinished streaming code block renders without error', () => {
   assert.match(render('~~~python\nprint("hello")'), /<pre><code/);
 });
+
+
+test('Mermaid fences become diagram containers while ordinary code remains code', () => {
+  const html = render([
+    '~~~mermaid',
+    'flowchart TD',
+    '  A[输入] --> B[处理]',
+    '~~~',
+    '',
+    '~~~python',
+    'print("hello")',
+    '~~~',
+  ].join('\n'));
+  assert.match(html, /class="wiki-mermaid"/);
+  assert.match(html, /正在渲染 Mermaid 图表/);
+  assert.match(html, /<pre><code class="language-python">/);
+  assert.match(html, /print\(&quot;hello&quot;\)/);
+});
