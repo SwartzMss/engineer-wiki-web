@@ -299,7 +299,7 @@ def test_deepquery_run_is_standalone_and_idempotent(tmp_path):
     assert repeated_created is False
     assert repeated["run_id"] == first["run_id"]
     assert first["operation"] == "deepquery"
-    assert first["request"]["input"] == {"question": "分析启动流程中的竞态"}
+    assert first["request"]["input"] == {"question": "分析启动流程中的竞态", "snapshot_id": "a" * 64}
     assert store.claim_next_run("deepquery-worker", operation="query") is None
     claimed = store.claim_next_run("deepquery-worker", operation="deepquery")
     assert claimed["run_id"] == first["run_id"]
