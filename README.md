@@ -11,7 +11,7 @@
 
 Web 只消费知识，不负责生成、修改或发布知识。不依赖 Git、Skill 仓库、独立模型 API 或 Registry。
 
-Reader 支持 Wiki 目录内的 PNG、JPEG、GIF、WebP、AVIF、BMP 图片，以及 Mermaid 围栏代码块。远程图片、SVG 图片和原始 HTML 不会被加载或执行；图片资源必须位于当前 Wiki 目录内，单文件不超过 10 MiB。
+Reader 支持 Wiki 目录内的 PNG、JPEG、GIF、WebP、AVIF、BMP 图片，图片资源必须位于当前 Wiki 目录内，单文件不超过 10 MiB。Reader 和 Chat 均支持 Mermaid 围栏代码块；Mermaid 在浏览器端按需加载，生成的 SVG 会经过清理。远程图片、SVG 图片和原始 HTML 不会被加载或执行。
 
 ## 快速开始
 
