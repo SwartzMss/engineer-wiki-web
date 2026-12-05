@@ -331,6 +331,9 @@ def _run_store_http_error(error: Exception) -> HTTPException:
 _RUNNER_NOT_CONNECTED_MESSAGE = (
     "TRAE ACP Query Worker 由管理员独立启动；runner_available 仅表示近期心跳。"
 )
+_DEEPQUERY_RUNNER_MESSAGE = (
+    "TRAE ACP DeepQuery Worker 由管理员独立启动；runner_available 仅表示近期心跳。"
+)
 
 
 @app.get("/api/v1/knowledge-bases/{knowledge_base_id}/chat-status")
@@ -439,7 +442,8 @@ def get_run(run_id: str) -> dict:
                 else store.deepquery_worker_available() if run["operation"] == "deepquery"
                 else False
             ),
-            "message": _RUNNER_NOT_CONNECTED_MESSAGE,
+            "message": _RUNNER_NOT_CONNECTED_MESSAGE if run["operation"] == "query"
+                else _DEEPQUERY_RUNNER_MESSAGE if run["operation"] == "deepquery" else "",
         }
     except (RunStoreError, OSError, sqlite3.Error) as error:
         raise _run_store_http_error(error) from error
