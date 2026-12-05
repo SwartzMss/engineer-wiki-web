@@ -47,7 +47,10 @@ def inspect_raw_sources(knowledge_base: KnowledgeBase, workspace_root: Path) -> 
                 if not stat.S_ISDIR(info.st_mode):
                     raise PathPolicyError("Git Raw Source 必须是仓库目录")
                 marker = path / ".git"
-                marker_info = marker.lstat()
+                try:
+                    marker_info = marker.lstat()
+                except FileNotFoundError as error:
+                    raise PathPolicyError("Git 仓库标记无效：缺少 .git") from error
                 if stat.S_ISLNK(marker_info.st_mode) or not (
                     stat.S_ISDIR(marker_info.st_mode) or stat.S_ISREG(marker_info.st_mode)
                 ):
