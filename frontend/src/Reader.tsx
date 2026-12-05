@@ -601,9 +601,10 @@ export default function ReaderView({ knowledgeBaseId }: ReaderProps) {
           <RefreshCw size={16} aria-hidden="true" className={snapshotLoading ? 'spin' : ''} /> <span>更新快照</span>
         </button>
       </div>
-      <main className={view === 'chat' ? 'workspace-content workspace-content--chat' : 'workspace-content'}>
+      <main className={view === 'chat' || view === 'deepquery'
+        ? 'workspace-content workspace-content--chat' : 'workspace-content'}>
         <section className="workspace-graph" aria-labelledby="graph-heading" hidden={view !== 'graph'}>
-          <header className="workspace-panel-heading graph-heading">
+          <header className="workspace-panel-heading workspace-page-heading graph-heading">
             <h1 id="graph-heading">页面关系图</h1>
             <p>展示 Markdown 页面之间的链接关系；点击节点打开对应正文。</p>
           </header>

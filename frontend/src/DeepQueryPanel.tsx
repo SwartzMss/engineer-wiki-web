@@ -1,14 +1,16 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import {
+  ArrowUp,
   Check,
+  ChevronDown,
   Copy,
   FileCode2,
   LoaderCircle,
-  Play,
+  Plus,
   RefreshCw,
+  SearchCode,
   ShieldCheck,
-  Square,
 } from 'lucide-react';
 import {
   cancelDeepQueryRun,
@@ -16,6 +18,8 @@ import {
   fetchDeepQueryEvents,
   fetchDeepQueryEvidencePreview,
   fetchDeepQueryRun,
+  fetchDeepQuerySession,
+  fetchDeepQuerySessions,
   fetchDeepQueryStatus,
 } from './api';
 import type {
@@ -23,6 +27,8 @@ import type {
   DeepQueryEvent,
   DeepQueryEvidencePreview,
   DeepQueryRun,
+  DeepQuerySession,
+  DeepQuerySessionSummary,
   DeepQueryStatus,
   QueryOutcome,
 } from './api';
@@ -171,14 +177,25 @@ export default function DeepQueryPanel({
   const [statusLoading, setStatusLoading] = useState(true);
   const [statusError, setStatusError] = useState<string | null>(null);
   const [question, setQuestion] = useState('');
-  const [followupQuestion, setFollowupQuestion] = useState('');
-  const [history, setHistory] = useState<DeepQueryRun[]>([]);
-  const [run, setRun] = useState<DeepQueryRun | null>(null);
+  const [sessions, setSessions] = useState<DeepQuerySessionSummary[]>([]);
+  const [sessionsLoading, setSessionsLoading] = useState(true);
+  const [sessionsError, setSessionsError] = useState<string | null>(null);
+  const [selectedSessionId, setSelectedSessionId] = useState('');
+  const [session, setSession] = useState<DeepQuerySession | null>(null);
+  const [sessionLoading, setSessionLoading] = useState(false);
+  const [sessionError, setSessionError] = useState<string | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [events, setEvents] = useState<DeepQueryEvent[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pollError, setPollError] = useState<string | null>(null);
+  const latestRun = session?.runs.at(-1) ?? null;
+  const active = !!latestRun && !terminalStatuses.has(latestRun.execution_status);
+  const resultSnapshotChanged = !!session && session.snapshot_id !== snapshotId;
+  const canContinue = !!latestRun && latestRun.execution_status === 'completed'
+    && !!latestRun.query_result && !resultSnapshotChanged && !!status?.ready;
+  const failureEvent = [...events].reverse().find(event => event.level === 'error');
 
   async function refreshStatus(signal?: AbortSignal) {
     setStatusLoading(true);
@@ -195,58 +212,150 @@ export default function DeepQueryPanel({
     }
   }
 
+  async function refreshSessions(signal?: AbortSignal) {
+    setSessionsLoading(true);
+    setSessionsError(null);
+    try {
+      const next = await fetchDeepQuerySessions(knowledgeBaseId, signal);
+      if (!signal?.aborted) setSessions(next);
+    } catch (err) {
+      if (!signal?.aborted) {
+        setSessionsError(err instanceof Error ? err.message : '无法读取调查记录');
+      }
+    } finally {
+      if (!signal?.aborted) setSessionsLoading(false);
+    }
+  }
+
   useEffect(() => {
     const controller = new AbortController();
-    setRun(null);
-    setHistory([]);
+    setStatus(null);
+    setSessions([]);
+    setSelectedSessionId('');
+    setSession(null);
     setEvents([]);
     setQuestion('');
-    setFollowupQuestion('');
     void refreshStatus(controller.signal);
+    void refreshSessions(controller.signal);
     return () => controller.abort();
   }, [knowledgeBaseId]);
 
   useEffect(() => {
-    if (!run || terminalStatuses.has(run.execution_status)) return;
+    if (!selectedSessionId) {
+      setSession(null);
+      setSessionLoading(false);
+      setSessionError(null);
+      setEvents([]);
+      return;
+    }
     const controller = new AbortController();
-    const timer = window.setInterval(() => {
-      void fetchDeepQueryRun(run.run_id, controller.signal)
-        .then(next => {
-          if (!controller.signal.aborted) {
-            setRun(next);
-            setPollError(null);
+    setSession(null);
+    setSessionLoading(true);
+    setSessionError(null);
+    setPollError(null);
+    fetchDeepQuerySession(knowledgeBaseId, selectedSessionId, controller.signal)
+      .then(async next => {
+        if (controller.signal.aborted) return;
+        setSession(next);
+        const current = next.runs.at(-1);
+        if (current) {
+          try {
+            setEvents(await fetchDeepQueryEvents(current.run_id, controller.signal));
+          } catch {
+            // The saved conversation is still readable if its event log is not.
           }
-        })
-        .catch(err => {
-          if (!controller.signal.aborted) {
-            setPollError(err instanceof Error ? err.message : '暂时无法获取调查进度');
-          }
-        });
-      void fetchDeepQueryEvents(run.run_id, controller.signal)
-        .then(next => {
-          if (!controller.signal.aborted) setEvents(next);
-        })
-        .catch(err => {
-          if (!controller.signal.aborted) {
-            setPollError(err instanceof Error ? err.message : '暂时无法获取调查事件');
-          }
-        });
-    }, 1200);
+        }
+      })
+      .catch(err => {
+        if (!controller.signal.aborted) {
+          setSessionError(err instanceof Error ? err.message : '无法打开这条调查会话');
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setSessionLoading(false);
+      });
+    return () => controller.abort();
+  }, [knowledgeBaseId, selectedSessionId]);
+
+  function applyRunToSession(sessionId: string, next: DeepQueryRun) {
+    setSession(current => {
+      if (!current || current.session_id !== sessionId) return current;
+      const runs = current.runs.map(item => item.run_id === next.run_id ? next : item);
+      return { ...current, runs };
+    });
+    setSessions(items => items.map(item => item.session_id === sessionId
+      ? {
+        ...item,
+        execution_status: next.execution_status,
+        outcome: next.outcome,
+        updated_at: next.updated_at ?? item.updated_at,
+      }
+      : item));
+  }
+
+  useEffect(() => {
+    if (!session || !selectedSessionId || !latestRun || terminalStatuses.has(latestRun.execution_status)) return;
+    const sessionId = session.session_id;
+    const runId = latestRun.run_id;
+    const controller = new AbortController();
+    let timer: number | undefined;
+    async function poll() {
+      try {
+        const [next, nextEvents] = await Promise.all([
+          fetchDeepQueryRun(runId, controller.signal),
+          fetchDeepQueryEvents(runId, controller.signal),
+        ]);
+        if (controller.signal.aborted) return;
+        applyRunToSession(sessionId, next);
+        setEvents(nextEvents);
+        setPollError(null);
+        if (terminalStatuses.has(next.execution_status)) {
+          void refreshSessions();
+        } else {
+          timer = window.setTimeout(poll, 1200);
+        }
+      } catch (err) {
+        if (!controller.signal.aborted) {
+          setPollError(err instanceof Error ? err.message : '暂时无法获取调查进度');
+          timer = window.setTimeout(poll, 3000);
+        }
+      }
+    }
+    void poll();
     return () => {
       controller.abort();
-      window.clearInterval(timer);
+      if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [run?.run_id, run?.execution_status]);
+  }, [session?.session_id, latestRun?.run_id, latestRun?.execution_status, selectedSessionId]);
+
+  function selectSession(sessionId: string) {
+    if (submitting || sessionId === selectedSessionId) return;
+    setSelectedSessionId(sessionId);
+    setQuestion('');
+    setError(null);
+    setPollError(null);
+    setHistoryOpen(false);
+  }
+
+  function startNewSession() {
+    if (submitting) return;
+    setSelectedSessionId('');
+    setSession(null);
+    setEvents([]);
+    setQuestion('');
+    setError(null);
+    setPollError(null);
+    setHistoryOpen(false);
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const trimmed = question.trim();
-    if (!trimmed || !status?.ready || submitting || (run && !terminalStatuses.has(run.execution_status))) return;
+    if (!trimmed || !status?.ready || submitting || active || sessionLoading) return;
+    if (selectedSessionId && !canContinue) return;
     setSubmitting(true);
     setError(null);
     setPollError(null);
-    setRun(null);
-    setHistory([]);
     setEvents([]);
     try {
       const created = await createDeepQueryRun(
@@ -254,10 +363,44 @@ export default function DeepQueryPanel({
         trimmed,
         'deepquery-' + crypto.randomUUID(),
         snapshotId,
+        selectedSessionId ? latestRun?.run_id : undefined,
       );
-      setRun(created);
+      if (selectedSessionId && session && latestRun) {
+        const nextSession = {
+          ...session,
+          updated_at: created.updated_at ?? new Date().toISOString(),
+          latest_run_id: created.run_id,
+          execution_status: created.execution_status,
+          outcome: created.outcome,
+          turn_count: session.turn_count + 1,
+          runs: [...session.runs, created],
+        };
+        setSession(nextSession);
+        setSessions(items => items.map(item => item.session_id === session.session_id
+          ? { ...item, updated_at: nextSession.updated_at, latest_run_id: created.run_id,
+            execution_status: created.execution_status, outcome: created.outcome,
+            turn_count: nextSession.turn_count }
+          : item));
+      } else {
+        const now = created.created_at ?? new Date().toISOString();
+        const summary: DeepQuerySessionSummary = {
+          session_id: created.run_id,
+          knowledge_base_id: knowledgeBaseId,
+          snapshot_id: created.request.input.snapshot_id,
+          title: trimmed,
+          created_at: now,
+          updated_at: created.updated_at ?? now,
+          latest_run_id: created.run_id,
+          execution_status: created.execution_status,
+          outcome: created.outcome,
+          turn_count: 1,
+        };
+        setSession({ ...summary, runs: [created] });
+        setSelectedSessionId(created.run_id);
+        setSessions(items => [summary, ...items.filter(item => item.session_id !== summary.session_id)]);
+      }
       setQuestion('');
-      void fetchDeepQueryEvents(created.run_id).then(setEvents).catch(() => undefined);
+      setEvents(await fetchDeepQueryEvents(created.run_id).catch(() => []));
     } catch (err) {
       setError(err instanceof Error ? err.message : '无法创建 DeepQuery 调查');
     } finally {
@@ -265,42 +408,14 @@ export default function DeepQueryPanel({
     }
   }
 
-  async function submitFollowup(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const trimmed = followupQuestion.trim();
-    if (!trimmed || !run?.query_result || run.execution_status !== 'completed'
-        || submitting || !status?.ready) return;
-    const parent = run;
-    setSubmitting(true);
-    setError(null);
-    setPollError(null);
-    try {
-      const created = await createDeepQueryRun(
-        knowledgeBaseId,
-        trimmed,
-        'deepquery-' + crypto.randomUUID(),
-        snapshotId,
-        parent.run_id,
-      );
-      setHistory(items => [...items, parent]);
-      setRun(created);
-      setFollowupQuestion('');
-      setEvents([]);
-      void fetchDeepQueryEvents(created.run_id).then(setEvents).catch(() => undefined);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '无法继续 DeepQuery 调查');
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
   async function cancel() {
-    if (!run || cancelling || terminalStatuses.has(run.execution_status)) return;
+    if (!latestRun || !session || cancelling || terminalStatuses.has(latestRun.execution_status)) return;
     setCancelling(true);
     setError(null);
     try {
-      setRun(await cancelDeepQueryRun(run.run_id));
-      setEvents(await fetchDeepQueryEvents(run.run_id));
+      const next = await cancelDeepQueryRun(latestRun.run_id);
+      applyRunToSession(session.session_id, next);
+      setEvents(await fetchDeepQueryEvents(latestRun.run_id));
     } catch (err) {
       setError(err instanceof Error ? err.message : '取消调查失败');
     } finally {
@@ -308,170 +423,176 @@ export default function DeepQueryPanel({
     }
   }
 
-  const active = !!run && !terminalStatuses.has(run.execution_status);
-  const result = run?.query_result;
   const sources = status?.raw_sources ?? [];
-  const failureEvent = [...events].reverse().find(event => event.level === 'error');
 
   return (
-    <section className="deepquery-panel" aria-labelledby="deepquery-heading">
-      <header className="workspace-panel-heading deepquery-heading">
+    <section className="conversation-page" aria-labelledby="deepquery-heading">
+      <header className="workspace-panel-heading workspace-page-heading">
         <div>
-          <h1 id="deepquery-heading">DeepQuery 深度调查</h1>
-          <p>先利用 Wiki 建立上下文，再针对已授权的 Raw Source 查证实现细节。不会修改原始代码或 Wiki。</p>
+          <h1 id="deepquery-heading">深度调查</h1>
         </div>
-        <button type="button" className="deepquery-refresh" onClick={() => void refreshStatus()}
-          disabled={statusLoading} title="重新检查 Skill 和 Raw Source 配置">
-          <RefreshCw size={15} className={statusLoading ? 'spin' : ''} aria-hidden="true" />
-          重新检查
-        </button>
+        <div className="deepquery-heading-tools">
+          <span className={'deepquery-availability' + (status?.ready ? ' is-ready' : '')}
+            data-state={statusLoading ? 'checking' : status?.ready ? 'ready' : 'unavailable'}>
+            <i aria-hidden="true" />{statusLoading ? '检查中' : status?.ready ? '可调查' : '不可用'}
+          </span>
+          <details className="deepquery-settings">
+            <summary>来源与设置 <ChevronDown size={14} aria-hidden="true" /></summary>
+            <div className="deepquery-settings-content">
+              <div className="deepquery-settings-heading">
+                <strong>调查来源</strong>
+                <button type="button" className="deepquery-refresh" onClick={() => void refreshStatus()}
+                  disabled={statusLoading} title="重新检查 Skill 和 Raw Source 配置">
+                  <RefreshCw size={14} className={statusLoading ? 'spin' : ''} aria-hidden="true" />
+                  重新检查
+                </button>
+              </div>
+              {statusError && <p className="deepquery-error" role="alert">{statusError}</p>}
+              {status && <>
+                <p className="deepquery-readiness-message">{status.message}</p>
+                <div className="deepquery-source-list">
+                  {status.skill && <div className="deepquery-source-row">
+                    <span className="deepquery-source-kind">Skill</span>
+                    <strong>wiki-deepquery</strong>
+                    <span data-state={status.skill.status}>{status.skill.status === 'available' ? '已发现' : status.skill.message}</span>
+                  </div>}
+                  {sources.map(source => <div className="deepquery-source-row" key={source.id}>
+                    <span className="deepquery-source-kind">Raw</span>
+                    <strong>{source.id}</strong>
+                    <span>{source.adapter === 'git' ? 'Git' : 'Filesystem'}</span>
+                    <span data-state={source.status}>{source.status === 'available' ? '可读取' : source.message}</span>
+                    {source.ref && <code>{source.ref}</code>}
+                  </div>)}
+                  {sources.length === 0 && <p className="deepquery-empty-sources">尚未配置 Raw Source。</p>}
+                </div>
+                <p className="deepquery-readiness-note">{status.note}</p>
+              </>}
+            </div>
+          </details>
+        </div>
       </header>
 
-      <section className="deepquery-readiness" aria-label="DeepQuery 就绪状态">
-        <div className="deepquery-readiness-heading">
-          <strong>执行前检查</strong>
-          {statusLoading ? <span><LoaderCircle size={14} className="spin" /> 检查中</span>
-            : status?.ready ? <span className="deepquery-ready"><Check size={14} /> 可以调查</span>
-              : <span className="deepquery-not-ready">尚未就绪</span>}
-        </div>
-        {statusError && <p className="deepquery-error" role="alert">{statusError}</p>}
-        {status && <>
-          <p className="deepquery-readiness-message">{status.message}</p>
-          <div className="deepquery-source-list">
-            {status.skill && <div className="deepquery-source-row">
-              <span className="deepquery-source-kind">Skill</span>
-              <strong>wiki-deepquery</strong>
-              <span data-state={status.skill.status}>{status.skill.status === 'available' ? '已发现' : status.skill.message}</span>
+      <div className="chat-shell">
+        <aside className="chat-history" aria-label="调查记录">
+          <div className="chat-history-header">
+            <h2>调查记录</h2>
+            <button className="chat-history-toggle" type="button" aria-expanded={historyOpen}
+              aria-controls="deepquery-session-list" onClick={() => setHistoryOpen(open => !open)}>
+              调查记录 <ChevronDown size={15} aria-hidden="true" />
+            </button>
+            <button type="button" className="chat-new" disabled={submitting}
+              onClick={startNewSession} title="新建调查会话">
+              <Plus size={15} aria-hidden="true" /> 新建调查
+            </button>
+          </div>
+          <div className="chat-history-body" data-expanded={historyOpen} id="deepquery-session-list">
+            {sessionsError && <p className="deepquery-error" role="alert">{sessionsError}</p>}
+            {sessions.length > 0 ? <ul className="chat-history-list">
+              {sessions.map(item => <li key={item.session_id}>
+                <button type="button" disabled={submitting} aria-current={item.session_id === selectedSessionId ? 'true' : undefined}
+                  onClick={() => selectSession(item.session_id)} title={item.title}>
+                  <SearchCode size={15} aria-hidden="true" />
+                  <span>{item.title}</span>
+                  <time dateTime={item.updated_at}>{item.updated_at.slice(0, 10)}</time>
+                </button>
+              </li>)}
+            </ul> : <p>{sessionsLoading ? '正在读取调查记录…' : '暂无调查记录'}</p>}
+          </div>
+        </aside>
+
+        <section className="reader-query-panel" aria-label="调查会话">
+          <div className="chat-transcript" aria-live="polite">
+            {!selectedSessionId && <div className="chat-empty">
+              <span className="chat-empty-icon"><SearchCode size={26} aria-hidden="true" /></span>
+              <strong>开始一条调查会话</strong>
             </div>}
-            {sources.map(source => <div className="deepquery-source-row" key={source.id}>
-              <span className="deepquery-source-kind">Raw</span>
-              <strong>{source.id}</strong>
-              <span>{source.adapter === 'git' ? 'Git' : 'Filesystem'}</span>
-              <span data-state={source.status}>{source.status === 'available' ? '可读取' : source.message}</span>
-              {source.ref && <code>{source.ref}</code>}
-            </div>)}
-            {sources.length === 0 && <p className="deepquery-empty-sources">尚未配置 Raw Source。请在知识库 config.yaml 中明确授权来源。</p>}
+            {sessionLoading && <p className="deepquery-loading" role="status">正在打开调查记录…</p>}
+            {sessionError && <p className="deepquery-error" role="alert">{sessionError}</p>}
+            {session?.runs.map((item, index) => {
+              const itemResult = item.query_result;
+              const itemActive = index === session.runs.length - 1
+                && !terminalStatuses.has(item.execution_status);
+              return <article className="deepquery-turn" key={item.run_id}>
+                <div className="deepquery-user-message">{item.request.input.question}</div>
+                <div className="deepquery-agent-message">
+                  {itemResult ? <>
+                    <div className="deepquery-result-status" data-outcome={itemResult.outcome}>
+                      <strong>{outcomeLabels[itemResult.outcome]}</strong>
+                    </div>
+                    <article className="deepquery-answer markdown-body">
+                      <SafeMarkdown markdown={itemResult.answer} />
+                    </article>
+                    {itemResult.citations.length > 0 && <details className="deepquery-evidence">
+                      <summary>已验证证据 · {itemResult.citations.length} 条</summary>
+                      <ol>{itemResult.citations.map((citation, citationIndex) =>
+                        <EvidenceItem key={citation.evidence_id} citation={citation}
+                          index={citationIndex} runId={item.run_id} />,
+                      )}</ol>
+                    </details>}
+                    <details className="deepquery-snapshot-meta">
+                      <summary>调查快照</summary>
+                      <dl>
+                        <dt>Wiki</dt><dd><code>{itemResult.wiki_snapshot_id}</code></dd>
+                        <dt>Raw</dt><dd>{itemResult.raw_sources.map(source =>
+                          source.source_id + ' · ' + source.revision + ' · ' + source.file_count
+                            + ' 个文件 · ' + formatBytes(source.total_bytes),
+                        ).join('；')}</dd>
+                      </dl>
+                    </details>
+                  </> : <>
+                    <div className="deepquery-run-state" data-status={item.execution_status}>
+                      {itemActive && <LoaderCircle size={15} className="spin" aria-hidden="true" />}
+                      {statusLabels[item.execution_status]}
+                    </div>
+                    {itemActive && <div className="deepquery-progress" role="status">
+                      <span>{item.stage || statusLabels[item.execution_status]}</span>
+                      {item.runner_available === false && <small>等待 DeepQuery Worker 接管</small>}
+                    </div>}
+                    {item.execution_status === 'failed' && <p className="deepquery-error">
+                      {failureEvent?.message ?? '调查未能完成。请检查 Worker 日志后重试。'}
+                    </p>}
+                    {item.execution_status === 'interrupted' && <p className="deepquery-warning">Worker 中断，本次结果未发布。</p>}
+                    {itemActive && events.length > 0 && <details className="deepquery-timeline">
+                      <summary>执行详情</summary>
+                      <ol>{events.slice(-6).reverse().map(entry => <li key={entry.event_id}>
+                        <time dateTime={entry.created_at}>{new Date(entry.created_at).toLocaleTimeString('zh-CN')}</time>
+                        <span>{entry.message}</span>
+                      </li>)}</ol>
+                    </details>}
+                  </>}
+                </div>
+              </article>;
+            })}
           </div>
-          <p className="deepquery-readiness-note">{status.note}</p>
-        </>}
-      </section>
 
-      <form className="deepquery-compose" onSubmit={event => void submit(event)}>
-        <label htmlFor="deepquery-question">调查问题</label>
-        <textarea id="deepquery-question" value={question} maxLength={4000} rows={4}
-          onChange={event => setQuestion(event.target.value)} disabled={active || submitting}
-          placeholder="例如：这个模块的启动流程是什么？关键状态由哪些函数修改？请结合源码和测试给出证据。" />
-        <div className="deepquery-compose-footer">
-          <span>本次调查固定当前 Wiki 快照，并在执行时固定 Raw Source Revision。</span>
-          <button type="submit" className="deepquery-submit"
-            disabled={!status?.ready || statusLoading || submitting || active || !question.trim()}>
-            {submitting ? <LoaderCircle size={15} className="spin" /> : <Play size={15} />}
-            开始深度调查
-          </button>
-        </div>
-      </form>
-
-      {error && <p className="deepquery-error" role="alert">{error}</p>}
-      {run && <section className="deepquery-run" aria-live="polite">
-        <header className="deepquery-run-header">
-          <div>
-            <strong>调查任务</strong>
-            <span>{statusLabels[run.execution_status]}</span>
-          </div>
-          {active && <button type="button" className="deepquery-cancel" onClick={() => void cancel()}
-            disabled={cancelling || run.execution_status === 'cancel_requested'}>
-            <Square size={13} /> {cancelling ? '正在取消' : '取消调查'}
-          </button>}
-          {!active && <button type="button" className="deepquery-new" onClick={() => { setRun(null); setEvents([]); }}>
-            新建调查
-          </button>}
-        </header>
-        <p className="deepquery-run-question">{run.request.input.question}</p>
-        {active && <div className="deepquery-progress" role="status">
-          <LoaderCircle size={16} className="spin" />
-          <span>{run.stage || statusLabels[run.execution_status]}</span>
-          {run.runner_available === false && <small>Worker 暂未连接，任务已排队等待接管。</small>}
-        </div>}
-        {pollError && <p className="deepquery-error" role="alert">{pollError}</p>}
-        {run.execution_status === 'failed' && <p className="deepquery-error">{failureEvent?.message ?? '调查未能完成。请检查 Worker 日志后重试。'}</p>}
-        {run.execution_status === 'interrupted' && <p className="deepquery-warning">Worker 中断，本次结果未发布。</p>}
-        {events.length > 0 && <details className="deepquery-timeline">
-          <summary>执行轨迹 · {events.length} 个事件</summary>
-          <ol>{events.slice(-8).reverse().map(event => <li key={event.event_id}>
-            <time dateTime={event.created_at}>{new Date(event.created_at).toLocaleTimeString()}</time>
-            <span>{event.message}</span>
-          </li>)}</ol>
-        </details>}
-        {history.length > 0 && <section className="deepquery-history" aria-label="此前调查轮次">
-          <h2>此前调查 · {history.length} 轮</h2>
-          {history.map((item, index) => <details key={item.run_id}>
-            <summary>第 {index + 1} 轮 · {item.request.input.question}</summary>
-            {item.query_result && <>
-              <div className="deepquery-history-meta">
-                <span>{outcomeLabels[item.query_result.outcome]}</span>
-                <span>{item.query_result.citations.length} 条已验证证据</span>
-                <code>{item.run_id}</code>
-              </div>
-              <article className="deepquery-answer markdown-body">
-                <SafeMarkdown markdown={item.query_result.answer} />
-              </article>
-            </>}
-          </details>)}
-        </section>}
-        {result && <>
-          {result.parent_run_id && <p className="deepquery-followup-context">
-            <Check size={14} /> 本轮基于上一轮调查继续，Wiki Snapshot 保持不变；Raw Source 在本轮重新固定并验证。
+          {pollError && <p className="deepquery-error deepquery-inline-error" role="alert">{pollError}，正在重试…</p>}
+          {error && <p className="deepquery-error deepquery-inline-error" role="alert">{error}</p>}
+          {!status?.ready && !statusLoading && <p className="deepquery-inline-warning" role="status">
+            {statusError ?? status?.message ?? '调查配置不可用，请检查来源与设置。'}
           </p>}
-          <div className="deepquery-result-status" data-outcome={result.outcome}>
-            <strong>{outcomeLabels[result.outcome]}</strong>
-            <span>{result.outcome === 'PASS' ? '所有展示的证据均已通过服务端定位校验。'
-              : '部分资料可能不足；请结合证据范围判断结论。'}</span>
-          </div>
-          <article className="deepquery-answer markdown-body">
-            <SafeMarkdown markdown={result.answer} />
-          </article>
-          <section className="deepquery-evidence" aria-labelledby="deepquery-evidence-heading">
-            <header>
-              <div>
-                <h2 id="deepquery-evidence-heading">Raw Source 证据</h2>
-                <p>{result.citations.length} 条引用 · Evidence Contract v{result.evidence_contract_version}</p>
-              </div>
-            </header>
-            {result.citations.length > 0 ? (
-              <ol>{result.citations.map((citation, index) =>
-                <EvidenceItem key={citation.evidence_id} citation={citation} index={index} runId={run.run_id} />,
-              )}</ol>
-            ) : <p className="deepquery-empty-sources">本次调查没有可验证的 Raw Source 引用。</p>}
-          </section>
-          {run.execution_status === 'completed' && <form className="deepquery-followup-compose"
-            onSubmit={event => void submitFollowup(event)}>
-            <label htmlFor="deepquery-followup-question">继续追问</label>
-            <textarea id="deepquery-followup-question" value={followupQuestion}
-              maxLength={4000} rows={3} onChange={event => setFollowupQuestion(event.target.value)}
-              disabled={submitting || !status?.ready}
-              placeholder="例如：刚才提到的初始化函数，调用它的上层入口在哪里？继续沿用本轮调查上下文。" />
-            <div className="deepquery-compose-footer">
-              <span>沿用本轮 Wiki Snapshot 和调查结论；每轮重新固定 Raw Revision，历史证据保留在上轮记录。</span>
-              <button type="submit" className="deepquery-submit"
-                disabled={!status?.ready || submitting || !followupQuestion.trim()}>
-                {submitting ? <LoaderCircle size={15} className="spin" /> : <Play size={15} />}
-                继续调查
-              </button>
-            </div>
-          </form>}
-          <details className="deepquery-snapshot-meta">
-            <summary>本次调查使用的固定快照</summary>
-            <dl>
-              <dt>Wiki Snapshot</dt><dd><code>{result.wiki_snapshot_id}</code></dd>
-              <dt>Raw Snapshot</dt><dd><code>{result.raw_snapshot_id}</code></dd>
-              <dt>来源</dt><dd>{result.raw_sources.map(source =>
-                source.source_id + ' · ' + source.revision + ' · ' + source.file_count
-                  + ' 个文件 · ' + formatBytes(source.total_bytes),
-              ).join('；')}</dd>
-            </dl>
-          </details>
-        </>}
-      </section>}
+          {resultSnapshotChanged && <p className="deepquery-inline-warning" role="status">
+            Wiki 快照已变化；可查看原记录，但继续追问请新建调查。
+          </p>}
+          <form className="chat-compose" onSubmit={event => void submit(event)}>
+            <label className="visually-hidden" htmlFor="deepquery-question">调查问题</label>
+            <textarea id="deepquery-question" value={question} maxLength={4000} rows={3}
+              onChange={event => setQuestion(event.target.value)}
+              disabled={active || submitting || sessionLoading || (!!selectedSessionId && !canContinue)}
+              placeholder={selectedSessionId ? '继续追问这条调查…' : '调查代码、设计或实现细节…'} />
+            <button type="submit" className="chat-send"
+              disabled={!status?.ready || statusLoading || submitting || sessionLoading || active
+                || (!!selectedSessionId && !canContinue) || !question.trim()}>
+              {submitting ? <LoaderCircle size={15} className="spin" aria-hidden="true" />
+                : <ArrowUp size={16} aria-hidden="true" />}
+              {selectedSessionId ? '追问' : '调查'}
+            </button>
+            {active && <button type="button" onClick={() => void cancel()}
+              disabled={cancelling || latestRun?.execution_status === 'cancel_requested'}>
+              {cancelling ? '正在取消' : '停止调查'}
+            </button>}
+          </form>
+        </section>
+      </div>
     </section>
   );
 }
