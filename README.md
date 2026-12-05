@@ -105,7 +105,8 @@ Windows PowerShell：
 - 本地可信单用户工作台，默认仅监听 127.0.0.1，不提供多租户、认证或远程生产部署。
 - 管理员负责选择授权且可供消费的 Markdown Wiki 目录。Web 不读取源码目录、Git 历史、Skill 或生产端管理数据；Raw Source、Revision、Locator 等溯源信息由生产端写入 Markdown 正文或脚注，Web 按普通文本展示，不声称重新验证原始来源。
 - Chat 回答中的 Footnotes / 脚注属于模型生成内容，若出现会默认折叠并标注“未经独立验证”；独立 `citations` 字段由 Web 校验页面是否属于当前快照，并单独显示为可点击 Wiki 页面入口。该校验只确认页面归属，不代表逐条事实已完成证据级验证。
-- Chat、回答和事件保存在 runtime/state/runs.sqlite3（schema v4）；搜索索引可重建。备份、恢复或升级前停止后端及 Worker。旧数据库升级要求见[架构说明](docs/architecture.md)。
+- Chat、回答和事件保存在 runtime/state/runs.sqlite3（schema v4）；搜索索引保存在 runtime/search-index，可随时重建。备份、恢复或升级前停止后端及 Worker。旧数据库升级要求见[架构说明](docs/architecture.md)。
+- POSIX 系统将搜索索引目录限制为 0700、数据库文件限制为 0600。Windows 的文件权限依赖配置工作区的 ACL，应用不会擅自重写 ACL；请确保工作区 ACL 仅授予预期用户。
 - 同一 Chat 绑定固定 Wiki 内容快照；刷新后快照变化应新建会话。
 
 ## 开发与验收

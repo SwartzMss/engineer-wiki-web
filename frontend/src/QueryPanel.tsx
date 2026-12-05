@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUp, ArrowUpRight, BookOpen, ChevronDown, MessageCircle, Plus } from 'lucide-react';
 import { cancelQueryRun, createChat, createQueryRun, fetchChat, fetchChatAvailability, fetchChats } from './api';
-import type { ChatSession, ChatSummary, QueryRun } from './api';
+import type { ChatSession, ChatSummary, QueryOutcome, QueryRun } from './api';
 import type { WikiPageSummary } from './types';
 import { applyRun, createChatRequestGate, mergeChatDelta, terminalPrefix } from './chat-state';
 import { SafeMarkdown } from './SafeMarkdown';
@@ -10,6 +10,13 @@ import { splitAnswerSections } from './answer-sections';
 const labels: Record<QueryRun['execution_status'], string> = {
   queued: '排队中', starting: '准备 Wiki 查询视图', running: '回答中', cancel_requested: '正在取消',
   completed: '已结束', failed: '执行失败', cancelled: '已取消', interrupted: '已中断',
+};
+
+const outcomeLabels: Record<QueryOutcome, { label: string; detail: string }> = {
+  PASS: { label: '回答完成', detail: '已绑定可核对的 Wiki 页面引用' },
+  PARTIAL: { label: '部分回答', detail: '当前 Wiki 资料不足以完整回答' },
+  BLOCKED: { label: '无法回答', detail: '查询受到限制，未能完成' },
+  FAIL: { label: '查询失败', detail: '未能生成有效的查询结果' },
 };
 
 export default function QueryPanel({ knowledgeBaseId, snapshotId, pages, onNavigate }: {
@@ -263,6 +270,12 @@ export default function QueryPanel({ knowledgeBaseId, snapshotId, pages, onNavig
               <div className="chat-user-message">{turn.request.input.question}</div>
               <div className="chat-agent-message">
                 {result ? <>
+                  <div className="chat-answer-status" data-outcome={result.outcome}
+                    role="status"
+                    aria-label={`回答状态：${outcomeLabels[result.outcome].label}（${result.outcome}）`}>
+                    <strong>{outcomeLabels[result.outcome].label}</strong>
+                    <span>{outcomeLabels[result.outcome].detail}</span>
+                  </div>
                   <div className="markdown-body chat-markdown">
                     <SafeMarkdown markdown={answerSections?.answer ?? result.answer} />
                   </div>

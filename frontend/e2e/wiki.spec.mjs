@@ -167,6 +167,7 @@ test('Chat renders Markdown, retains history, cancels follow-up and rejects stal
     },
   });
   await expect(page.locator('.chat-markdown h2')).toHaveText('模块职责');
+  await expect(page.getByRole('status', { name: '回答状态：回答完成（PASS）' })).toBeVisible();
   await expect(page.locator('.reader-query-citations')).toContainText('核心模块');
   await page.locator('.reader-query-citations').getByRole('button', { name: '核心模块' }).click();
   await expect(page.locator('.reader-article h1')).toHaveText('核心模块');
@@ -192,6 +193,46 @@ test('Chat renders Markdown, retains history, cancels follow-up and rejects stal
   await expect(sessionButton).toHaveAttribute('aria-current', 'true');
   await expect(page.locator('.chat-markdown h2')).toHaveText('模块职责');
   await expect(input).toBeDisabled();
+});
+
+test('Chat displays every query outcome independently from execution status', async ({ page }) => {
+  const state = await fixture(page);
+  await openWorkspace(page);
+  await page.getByRole('link', { name: '对话', exact: true }).click();
+
+  const input = page.getByLabel('问题', { exact: true });
+  const send = page.getByRole('button', { name: '发送', exact: true });
+  const cases = [
+    { outcome: 'PASS', label: '回答完成', detail: '已绑定可核对的 Wiki 页面引用', citations: [{ page_id: 'core' }] },
+    { outcome: 'PARTIAL', label: '部分回答', detail: '当前 Wiki 资料不足以完整回答', citations: [{ page_id: 'core' }] },
+    { outcome: 'BLOCKED', label: '无法回答', detail: '查询受到限制，未能完成', citations: [] },
+    { outcome: 'FAIL', label: '查询失败', detail: '未能生成有效的查询结果', citations: [] },
+  ];
+
+  for (const [index, scenario] of cases.entries()) {
+    await expect(input).toBeEnabled();
+    await input.fill('验证查询结果状态：' + scenario.outcome);
+    await expect(send).toBeEnabled();
+    await send.click();
+    await expect.poll(() => state.runs.length).toBe(index + 1);
+    Object.assign(state.runs[index], {
+      execution_status: 'completed',
+      stage: 'completed',
+      outcome: scenario.outcome,
+      query_result: {
+        outcome: scenario.outcome,
+        answer: '测试结果：' + scenario.outcome,
+        snapshot_id: original,
+        citations: [...scenario.citations],
+      },
+    });
+
+    const status = page.getByRole('status', {
+      name: `回答状态：${scenario.label}（${scenario.outcome}）`,
+    });
+    await expect(status).toBeVisible();
+    await expect(status).toContainText(scenario.detail);
+  }
 });
 
 test('Narrow workspace exposes chat directly and prevents submitting while offline', async ({ page }) => {

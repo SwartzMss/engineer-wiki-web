@@ -267,6 +267,24 @@ button:disabled { cursor: not-allowed; opacity: .55; }
   border-inline-start: 2px solid #4d7969; color: var(--muted);
 }
 .chat-agent-message small { color: var(--muted); }
+.chat-answer-status {
+  display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: .2rem .55rem;
+  width: fit-content; max-width: 100%; margin-block-end: .65rem; padding: .3rem .55rem;
+  border: 1px solid var(--line); border-radius: .45rem;
+  background: var(--surface); color: var(--muted); font-size: .8rem;
+}
+.chat-answer-status strong { font-weight: 650; }
+.chat-answer-status span { font-size: .78rem; }
+.chat-answer-status[data-outcome="PASS"] {
+  border-color: #396452; background: var(--accent-wash); color: var(--accent);
+}
+.chat-answer-status[data-outcome="PARTIAL"],
+.chat-answer-status[data-outcome="BLOCKED"] {
+  border-color: #665438; background: #352b22; color: var(--warning);
+}
+.chat-answer-status[data-outcome="FAIL"] {
+  border-color: #744b49; background: #392625; color: var(--danger);
+}
 .chat-markdown { margin: 0; }
 .chat-markdown > :first-child { margin-block-start: 0; }
 .chat-markdown > :last-child { margin-block-end: 0; }
