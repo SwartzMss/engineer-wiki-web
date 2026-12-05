@@ -336,3 +336,20 @@ def test_query_worker_never_claims_deepquery_runs(tmp_path):
 
     assert store.claim_next_run("query-worker", operation="query") is None
     assert store.get_run(run["run_id"])["execution_status"] == "queued"
+
+
+def test_run_store_v4_adds_separate_deepquery_worker_registry(tmp_path):
+    import sqlite3
+
+    database = tmp_path / "runs.sqlite3"
+    store = RunStore(database)
+    with sqlite3.connect(database) as connection:
+        connection.execute("DROP TABLE deepquery_workers")
+        connection.execute("PRAGMA user_version=4")
+
+    upgraded = RunStore(database)
+    upgraded.announce_deepquery_worker("deepquery-worker")
+
+    assert upgraded.deepquery_worker_available("deepquery-worker")
+    with sqlite3.connect(database) as connection:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 5
