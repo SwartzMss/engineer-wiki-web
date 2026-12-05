@@ -76,6 +76,10 @@ class VerifiedDeepQueryCitation(BaseModel):
     line_count: int = Field(ge=0, strict=True)
     file_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     verified: Literal[True] = True
+    preview_start: int = Field(ge=1, strict=True)
+    preview_end: int = Field(ge=1, strict=True)
+    preview_lines: list[str] = Field(min_length=1, max_length=206)
+    preview_truncated: bool = False
 
 
 def verify_deepquery_citations(
@@ -197,6 +201,24 @@ def verify_deepquery_citations(
             json.dumps(evidence_payload, ensure_ascii=False, sort_keys=True,
                        separators=(",", ":")).encode("utf-8")
         ).hexdigest()
+        preview_start = max(1, (citation.line_start or 1) - 3)
+        requested_end = citation.line_end if citation.line_end is not None else min(20, len(lines))
+        preview_end = min(len(lines), requested_end + 3)
+        preview_lines = []
+        preview_bytes = 0
+        preview_truncated = False
+        for line in lines[preview_start - 1:preview_end]:
+            bounded_line = line[:2000]
+            if len(bounded_line) != len(line):
+                preview_truncated = True
+            encoded_size = len(bounded_line.encode("utf-8"))
+            if preview_bytes + encoded_size > 32 * 1024:
+                preview_truncated = True
+                break
+            preview_lines.append(bounded_line)
+            preview_bytes += encoded_size
+        if not preview_lines:
+            preview_lines = [""]
         verified.append(VerifiedDeepQueryCitation(
             evidence_id=evidence_id,
             source_id=citation.source_id,
@@ -207,6 +229,10 @@ def verify_deepquery_citations(
             line_count=len(lines),
             file_sha256=digest,
             verified=True,
+            preview_start=preview_start,
+            preview_end=preview_start + len(preview_lines) - 1,
+            preview_lines=preview_lines,
+            preview_truncated=preview_truncated,
         ).model_dump())
     return verified
 
