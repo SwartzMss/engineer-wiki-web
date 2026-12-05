@@ -16,7 +16,7 @@ from engineer_wiki_web.reader import load_snapshot_data
 from engineer_wiki_web.deepquery_snapshot import materialize_raw_sources
 from engineer_wiki_web.deepquery_view import prepare_deepquery_view
 from engineer_wiki_web.run_models import DeepQueryRunCreateRequest
-from engineer_wiki_web.run_store import RunStore
+from engineer_wiki_web.run_store import RunStateConflict, RunStore
 from engineer_wiki_web.settings import Settings
 
 
@@ -153,6 +153,19 @@ def test_deepquery_worker_builds_isolated_wiki_and_raw_view_then_cleans_it(tmp_p
     assert result["query_result"]["citations"][0]["evidence_id"] in followup_host.prompt
     assert result["query_result"]["raw_snapshot_id"] in followup_host.prompt
     assert followup_result["query_result"]["wiki_snapshot_id"] == result["query_result"]["wiki_snapshot_id"]
+
+
+def test_deepquery_parent_must_be_completed_and_keep_wiki_snapshot(tmp_path):
+    kb, store, _settings = _setup(tmp_path)
+    parent = _enqueue(store, kb, tmp_path, key="deepquery-parent")
+
+    with pytest.raises(RunStateConflict, match="已完成"):
+        _enqueue(store, kb, tmp_path, key="deepquery-child", parent_run_id=parent["run_id"])
+
+    with pytest.raises(RunStateConflict, match="Wiki Snapshot"):
+        store.get_deepquery_parent_context(
+            parent["run_id"], kb.knowledge_base_id, "f" * 64,
+        )
 
 
 def test_deepquery_worker_rejects_changed_raw_source_allowlist(tmp_path, monkeypatch):
