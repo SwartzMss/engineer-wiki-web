@@ -69,7 +69,12 @@ def _read_candidate(home: Path, relative_root: str, scope: str, name: str) -> di
         description = metadata.get("description")
         if not isinstance(description, str) or not description.strip():
             raise ValueError("Skill description 缺失")
-        body = "\\n".join(lines[closing + 1:]).strip()
+        disable_model_invocation = metadata.get("disable-model-invocation", False)
+        if not isinstance(disable_model_invocation, bool):
+            raise ValueError("disable-model-invocation 必须是布尔值")
+        if disable_model_invocation:
+            raise ValueError("Skill 禁止模型主动调用")
+        body = "\n".join(lines[closing + 1:]).strip()
         if not body:
             raise ValueError("Skill 正文为空")
         return {
