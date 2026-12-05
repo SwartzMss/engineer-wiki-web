@@ -7,7 +7,7 @@ const core = { page_id: 'core', title: '核心模块', path: 'modules/core.md' }
 const pages = [overview, core];
 
 async function fixture(page) {
-  const state = { snapshot: original, chats: [], runs: [], reads: [], online: true };
+  const state = { snapshot: original, chats: [], runs: [], reads: [], graphRequests: [], online: true };
   const session = (chat, after = 0) => {
     const turns = state.runs.filter(run => run.request.input.chat_id === chat.chat_id);
     const last = turns.at(-1);
@@ -58,7 +58,7 @@ async function fixture(page) {
         matched_fields: ['body'],
       }],
     });
-    if (path === base + '/graph') return send({
+    if (path === base + '/graph') {\n      state.graphRequests.push(url.searchParams.get('page_id'));\n      return send({
       knowledge_base_id: kb, snapshot_id: state.snapshot, nodes: pages,
       edges: [{
         source_page_id: 'overview', target_page_id: 'core',
