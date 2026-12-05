@@ -7,7 +7,7 @@ import { applyRun, createChatRequestGate, mergeChatDelta, terminalPrefix } from 
 import { SafeMarkdown } from './SafeMarkdown';
 
 const labels: Record<QueryRun['execution_status'], string> = {
-  queued: '排队中', starting: '准备知识目录', running: '回答中', cancel_requested: '正在取消',
+  queued: '排队中', starting: '准备 Wiki 查询视图', running: '回答中', cancel_requested: '正在取消',
   completed: '已结束', failed: '执行失败', cancelled: '已取消', interrupted: '已中断',
 };
 

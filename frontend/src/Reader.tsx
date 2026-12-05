@@ -548,7 +548,7 @@ export default function ReaderView({ knowledgeBaseId }: ReaderProps) {
       <main className={view === 'chat' ? 'workspace-content workspace-content--chat' : 'workspace-content'}>
         <section className="workspace-graph" aria-labelledby="graph-heading" hidden={view !== 'graph'}>
           <header className="workspace-panel-heading graph-heading">
-            <h1 id="graph-heading">知识图谱</h1>
+            <h1 id="graph-heading">页面关系图</h1>
             <p>展示 Markdown 页面之间的链接关系；点击节点打开对应正文。</p>
           </header>
           {snapshotError ? (
@@ -569,7 +569,7 @@ export default function ReaderView({ knowledgeBaseId }: ReaderProps) {
                   <div className="reader-search-results">
                     <div className="reader-search-results-heading">搜索结果 <strong>{searchResults.total}</strong></div>
                     {searchResults.results.length === 0 && (
-                      <div className="reader-search-empty">没有找到匹配的知识</div>
+                      <div className="reader-search-empty">没有找到匹配的页面</div>
                     )}
                     {searchResults.results.map(result => (
                       <button type="button" className="reader-search-result" key={result.page_id}
@@ -596,7 +596,7 @@ export default function ReaderView({ knowledgeBaseId }: ReaderProps) {
                 onNavigate={handleNavigate}
               />
             </>
-          ) : <p className="workspace-notice" role="status">正在加载知识图谱…</p>}
+          ) : <p className="workspace-notice" role="status">正在加载页面关系图…</p>}
         </section>
         <div className="workspace-chat" hidden={view !== 'chat'}>
           {snapshot ? (
