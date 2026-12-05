@@ -134,6 +134,8 @@ def run(args: argparse.Namespace) -> None:
 
     store = None
     worker_id = None
+    deepquery_worker_id = None
+    deepquery_enabled = False
     if not args.web_only:
         _find_trae()
         print("正在验证 TRAE ACP。诊断使用合成 Wiki，包含两轮问答。", flush=True)
@@ -143,6 +145,9 @@ def run(args: argparse.Namespace) -> None:
             raise RuntimeError(f"TRAE ACP 预检失败：{error}") from error
         store = web_run_store(settings.workspace_root)
         worker_id = "acp-" + uuid.uuid4().hex
+        deepquery_enabled = any(item.raw_sources for item in config.config.knowledge_bases)
+        if deepquery_enabled:
+            deepquery_worker_id = "deepquery-" + uuid.uuid4().hex
 
     url = f"http://{HOST}:{args.frontend_port}"
     processes: dict[str, subprocess.Popen] = {}
@@ -161,7 +166,18 @@ def run(args: argparse.Namespace) -> None:
                 "--worker-id", worker_id,
             ], project, cleanup)
             _wait_for(lambda: store.query_worker_available(worker_id), "问答 Worker 心跳", processes)
-        mode = "知识图谱与对话" if store is not None else "仅 Web"
+            if deepquery_enabled and deepquery_worker_id is not None:
+                processes["TRAE DeepQuery Worker"] = _start([
+                    sys.executable, "-m", "engineer_wiki_web.deepquery_worker",
+                    "--worker-id", deepquery_worker_id,
+                ], project, cleanup)
+                _wait_for(
+                    lambda: store.deepquery_worker_available(deepquery_worker_id),
+                    "DeepQuery Worker 心跳", processes,
+                )
+        mode = "知识图谱、Query 与 DeepQuery" if deepquery_enabled else (
+            "知识图谱与 Query" if store is not None else "仅 Web"
+        )
         print(f"工作台已就绪（{mode}） {url}。按 Ctrl+C 停止。", flush=True)
         while True:
             _check_processes(processes)
