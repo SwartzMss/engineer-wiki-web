@@ -18,7 +18,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Callable
 
 from .models import KnowledgeBase
-from .paths import PathPolicyError, is_mount_point, resolve_workspace_path
+from .paths import is_mount_point, resolve_workspace_path
 
 MAX_FILES_PER_SOURCE = 5000
 MAX_SOURCE_BYTES = 64 * 1024 * 1024
@@ -42,8 +42,7 @@ def _checkpoint(checkpoint: Callable[[], None] | None) -> None:
 def _safe_parts(name: str) -> tuple[str, ...]:
     if not name or "\x00" in name or "\\" in name or name.startswith("/"):
         raise RawSnapshotError("Raw Source 包含不安全的绝对路径或分隔符")
-    path = PurePosixPath(name)
-    parts = path.parts
+    parts = tuple(name.split("/"))
     if not parts or any(part in {"", ".", ".."} for part in parts):
         raise RawSnapshotError("Raw Source 包含路径穿越")
     for part in parts:
@@ -328,6 +327,8 @@ def materialize_raw_sources(
                 captured = _capture_filesystem(
                     source_path, source_destination, source.id, checkpoint
                 )
+            captured["location"] = source.location
+            captured["requested_ref"] = source.ref
             manifest_sources.append(captured)
 
         manifest_payload = {
