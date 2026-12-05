@@ -488,6 +488,9 @@ export default function ReaderView({ knowledgeBaseId }: ReaderProps) {
     void fetchWikiGraph(
       knowledgeBaseId,
       {
+        pageId: graphFocusPageId ?? undefined,
+        direction: 'both',
+        depth: 1,
         limit: 100,
         snapshotId: snapshot.snapshot_id,
       },
@@ -517,6 +520,7 @@ export default function ReaderView({ knowledgeBaseId }: ReaderProps) {
   }, [
     knowledgeBaseId,
     snapshot?.snapshot_id,
+    graphFocusPageId,
   ]);
 
   useEffect(() => {

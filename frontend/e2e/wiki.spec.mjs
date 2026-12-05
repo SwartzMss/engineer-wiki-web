@@ -7,7 +7,7 @@ const core = { page_id: 'core', title: '核心模块', path: 'modules/core.md' }
 const pages = [overview, core];
 
 async function fixture(page) {
-  const state = { snapshot: original, chats: [], runs: [], reads: [], online: true };
+  const state = { snapshot: original, chats: [], runs: [], reads: [], graphRequests: [], online: true };
   const session = (chat, after = 0) => {
     const turns = state.runs.filter(run => run.request.input.chat_id === chat.chat_id);
     const last = turns.at(-1);
@@ -58,14 +58,17 @@ async function fixture(page) {
         matched_fields: ['body'],
       }],
     });
-    if (path === base + '/graph') return send({
-      knowledge_base_id: kb, snapshot_id: state.snapshot, nodes: pages,
-      edges: [{
-        source_page_id: 'overview', target_page_id: 'core',
-        link_text: '阅读核心模块', target_path: 'modules/core.md', anchor: null,
-      }],
-      warnings: [], truncated: false,
-    });
+    if (path === base + '/graph') {
+      state.graphRequests.push(url.searchParams.get('page_id'));
+      return send({
+        knowledge_base_id: kb, snapshot_id: state.snapshot, nodes: pages,
+        edges: [{
+          source_page_id: 'overview', target_page_id: 'core',
+          link_text: '阅读核心模块', target_path: 'modules/core.md', anchor: null,
+        }],
+        warnings: [], truncated: false,
+      });
+    }
     if (path === base + '/chat-status') return send({ runner_available: state.online });
     if (path === base + '/chats') {
       if (method === 'GET') return send({ chats: state.chats });
@@ -123,7 +126,9 @@ test('Workspace opens on the page graph, with articles available from nodes and 
   await expect(page.getByLabel('图谱页面类型筛选')).toHaveCount(0);
 
   await page.getByRole('button', { name: '打开页面：演示总览' }).click();
+  await expect.poll(() => state.graphRequests.includes('overview')).toBe(true);
   await page.getByRole('link', { name: '阅读核心模块' }).click();
+  await expect.poll(() => state.graphRequests.includes('core')).toBe(true);
   await expect(page.locator('.reader-article h1')).toHaveText('核心模块');
   await expect(page.locator('.reader-article img[alt="模块图"]')).toBeVisible();
   await expect(page.locator('.reader-article img[alt="模块图"]')).toHaveAttribute('src', /\/assets\?/);
