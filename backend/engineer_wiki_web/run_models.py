@@ -25,6 +25,7 @@ class ChatCreateRequest(RunModel):
 
 class DeepQueryRunInput(RunModel):
     question: str = Field(min_length=1, max_length=4000)
+    snapshot_id: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
 class DeepQueryRunCreateRequest(RunModel):
