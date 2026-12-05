@@ -79,7 +79,7 @@ class Host:
         assert not (workspace / "raw-snapshot").exists()
         assert str(workspace).find("source-code") == -1
         assert "wiki-deepquery" in prompt
-        assert "Wiki 与已授权 Raw" in prompt
+        assert "Wiki 与 Raw Source 快照" in prompt
         if self.action:
             self.action()
         checkpoint()
