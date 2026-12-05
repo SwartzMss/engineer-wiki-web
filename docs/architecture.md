@@ -33,6 +33,7 @@ flowchart LR
 
 - **Markdown 是 Web 唯一的知识输入。** Web 不要求特定目录结构、页面类型、Frontmatter、Claim / Evidence Schema 或生产端 _meta。
 - **Raw 不由 Web 直接读取。** 原始代码、设计资料和其他来源由生产端按需调查；Wiki 页面可以保留 Source、Revision、Locator、文件路径和行号等溯源信息。Web 只展示页面中实际写入的内容，不重新访问或验证 Raw。
+- **Chat 引用分层。** `answer` 是模型生成的回答正文；其中意外出现的 Footnotes / References 段落仍是模型生成内容，UI 默认折叠并标注未经独立验证。`citations` 是独立字段，后端校验引用页面属于当前快照并去重，前端单独展示可点击入口；这不构成 claim-level evidence verification。
 - **关系只来自显式链接。** 图谱展示 Markdown 页面之间的链接，不根据文字内容推断模块依赖、调用关系或架构语义。
 - **图片只来自 Wiki 内部。** Reader 仅按当前页面与快照解析相对图片路径，限制为常见栅格格式和 10 MiB 单文件上限；拒绝远程 URL、SVG、符号链接、挂载点和目录穿越。Reader 与 Chat 共用 Markdown 渲染组件，Mermaid 围栏代码在浏览器端按需渲染，SVG 输出经 DOMPurify 清理。
 - **引用绑定到快照。** Reader、Search、Graph 和 Chat 使用同一套页面 ID 与 snapshot_id。页面变化后，旧搜索结果和 Chat 不能混入新快照。
