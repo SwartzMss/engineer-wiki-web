@@ -287,6 +287,32 @@ def _capture_filesystem(source_path: Path, destination: Path, source_id: str,
     }
 
 
+def cleanup_raw_snapshot(snapshot_root: Path) -> None:
+    """Remove a snapshot created by this module, including read-only files on Windows."""
+    if snapshot_root.is_symlink():
+        raise RawSnapshotError("拒绝清理符号链接形式的 Raw Snapshot")
+    if not snapshot_root.exists():
+        return
+    if not snapshot_root.is_dir():
+        raise RawSnapshotError("Raw Snapshot 清理目标不是目录")
+    for directory, dirnames, filenames in os.walk(snapshot_root, topdown=False, followlinks=False):
+        current = Path(directory)
+        for name in filenames:
+            item = current / name
+            if item.is_symlink():
+                item.unlink()
+            else:
+                item.chmod(0o600)
+        for name in dirnames:
+            item = current / name
+            if item.is_symlink():
+                item.unlink()
+            else:
+                item.chmod(0o700)
+        current.chmod(0o700)
+    shutil.rmtree(snapshot_root)
+
+
 def materialize_raw_sources(
     knowledge_base: KnowledgeBase,
     workspace_root: Path,
@@ -351,5 +377,8 @@ def materialize_raw_sources(
             Path(directory).chmod(0o555)
         return manifest
     except Exception:
-        shutil.rmtree(target, ignore_errors=True)
+        try:
+            cleanup_raw_snapshot(target)
+        except OSError:
+            pass
         raise
