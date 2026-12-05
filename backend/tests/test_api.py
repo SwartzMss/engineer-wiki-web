@@ -570,3 +570,91 @@ def test_create_deepquery_run_fails_closed_without_raw_source_authorization(tmp_
 
     assert response.status_code == 409
     assert response.json()["detail"]["code"] == "DEEPQUERY_NOT_READY"
+
+
+def test_deepquery_evidence_preview_returns_only_verified_stored_excerpt(tmp_path, monkeypatch):
+    import engineer_wiki_web.main as main_module
+
+    _use_test_workspace(tmp_path, monkeypatch)
+    evidence_id = "e" * 64
+    run = {
+        "run_id": "run_deepquery_001",
+        "operation": "deepquery",
+        "execution_status": "completed",
+        "query_result": {
+            "citations": [{
+                "evidence_id": evidence_id,
+                "source_id": "source-code",
+                "revision": "a" * 40,
+                "path": "src/startup.c",
+                "line_start": 10,
+                "line_end": 11,
+                "file_sha256": "b" * 64,
+                "verified": True,
+                "preview_start": 7,
+                "preview_end": 14,
+                "preview_lines": ["line 7", "line 8", "line 9", "line 10",
+                                  "line 11", "line 12", "line 13", "line 14"],
+                "preview_truncated": False,
+            }],
+        },
+    }
+
+    class Store:
+        def get_run(self, run_id):
+            assert run_id == run["run_id"]
+            return run
+
+    monkeypatch.setattr(main_module, "_load_run_store", lambda settings: Store())
+    client = TestClient(app)
+
+    response = client.get(f"/api/v1/runs/{run['run_id']}/evidence/{evidence_id}")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["verified"] is True
+    assert body["source_id"] == "source-code"
+    assert body["revision"] == "a" * 40
+    assert body["path"] == "src/startup.c"
+    assert body["preview_start"] == 7
+    assert body["preview_lines"][3:5] == ["line 10", "line 11"]
+    assert body["preview_truncated"] is False
+
+
+@pytest.mark.parametrize("run,expected", [
+    ({"operation": "query", "execution_status": "completed", "query_result": {}}, 404),
+    ({"operation": "deepquery", "execution_status": "running", "query_result": None}, 409),
+    ({"operation": "deepquery", "execution_status": "completed", "query_result": {"citations": []}}, 404),
+])
+def test_deepquery_evidence_preview_rejects_unavailable_or_unverified_evidence(
+    tmp_path, monkeypatch, run, expected,
+):
+    import engineer_wiki_web.main as main_module
+
+    _use_test_workspace(tmp_path, monkeypatch)
+
+    class Store:
+        def get_run(self, run_id):
+            return {"run_id": run_id, **run}
+
+    monkeypatch.setattr(main_module, "_load_run_store", lambda settings: Store())
+    response = TestClient(app).get(
+        f"/api/v1/runs/run_deepquery_002/evidence/{'e' * 64}"
+    )
+
+    assert response.status_code == expected
+
+
+def test_deepquery_evidence_preview_rejects_invalid_evidence_id(tmp_path, monkeypatch):
+    import engineer_wiki_web.main as main_module
+
+    _use_test_workspace(tmp_path, monkeypatch)
+
+    class Store:
+        def get_run(self, run_id):
+            raise AssertionError("invalid evidence IDs must be rejected before Run lookup")
+
+    monkeypatch.setattr(main_module, "_load_run_store", lambda settings: Store())
+    response = TestClient(app).get("/api/v1/runs/run_deepquery_003/evidence/not-a-sha")
+
+    assert response.status_code == 404
