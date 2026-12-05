@@ -10,7 +10,7 @@ import stat
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Callable
 
 from .models import KnowledgeBase
@@ -34,6 +34,16 @@ MAX_PAGE_BYTES = 2 * 1024 * 1024
 MAX_TOTAL_BYTES = 64 * 1024 * 1024
 MAX_ENTRIES = 50_000
 MAX_PAGES = 10_000
+MAX_ASSET_BYTES = 10 * 1024 * 1024
+_IMAGE_MEDIA_TYPES = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".avif": "image/avif",
+    ".bmp": "image/bmp",
+}
 _ID = re.compile(r"^page-[0-9a-f]{64}$")
 
 
@@ -342,3 +352,107 @@ def read_page(knowledge_base: KnowledgeBase, workspace_root: Path, page_id: str)
         "snapshot_id": snapshot["snapshot_id"],
         **page,
     }
+
+
+def read_asset(
+    knowledge_base: KnowledgeBase,
+    workspace_root: Path,
+    *,
+    page_id: str,
+    asset_path: str,
+    snapshot_id: str,
+    root_relative: bool = False,
+) -> tuple[bytes, str]:
+    """Read a raster image in the context of a visible page, without leaving the Wiki root."""
+    if not _ID.fullmatch(page_id):
+        raise ReaderError("page_id 格式无效", "invalid_page_id")
+    if (
+        not isinstance(snapshot_id, str)
+        or not snapshot_id.strip()
+        or len(snapshot_id) > 128
+        or any(ord(char) < 32 for char in snapshot_id)
+    ):
+        raise ReaderError("snapshot_id 参数无效", "invalid_asset_path")
+    if (
+        not isinstance(asset_path, str)
+        or not asset_path
+        or len(asset_path) > 1024
+        or asset_path.startswith("/")
+        or "\\" in asset_path
+        or "\x00" in asset_path
+        or PureWindowsPath(asset_path).drive
+    ):
+        raise ReaderError("图片路径无效", "invalid_asset_path")
+
+    snapshot = load_snapshot_data(knowledge_base, workspace_root)
+    if snapshot["snapshot_id"] != snapshot_id:
+        raise ReaderError("Wiki 快照已变化，请刷新后重新加载图片", "snapshot_changed")
+    page = snapshot["page_details"].get(page_id)
+    if page is None:
+        raise ReaderError("页面不存在或不可见", "page_not_found")
+
+    parts = [] if root_relative else list(PurePosixPath(page["path"]).parent.parts)
+    for component in asset_path.split("/"):
+        if component in {"", "."}:
+            continue
+        if component == "..":
+            if not parts:
+                raise ReaderError("图片路径超出 Wiki 目录", "invalid_asset_path")
+            parts.pop()
+            continue
+        try:
+            validate_wiki_component(component)
+        except PathPolicyError as error:
+            raise ReaderError("图片路径包含不安全的目录或文件名", "invalid_asset_path") from error
+        parts.append(component)
+    if not parts:
+        raise ReaderError("图片路径无效", "invalid_asset_path")
+
+    relative = PurePosixPath(*parts).as_posix()
+    media_type = _IMAGE_MEDIA_TYPES.get(PurePosixPath(relative).suffix.lower())
+    if media_type is None:
+        raise ReaderError(
+            "仅支持 PNG、JPEG、GIF、WebP、AVIF 和 BMP 图片；SVG 不作为图片资源加载",
+            "unsupported_asset_type",
+        )
+
+    try:
+        root = resolve_workspace_path(workspace_root, knowledge_base.path)
+        path = root.joinpath(*parts)
+        _safe_path(root, path)
+        expected = path.lstat()
+        if not stat.S_ISREG(expected.st_mode) or _is_link(expected):
+            raise ValueError("图片不是普通文件")
+        if expected.st_size > MAX_ASSET_BYTES:
+            raise ReaderError("图片超过 10 MiB 安全上限", "asset_too_large")
+
+        flags = (
+            os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+            | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+        )
+        fd = os.open(path, flags)
+        with os.fdopen(fd, "rb") as stream:
+            before = os.fstat(stream.fileno())
+            if not stat.S_ISREG(before.st_mode) or not _same_open_file(expected, before):
+                raise ValueError("图片文件在打开前已变化")
+            if before.st_size > MAX_ASSET_BYTES:
+                raise ReaderError("图片超过 10 MiB 安全上限", "asset_too_large")
+            raw = stream.read(MAX_ASSET_BYTES + 1)
+            after = os.fstat(stream.fileno())
+
+        _safe_path(root, path)
+        current = path.lstat()
+        if len(raw) > MAX_ASSET_BYTES:
+            raise ReaderError("图片超过 10 MiB 安全上限", "asset_too_large")
+        if (
+            _signature(before) != _signature(after)
+            or _signature(expected) != _signature(current)
+            or not _same_open_file(current, after)
+        ):
+            raise ValueError("图片读取期间文件发生变化")
+        return raw, media_type
+    except ReaderError:
+        raise
+    except (OSError, PathPolicyError, ValueError) as error:
+        # Keep missing, linked, and otherwise unsafe assets indistinguishable.
+        raise ReaderError("图片资源不存在或不安全", "asset_not_found") from error

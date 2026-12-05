@@ -4,12 +4,14 @@
 
 | 功能 | 说明 |
 |---|---|
-| Reader | 浏览 Markdown 页面，解析页面内相对链接 |
+| Reader | 浏览 Markdown 页面，解析相对链接，预览 Wiki 内图片与 Mermaid 图表 |
 | Search | 检索 Markdown 标题与正文 |
 | 知识图谱 | 展示 Markdown 页面及其显式链接关系 |
 | Chat | 通过 TRAE ACP 按需读取 Markdown，支持页面引用、多轮对话、历史和取消 |
 
 Web 只消费知识，不负责生成、修改或发布知识。不依赖 Git、Skill 仓库、独立模型 API 或 Registry。
+
+Reader 支持 Wiki 目录内的 PNG、JPEG、GIF、WebP、AVIF、BMP 图片，图片资源必须位于当前 Wiki 目录内，单文件不超过 10 MiB。Reader 和 Chat 均支持 Mermaid 围栏代码块；Mermaid 在浏览器端按需加载，生成的 SVG 会经过清理。远程图片、SVG 图片和原始 HTML 不会被加载或执行。
 
 ## 快速开始
 
@@ -74,7 +76,7 @@ node frontend/scripts/install-offline.mjs
 node frontend/scripts/create-offline-cache.mjs
 ```
 
-将更新后的 `frontend/offline/npm-cache.tar.gz` 和 `frontend/offline/manifest.json` 一并提交。仓库内 PR 的 CI 也会在锁文件变化时重新生成并提交离线缓存。
+将更新后的 `frontend/package-lock.json`、`frontend/offline/npm-cache.tar.gz` 和 `frontend/offline/manifest.json` 一并提交。仓库内 PR 的 CI 会解析锁文件、验证 Linux/Windows 离线安装，并自动提交更新后的锁文件与离线缓存。
 
 ### 3. 启动知识图谱与对话
 

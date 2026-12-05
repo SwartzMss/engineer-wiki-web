@@ -134,6 +134,28 @@ run(npmCommand, [
   "--no-fund",
 ]);
 
+// npm ci primarily consumes lockfile tarballs. npm on Windows may still
+// request the full package packument (not the version-specific metadata URL)
+// when resolving direct dependencies in offline mode. Cache each root
+// dependency's packument explicitly so the portable cache works cross-platform.
+const rootPackage = lock.packages?.[""] ?? {};
+const directDependencies = [
+  ...Object.keys(rootPackage.dependencies ?? {}),
+  ...Object.keys(rootPackage.devDependencies ?? {}),
+];
+for (const name of [...new Set(directDependencies)].sort()) {
+  commandOutput(npmCommand, [
+    "view",
+    name,
+    "versions",
+    "--json",
+    "--cache",
+    cacheDir,
+    "--no-audit",
+    "--no-fund",
+  ]);
+}
+
 for (let index = 0; index < platformUrls.length; index += 1) {
   console.log(`缓存跨平台可选依赖 ${index + 1}/${platformUrls.length}`);
   run(npmCommand, [

@@ -2,6 +2,7 @@ import QueryPanel from './QueryPanel';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { MouseEvent, ReactNode } from 'react';
 import { SafeMarkdown } from './SafeMarkdown';
+import { resolveWikiAssetUrl } from './wiki-assets';
 import type { Components } from 'react-markdown';
 import {
   AlertCircle,
@@ -109,13 +110,56 @@ function resolveWikiTarget(
   }
 }
 
+function WikiImage({
+  src,
+  alt,
+  title,
+  knowledgeBaseId,
+  page,
+}: {
+  src?: string;
+  alt?: string;
+  title?: string;
+  knowledgeBaseId: string;
+  page: WikiPage;
+}) {
+  const imageUrl = resolveWikiAssetUrl(
+    src,
+    page.path,
+    knowledgeBaseId,
+    page.page_id,
+    page.snapshot_id,
+  );
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+
+  if (!imageUrl) {
+    return <span className="wiki-image-placeholder">{alt || '仅支持当前 Wiki 目录内的图片'}</span>;
+  }
+  if (failedUrl === imageUrl) {
+    return <span className="wiki-image-placeholder">{alt || '图片资源暂不可用'}</span>;
+  }
+  return (
+    <img
+      className="wiki-image"
+      src={imageUrl}
+      alt={alt || ''}
+      title={title}
+      loading="lazy"
+      decoding="async"
+      onError={() => setFailedUrl(imageUrl)}
+    />
+  );
+}
+
 function MarkdownContent({
   page,
   pages,
+  knowledgeBaseId,
   onNavigate,
 }: {
   page: WikiPage;
   pages: WikiPageSummary[];
+  knowledgeBaseId: string;
   onNavigate: (pageId: string) => void;
 }) {
   const pagesByPath = useMemo(() => new Map(pages.map((item) => [item.path, item])), [pages]);
@@ -136,10 +180,14 @@ function MarkdownContent({
       };
       return <a href={'#page=' + encodeURIComponent(target.page_id)} onClick={handleClick}>{children}</a>;
     },
-    img: ({ alt }) => (
-      <span className="wiki-image-placeholder">
-        <FileText size={14} /> {alt || '图片资源暂不可用'}
-      </span>
+    img: ({ src, alt, title }) => (
+      <WikiImage
+        src={src}
+        alt={alt}
+        title={title}
+        knowledgeBaseId={knowledgeBaseId}
+        page={page}
+      />
     ),
   };
 
@@ -614,7 +662,7 @@ export default function ReaderView({ knowledgeBaseId }: ReaderProps) {
           ) : page && snapshot && (
             <article className="reader-article">
               {page.markdown.trimStart().split(/\r?\n/, 1)[0]?.trimEnd() !== '# ' + page.title && <h1>{page.title}</h1>}
-              <MarkdownContent page={page} pages={snapshot.pages} onNavigate={handleNavigate} />
+              <MarkdownContent page={page} pages={snapshot.pages} knowledgeBaseId={knowledgeBaseId} onNavigate={handleNavigate} />
             </article>
           )}
         </dialog>

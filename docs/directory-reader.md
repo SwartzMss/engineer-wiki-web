@@ -43,7 +43,10 @@ wiki/
 - 页面 ID 由 Wiki 根目录相对路径的 SHA-256 派生。同一路径内容修改时 ID 保持不变；移动或重命名文件会产生新 ID。
 - 页面之间使用普通相对 Markdown 链接。Graph 只展示这些显式链接。
 - Raw Source、Revision、Locator、代码位置和外部资料链接可以写在正文、表格或脚注中。Web 将其作为普通 Markdown 内容呈现，不解析专有字段、不访问原始来源，也不证明来源当前仍然有效。
-- 不读取非 Markdown 文件，不跟随页面链接去读取任意本地路径，不加载本地或远程图片。
+- 非 Markdown 文件不会成为页面、搜索结果或图谱节点；Reader 仅为 Markdown 图片引用提供独立的只读资源接口。
+- 图片路径相对于当前 Markdown 页面解析，也支持以斜杠开头的 Wiki 根相对路径；只允许 PNG、JPEG、GIF、WebP、AVIF、BMP，单文件最大 10 MiB。拒绝远程 URL、SVG、符号链接、重解析点、挂载点、隐藏目录和 Wiki 根目录之外的路径。
+- 图片资源接口绑定可见页面 ID 和当前 Markdown 快照，响应设置 nosniff、no-store 和 same-origin 资源策略。图片二进制不进入页面搜索索引，也不改变 Markdown snapshot_id。
+- Mermaid 围栏代码块在浏览器端渲染。采用 strict 安全级别，禁用 HTML 标签、图表指令和图内链接，并清理生成的 SVG；解析失败时保留原始代码。普通代码块仍按代码显示。
 
 ## 隐藏与安全规则
 
