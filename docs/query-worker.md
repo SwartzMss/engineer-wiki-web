@@ -15,6 +15,16 @@
 
 此阶段只提供发现和状态展示，不自动安装、复制、更新或删除用户 Skill，也不改变现有 Query Prompt / ACP 执行行为。后续 Query Skill 接入会单独要求 Agent 明确调用 `wiki-query`，并补充执行层验收；DeepQuery 的 Raw 授权与 Revision 处理仍单独设计。
 
+## wiki-query Skill 执行
+
+Query Worker 在启动 ACP 前重新检查当前用户级 `wiki-query`。Skill 缺失、格式无效、禁止模型主动调用或多处安装内容冲突时，执行失败关闭，不退回旧版内置 Prompt。前端在 Skill 不可用或状态检查失败时禁用发送入口。
+
+ACP Prompt 会明确要求 TRAE 使用 `wiki-query`，并将本轮隔离的只读 Chat View 作为该 Skill 的 Wiki 根目录。Chat View 只包含当前快照中 Reader 可见的 Markdown 页面和导航索引；不包含 Raw Sources、代码仓库或 Git 元数据。Skill 负责查询步骤和 Wiki-only 语义边界，Web Prompt 仅保留运行时安全约束、JSON 输出契约和页面引用绑定所需的适配规则。
+
+TRAE 官方支持在提示词中明确指定 Skill，并按需加载 Skill 正文。Skill 文件存在不代表它在 TRAE 设置中已启用；用户仍需在 TRAE 的技能管理中启用它。当前 ACP 协议集成不能可靠证明 Agent 实际加载了 Skill，因此 UI 只展示“已发现”，不展示“已加载”或“已调用”。若 Agent 无法调用 Skill，系统要求其返回 BLOCKED，不得静默使用旧流程。
+
+本阶段不调用 `wiki-deepquery`，也不访问 Raw Source。DeepQuery 需要独立设计 Raw Source 授权、Revision 固定和证据对照流程。
+
 Web 通过 ACP v1 与本地 TRAE Agent 通信，不需要模型 API、外部 JSON Adapter 或 engineer-llm-wiki Skill 仓库。Python SDK 固定为 agent-client-protocol 1.1.0。
 
 ## 启动
