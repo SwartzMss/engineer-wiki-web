@@ -199,6 +199,12 @@ def prepare_deepquery_view(
                 _copy_verified_file(source_file, target, size, entry.get("sha256"), checkpoint)
             if source.get("total_bytes") != source_total:
                 raise RawSnapshotError("Raw Snapshot 来源总大小与 Manifest 不一致")
+            if adapter == "filesystem":
+                inventory = hashlib.sha256(
+                    json.dumps(entries, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+                ).hexdigest()
+                if revision != "sha256:" + inventory:
+                    raise RawSnapshotError("Filesystem Raw Snapshot Revision 与文件清单不一致")
             view_sources.joinpath(source_id).chmod(0o555)
 
         # Copy the verified manifest under a stable, discoverable name for the Skill.
