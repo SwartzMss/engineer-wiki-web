@@ -1,5 +1,4 @@
-import QueryPanel from './QueryPanel';
-import DeepQueryPanel from './DeepQueryPanel';
+import ConversationWorkspace from './ConversationWorkspace';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { MouseEvent, ReactNode } from 'react';
 import { SafeMarkdown } from './SafeMarkdown';
@@ -39,7 +38,7 @@ type WorkspaceView = 'graph' | 'chat' | 'deepquery';
 const views = [
   { id: 'graph', label: '页面关系', icon: Network },
   { id: 'chat', label: '对话', icon: MessageCircle },
-  { id: 'deepquery', label: '深度调查', icon: SearchCode },
+  { id: 'deepquery', label: '深度对话', icon: SearchCode },
 ] as const;
 
 const searchFieldLabels: Record<SearchResult['matched_fields'][number], string> = {
@@ -657,14 +656,16 @@ export default function ReaderView({ knowledgeBaseId }: ReaderProps) {
         </section>
         <div className="workspace-chat" hidden={view !== 'chat'}>
           {snapshot ? (
-            <QueryPanel knowledgeBaseId={knowledgeBaseId} snapshotId={snapshot.snapshot_id}
+            <ConversationWorkspace knowledgeBaseId={knowledgeBaseId} snapshotId={snapshot.snapshot_id}
+              mode="query"
               pages={snapshot.pages} onNavigate={handleNavigate} />
           ) : <p className="workspace-notice">知识库加载后可使用对话。</p>}
         </div>
-        <div className="workspace-deepquery" hidden={view !== 'deepquery'}>
+        <div className="workspace-chat" hidden={view !== 'deepquery'}>
           {snapshot ? (
-            <DeepQueryPanel knowledgeBaseId={knowledgeBaseId} snapshotId={snapshot.snapshot_id} />
-          ) : <p className="workspace-notice">知识库加载后可使用深度调查。</p>}
+            <ConversationWorkspace knowledgeBaseId={knowledgeBaseId} snapshotId={snapshot.snapshot_id}
+              mode="deepquery" pages={snapshot.pages} onNavigate={handleNavigate} />
+          ) : <p className="workspace-notice">知识库加载后可使用深度对话。</p>}
         </div>
         <dialog ref={articleDialog} className="workspace-article-dialog" aria-labelledby="article-dialog-title" onClose={closeArticle}>
           <header className="workspace-panel-heading">
