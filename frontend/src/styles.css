@@ -1486,6 +1486,26 @@ button, input, select, textarea { color: var(--label-primary); }
 }
 .conversation-page .chat-compose { flex: none; }
 .conversation-page .chat-agent-message { max-inline-size: none; padding-inline: 0; }
+.chat-empty-description {
+  max-inline-size: 34em;
+  margin: 8px auto 0;
+  color: var(--label-secondary);
+  font-size: .9rem;
+  line-height: 1.65;
+  text-wrap: pretty;
+}
+.conversation-panel-tools, .conversation-page .reader-query-panel > .chat-skill-status {
+  align-self: flex-end;
+  margin: 8px var(--conversation-inset) 0;
+}
+.conversation-panel-tools {
+  position: relative;
+  display: flex;
+  align-self: stretch;
+  justify-content: flex-end;
+}
+.conversation-panel-tools .deepquery-settings { position: static; }
+.conversation-panel-tools .deepquery-settings-content { inline-size: min(500px, 100%); }
 
 .deepquery-heading-tools { display: flex; align-items: center; gap: 10px; }
 .deepquery-availability {
