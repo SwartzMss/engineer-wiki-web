@@ -423,7 +423,7 @@ export default function DeepQueryPanel({
         {!selectedSessionId && <div className="chat-empty">
           <span className="chat-empty-icon"><SearchCode size={26} aria-hidden="true" /></span>
           <strong>从源码里找答案</strong>
-          <p className="chat-empty-description">结合 Wiki、源码和资料核对实现细节，适合追踪调用链、排查问题和确认边界条件。</p>
+          <p className="chat-empty-description">结合 Wiki 和源码核对实现细节，适合追踪调用链或排查问题。查阅代码和核对证据可能需要更长时间。</p>
           {status?.ready && !statusLoading && <div className="chat-suggestions">
             <button type="button" onClick={() => {
               setQuestion('应用从哪里启动？请梳理关键调用链，并给出对应的源码位置。');

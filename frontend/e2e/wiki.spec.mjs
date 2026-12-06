@@ -354,7 +354,8 @@ test('DeepQuery runs as a separate investigation and displays verified Raw evide
   await deepLink.click();
   await expect(deepLink).toHaveAttribute('aria-current', 'page');
   await expect(page.getByRole('heading', { name: '深度对话', exact: true })).toBeVisible();
-  await expect(page.getByText(/结合 Wiki、源码和资料/)).toBeVisible();
+  await expect(page.getByRole('complementary', { name: '历史会话' })).toHaveCount(1);
+  await expect(page.getByText(/查阅代码和核对证据可能需要更长时间/)).toBeVisible();
   await page.getByRole('button', { name: '追踪启动流程' }).click();
   await expect(page.getByLabel('深度对话问题')).toHaveValue(/关键调用链/);
   await expect(page.locator('.deepquery-source-list')).toBeHidden();
