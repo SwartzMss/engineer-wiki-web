@@ -438,8 +438,8 @@ def make_deepquery_prompt(
         "请求前先检查索引中的 size，优先选择与问题直接相关且预算内的文件。"
         "不要把索引中的文件大小或 Blob SHA 当作已经读取的文件内容；未物化的文件不能作为证据。"
         "文件足够后才返回最终 JSON：outcome、answer、citations。outcome 为 PASS/PARTIAL/BLOCKED/FAIL，answer 为中文 Markdown 字符串。"
-        'citations 为 [{"source_id":"...","revision":"...","path":"...","line_start":1,"line_end":3}] 或 '
-        '{"source_id":"...","revision":"...","path":"...","locator":"paragraph:12","line_start":null,"line_end":null}]。'
+        'citations 为数组，例如普通文本引用 {"source_id":"...","revision":"...","path":"...","line_start":1,"line_end":3}；'
+        '文档引用 {"source_id":"...","revision":"...","path":"...","locator":"paragraph:12","line_start":null,"line_end":null}。'
         "引用必须来自本轮已物化文件。普通 UTF-8 文件必须同时给出 line_start 和 line_end，或两者都为 null 表示文件级引用；"
         "DOC/DOCX/PDF 必须给出 locator，且 line_start/line_end 都为 null。"
         "普通文本行号从 1 开始且必须落在文件实际行数范围内；单条引用最多 200 行。PASS 必须至少包含一条 Raw Source 引用。"
