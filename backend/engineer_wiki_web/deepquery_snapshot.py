@@ -246,7 +246,16 @@ def _build_filesystem_catalog(source_path: Path, source_id: str,
 
     for path, relative in candidates:
         _checkpoint(checkpoint)
-        _safe_parts(relative)
+        parts = _safe_parts(relative)
+        reject_symlink_components(path)
+        current = source_path
+        if is_mount_point(current):
+            raise RawSnapshotError("Filesystem Raw Source 不允许跨越挂载点")
+        if not source_is_file:
+            for part in parts:
+                current = current / part
+                if is_mount_point(current):
+                    raise RawSnapshotError("Filesystem Raw Source 不允许跨越挂载点")
         key = relative.casefold()
         if key in seen and source_is_file:
             raise RawSnapshotError("Filesystem Raw Source 文件路径冲突")
@@ -466,10 +475,9 @@ def materialize_raw_file(
                 )
                 reject_symlink_components(source_file_path)
                 current = source.source_path
-                if source.source_is_file:
-                    if is_mount_point(current):
-                        raise RawSnapshotError("Filesystem Raw Source 在调查期间变成挂载点")
-                else:
+                if is_mount_point(current):
+                    raise RawSnapshotError("Filesystem Raw Source 在调查期间变成挂载点")
+                if not source.source_is_file:
                     for part in parts:
                         current = current / part
                         if is_mount_point(current):
