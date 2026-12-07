@@ -188,11 +188,14 @@ def _build_git_catalog(source_path: Path, source_id: str, ref: str | None,
             header, path_bytes = record.split(b"\t", 1)
             mode, kind, object_id, size_text = header.decode("ascii").split(" ", 3)
             relative = path_bytes.decode("utf-8")
-            size = int(size_text)
         except (ValueError, UnicodeDecodeError) as error:
             raise RawSnapshotError("Git Tree 包含无法解析的文件条目") from error
         if kind != "blob" or mode not in {"100644", "100755"}:
             raise RawSnapshotError("Git Raw Source 包含符号链接、子模块或非普通文件")
+        try:
+            size = int(size_text)
+        except ValueError as error:
+            raise RawSnapshotError("Git Tree 文件大小字段无效") from error
         _safe_parts(relative)
         key = relative.casefold()
         if key in seen:
