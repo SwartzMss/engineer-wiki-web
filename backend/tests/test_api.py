@@ -658,6 +658,60 @@ def test_deepquery_evidence_preview_rejects_unavailable_or_unverified_evidence(
     assert response.status_code == expected
 
 
+
+
+def test_deepquery_evidence_preview_returns_document_locator_metadata(tmp_path, monkeypatch):
+    import engineer_wiki_web.main as main_module
+
+    _use_test_workspace(tmp_path, monkeypatch)
+    evidence_id = "d" * 64
+    run = {
+        "run_id": "run_deepquery_document",
+        "operation": "deepquery",
+        "execution_status": "completed",
+        "query_result": {
+            "citations": [{
+                "evidence_id": evidence_id,
+                "source_id": "design-docs",
+                "revision": "a" * 40,
+                "path": "design/spec.docx",
+                "line_start": None,
+                "line_end": None,
+                "locator": "table:2/row:3/cell:1",
+                "content_type": "document",
+                "document_kind": "table_cell",
+                "file_sha256": "b" * 64,
+                "verified": True,
+                "preview_start": 1,
+                "preview_end": 1,
+                "preview_lines": ["Timeout must be 500 ms."],
+                "preview_truncated": False,
+            }],
+        },
+    }
+
+    class Store:
+        def browser_owner(self, token):
+            return "test-owner"
+
+        def get_run(self, run_id, *, owner_id):
+            assert owner_id == "test-owner"
+            assert run_id == run["run_id"]
+            return run
+
+    monkeypatch.setattr(main_module, "_load_run_store", lambda settings: Store())
+    response = TestClient(app, base_url="https://testserver").get(
+        f"/api/v1/runs/{run['run_id']}/evidence/{evidence_id}"
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["locator"] == "table:2/row:3/cell:1"
+    assert body["content_type"] == "document"
+    assert body["document_kind"] == "table_cell"
+    assert body["line_start"] is None and body["line_end"] is None
+
+
 def test_deepquery_evidence_preview_rejects_invalid_evidence_id(tmp_path, monkeypatch):
     import engineer_wiki_web.main as main_module
 
