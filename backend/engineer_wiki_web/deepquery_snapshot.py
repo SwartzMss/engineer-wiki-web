@@ -7,7 +7,7 @@ import os
 import shutil
 import stat
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PureWindowsPath
 from typing import Any, Callable
 
@@ -17,6 +17,8 @@ from .paths import is_mount_point, reject_symlink_components, resolve_raw_source
 # Catalog metadata is cheap compared with copying a repository. This guard protects
 # pathological directory trees without imposing a repository byte-size limit.
 MAX_CATALOG_FILES = 1_000_000
+MAX_SUBMODULE_DEPTH = 8
+MAX_SUBMODULES_PER_SOURCE = 128
 MAX_MATERIALIZED_FILE_BYTES = 64 * 1024 * 1024
 MAX_MATERIALIZED_FILES_PER_RUN = 400
 MAX_MATERIALIZED_BYTES_PER_RUN = 256 * 1024 * 1024
@@ -47,6 +49,15 @@ class RawFile:
     blob_sha: str | None = None
     sha256: str | None = None
     stat_signature: tuple[int, int, int, int] | None = None
+    repository_prefix: str = ""
+
+
+@dataclass(frozen=True)
+class RawGitRepository:
+    path: Path
+    prefix: str
+    revision: str
+    object_format: str
 
 
 @dataclass
@@ -60,6 +71,7 @@ class RawSourceCatalog:
     files: dict[str, RawFile]
     source_is_file: bool = False
     object_format: str | None = None
+    git_repositories: dict[str, RawGitRepository] = field(default_factory=dict)
 
 
 @dataclass
@@ -108,6 +120,8 @@ def _git_env() -> dict[str, str]:
         "GIT_CONFIG_GLOBAL": os.devnull,
         "GIT_TERMINAL_PROMPT": "0",
         "GIT_OPTIONAL_LOCKS": "0",
+        # Prevent partial-clone promisor objects from triggering an implicit network fetch.
+        "GIT_NO_LAZY_FETCH": "1",
     })
     return env
 
@@ -166,20 +180,163 @@ def _hash_filesystem_file(path: Path, checkpoint: Callable[[], None] | None) -> 
     return digest.hexdigest(), total, signature
 
 
-def _build_git_catalog(source_path: Path, source_id: str, ref: str | None,
-                       checkpoint: Callable[[], None] | None) -> RawSourceCatalog:
-    commit = _git_revision(source_path, ref)
+
+def _register_git_path(
+    path: str,
+    kind: str,
+    seen: dict[str, tuple[str, str]],
+) -> None:
+    parts = _safe_parts(path)
+    for index in range(len(parts)):
+        current = "/".join(parts[:index + 1])
+        current_kind = kind if index == len(parts) - 1 else "directory"
+        key = current.casefold()
+        previous = seen.get(key)
+        if previous is None:
+            seen[key] = (current, current_kind)
+            continue
+        previous_path, previous_kind = previous
+        if previous_path != current:
+            raise RawSnapshotError("Git Raw Source 存在大小写冲突的路径")
+        if previous_kind == "file" or current_kind == "file":
+            if previous_kind != current_kind:
+                raise RawSnapshotError("Git Raw Source 存在文件与目录路径冲突")
+            if previous_kind == "file":
+                raise RawSnapshotError("Git Raw Source 存在重复文件路径")
+
+
+def _git_submodule_paths(repo_path: Path, commit: str) -> dict[str, str]:
+    """Read submodule paths from the .gitmodules blob pinned by this commit."""
+    blob_ref = f"{commit}:.gitmodules"
+    try:
+        exists = subprocess.run(
+            ["git", "-C", str(repo_path), "cat-file", "-e", blob_ref],
+            check=False, capture_output=True, timeout=GIT_READ_TIMEOUT_SECONDS,
+            env=_git_env(),
+        )
+        if exists.returncode != 0:
+            return {}
+        result = subprocess.run(
+            [
+                "git", "-C", str(repo_path), "config", "--null",
+                "--blob", blob_ref, "--get-regexp", r"^submodule\..*\.path$",
+            ],
+            check=False, capture_output=True, timeout=GIT_READ_TIMEOUT_SECONDS,
+            env=_git_env(),
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        raise RawSnapshotError("无法读取固定 Commit 中的 .gitmodules") from error
+    if result.returncode == 1:
+        return {}
+    if result.returncode != 0:
+        raise RawSnapshotError("固定 Commit 中的 .gitmodules 格式无效")
+    paths: dict[str, str] = {}
+    for record in result.stdout.split(b"\0"):
+        if not record:
+            continue
+        key, separator, raw_path = record.partition(b"\n")
+        if not separator:
+            raise RawSnapshotError(".gitmodules 子模块配置无法解析")
+        try:
+            name = key.decode("utf-8")
+            relative = raw_path.decode("utf-8")
+        except UnicodeDecodeError as error:
+            raise RawSnapshotError(".gitmodules 包含无法解析的 UTF-8 路径") from error
+        _safe_parts(relative)
+        if relative in paths:
+            raise RawSnapshotError(f".gitmodules 存在重复的子模块路径：{relative}")
+        paths[relative] = name
+    return paths
+
+
+def _resolve_git_submodule(
+    parent_path: Path,
+    relative_path: str,
+    expected_commit: str,
+) -> tuple[Path, str]:
+    """Resolve an already initialized local submodule; never clone or fetch it."""
+    parts = _safe_parts(relative_path)
+    child_path = parent_path.joinpath(*parts)
+    try:
+        reject_symlink_components(child_path)
+        info = child_path.lstat()
+    except OSError as error:
+        raise RawSnapshotError(f"Git 子模块未初始化或目录不存在：{relative_path}") from error
+    if _is_link_or_reparse(info) or not stat.S_ISDIR(info.st_mode):
+        raise RawSnapshotError(f"Git 子模块不是安全的本地目录：{relative_path}")
+    if is_mount_point(child_path):
+        raise RawSnapshotError(f"Git 子模块不允许跨越挂载点：{relative_path}")
+    try:
+        child_root = child_path.resolve(strict=True)
+        parent_root = parent_path.resolve(strict=True)
+        child_root.relative_to(parent_root)
+        root_result = subprocess.run(
+            ["git", "-C", str(child_root), "rev-parse", "--show-toplevel"],
+            check=True, capture_output=True, text=True, timeout=GIT_TIMEOUT_SECONDS,
+            env=_git_env(),
+        )
+        actual_root = Path(root_result.stdout.strip()).resolve(strict=True)
+    except ValueError as error:
+        raise RawSnapshotError(f"Git 子模块路径超出父仓库：{relative_path}") from error
+    except (OSError, subprocess.SubprocessError) as error:
+        raise RawSnapshotError(f"Git 子模块未初始化或不是独立仓库：{relative_path}") from error
+    if actual_root != child_root:
+        raise RawSnapshotError(f"Git 子模块未初始化或仓库根目录不匹配：{relative_path}")
+    try:
+        actual_commit = _git_revision(child_root, expected_commit)
+    except RawSnapshotError as error:
+        raise RawSnapshotError(
+            f"Git 子模块目标 Commit 不在本地对象库中：{relative_path} ({expected_commit})"
+        ) from error
+    if actual_commit != expected_commit.lower():
+        raise RawSnapshotError(f"Git 子模块 Commit 与父仓库 Gitlink 不一致：{relative_path}")
+    return child_root, actual_commit
+
+
+def _index_git_repository(
+    repo_path: Path,
+    prefix: str,
+    commit: str,
+    depth: int,
+    files: dict[str, RawFile],
+    repositories: dict[str, RawGitRepository],
+    seen_paths: dict[str, tuple[str, str]],
+    totals: dict[str, int],
+    checkpoint: Callable[[], None] | None,
+) -> None:
+    if depth > MAX_SUBMODULE_DEPTH:
+        raise RawSnapshotError(
+            f"Git 子模块嵌套深度超过安全上限 {MAX_SUBMODULE_DEPTH}：{prefix or '.'}"
+        )
+    if prefix in repositories:
+        raise RawSnapshotError(f"Git 子模块路径重复或形成递归引用：{prefix or '.'}")
+    if len(repositories) >= MAX_SUBMODULES_PER_SOURCE + 1:
+        raise RawSnapshotError(
+            f"Git 子模块数量超过每个 Raw Source 的安全上限 {MAX_SUBMODULES_PER_SOURCE}"
+        )
+
+    revision = _git_revision(repo_path, commit)
+    if revision != commit.lower():
+        raise RawSnapshotError(f"Git 仓库 Revision 与固定 Gitlink 不一致：{prefix or '.'}")
+    repository = RawGitRepository(
+        path=repo_path.resolve(strict=True),
+        prefix=prefix,
+        revision=revision,
+        object_format="sha256" if len(revision) == 64 else "sha1",
+    )
+    repositories[prefix] = repository
+
     try:
         result = subprocess.run(
-            ["git", "-C", str(source_path), "ls-tree", "-r", "-l", "-z", commit],
+            ["git", "-C", str(repo_path), "ls-tree", "-r", "-l", "-z", revision],
             check=True, capture_output=True, timeout=GIT_TIMEOUT_SECONDS, env=_git_env(),
         )
     except (OSError, subprocess.SubprocessError) as error:
-        raise RawSnapshotError("无法枚举固定 Git Commit 的文件目录") from error
+        raise RawSnapshotError(
+            f"无法枚举固定 Git Commit 的文件目录：{prefix or '.'}"
+        ) from error
 
-    files: dict[str, RawFile] = {}
-    seen: set[str] = set()
-    total = 0
+    gitlinks: list[tuple[str, str]] = []
     for record in result.stdout.split(b"\0"):
         _checkpoint(checkpoint)
         if not record:
@@ -190,28 +347,79 @@ def _build_git_catalog(source_path: Path, source_id: str, ref: str | None,
             relative = path_bytes.decode("utf-8")
         except (ValueError, UnicodeDecodeError) as error:
             raise RawSnapshotError("Git Tree 包含无法解析的文件条目") from error
-        if kind != "blob" or mode not in {"100644", "100755"}:
-            raise RawSnapshotError("Git Raw Source 包含符号链接、子模块或非普通文件")
-        try:
-            size = int(size_text)
-        except ValueError as error:
-            raise RawSnapshotError("Git Tree 文件大小字段无效") from error
-        _safe_parts(relative)
-        key = relative.casefold()
-        if key in seen:
-            raise RawSnapshotError("Git Raw Source 存在重复或大小写冲突的路径")
-        seen.add(key)
-        if len(files) >= MAX_CATALOG_FILES:
-            raise RawSnapshotError(f"Git Raw Source 文件数量超过索引安全上限 {MAX_CATALOG_FILES}")
-        if size < 0 or len(object_id) not in {40, 64}:
-            raise RawSnapshotError("Git Tree 文件大小或 Blob SHA 无效")
-        files[relative] = RawFile(path=relative, size=size, blob_sha=object_id)
-        total += size
+        full_path = f"{prefix}/{relative}" if prefix else relative
+        _safe_parts(full_path)
 
+        if kind == "blob" and mode in {"100644", "100755"}:
+            try:
+                size = int(size_text)
+            except ValueError as error:
+                raise RawSnapshotError("Git Tree 文件大小字段无效") from error
+            if size < 0 or len(object_id) not in {40, 64}:
+                raise RawSnapshotError("Git Tree 文件大小或 Blob SHA 无效")
+            _register_git_path(full_path, "file", seen_paths)
+            if len(files) >= MAX_CATALOG_FILES:
+                raise RawSnapshotError(
+                    f"Git Raw Source 文件数量超过索引安全上限 {MAX_CATALOG_FILES}"
+                )
+            files[full_path] = RawFile(
+                path=full_path,
+                size=size,
+                blob_sha=object_id,
+                repository_prefix=prefix,
+            )
+            totals["total_bytes"] += size
+        elif kind == "commit" and mode == "160000":
+            if len(object_id) not in {40, 64}:
+                raise RawSnapshotError("Git Submodule Gitlink SHA 无效")
+            _register_git_path(full_path, "directory", seen_paths)
+            gitlinks.append((relative, object_id))
+        else:
+            raise RawSnapshotError(
+                f"Git Raw Source 包含符号链接或非普通文件：{full_path}"
+            )
+
+    if not gitlinks:
+        return
+
+    configured_paths = _git_submodule_paths(repo_path, revision)
+    for relative, gitlink_commit in gitlinks:
+        _checkpoint(checkpoint)
+        if relative not in configured_paths:
+            missing_path = f"{prefix}/{relative}" if prefix else relative
+            raise RawSnapshotError(
+                f"Git Submodule 缺少与 Gitlink 对应的 .gitmodules path：{missing_path}"
+            )
+        totals["submodules"] += 1
+        if totals["submodules"] > MAX_SUBMODULES_PER_SOURCE:
+            raise RawSnapshotError(
+                f"Git 子模块数量超过每个 Raw Source 的安全上限 {MAX_SUBMODULES_PER_SOURCE}"
+            )
+        child_prefix = f"{prefix}/{relative}" if prefix else relative
+        child_path, child_commit = _resolve_git_submodule(
+            repo_path, relative, gitlink_commit,
+        )
+        _index_git_repository(
+            child_path, child_prefix, child_commit, depth + 1,
+            files, repositories, seen_paths, totals, checkpoint,
+        )
+
+
+def _build_git_catalog(source_path: Path, source_id: str, ref: str | None,
+                       checkpoint: Callable[[], None] | None) -> RawSourceCatalog:
+    commit = _git_revision(source_path, ref)
+    files: dict[str, RawFile] = {}
+    repositories: dict[str, RawGitRepository] = {}
+    seen_paths: dict[str, tuple[str, str]] = {}
+    totals = {"total_bytes": 0, "submodules": 0}
+    _index_git_repository(
+        source_path, "", commit, 0, files, repositories, seen_paths, totals, checkpoint,
+    )
     return RawSourceCatalog(
         source_id=source_id, adapter="git", source_path=source_path,
-        revision=commit, file_count=len(files), total_bytes=total, files=files,
-        object_format="sha256" if len(commit) == 64 else "sha1",
+        revision=commit, file_count=len(files), total_bytes=totals["total_bytes"],
+        files=files, object_format="sha256" if len(commit) == 64 else "sha1",
+        git_repositories=repositories,
     )
 
 
@@ -300,8 +508,29 @@ def _directory_index_path(source_id: str, directory: str, page: int = 1) -> str:
     return f"catalog/{source_id}/dirs/{digest}/{page:04d}.json"
 
 
+
 def _write_directory_indexes(catalog_root: Path, source: RawSourceCatalog) -> None:
     directories: dict[str, dict[str, dict[str, Any]]] = {"": {}}
+
+    # Keep initialized submodule roots visible even when a submodule has no files.
+    for repository in sorted(source.git_repositories.values(), key=lambda item: item.prefix):
+        if not repository.prefix:
+            continue
+        parent_parts: list[str] = []
+        for name in _safe_parts(repository.prefix):
+            parent = "/".join(parent_parts)
+            child_parts = parent_parts + [name]
+            child_path = "/".join(child_parts)
+            existing = directories.setdefault(parent, {}).get(name)
+            if existing and existing.get("kind") != "directory":
+                raise RawSnapshotError("Raw Source 存在文件与目录路径冲突")
+            directories[parent][name] = {
+                "name": name, "kind": "directory",
+                "index": _directory_index_path(source.source_id, child_path),
+            }
+            directories.setdefault(child_path, {})
+            parent_parts = child_parts
+
     for relative, file_entry in sorted(source.files.items()):
         parts = _safe_parts(relative)
         parent_parts: list[str] = []
@@ -329,6 +558,12 @@ def _write_directory_indexes(catalog_root: Path, source: RawSourceCatalog) -> No
             entry["blob_sha"] = file_entry.blob_sha
         if file_entry.sha256:
             entry["sha256"] = file_entry.sha256
+        if source.adapter == "git":
+            repository = source.git_repositories.get(file_entry.repository_prefix)
+            if repository is None:
+                raise RawSnapshotError(f"Git 文件缺少所属仓库元数据：{relative}")
+            entry["repository_path"] = repository.prefix
+            entry["repository_revision"] = repository.revision
         directories[parent][name] = entry
 
     for directory, children in directories.items():
@@ -396,6 +631,17 @@ def build_raw_catalog(
                 "file_count": captured.file_count,
                 "total_bytes": captured.total_bytes,
                 "catalog_path": _directory_index_path(captured.source_id, ""),
+                "repositories": [
+                    {
+                        "path": repository.prefix,
+                        "revision": repository.revision,
+                        "object_format": repository.object_format,
+                    }
+                    for repository in sorted(
+                        captured.git_repositories.values(),
+                        key=lambda item: (item.prefix.count("/"), item.prefix),
+                    )
+                ],
                 "files": [],
             })
 
@@ -419,6 +665,44 @@ def build_raw_catalog(
         except Exception:
             pass
         raise
+
+
+
+def _validate_git_repository(
+    source: RawSourceCatalog,
+    repository: RawGitRepository,
+) -> None:
+    expected_path = (
+        source.source_path
+        if not repository.prefix
+        else source.source_path.joinpath(*_safe_parts(repository.prefix))
+    )
+    try:
+        reject_symlink_components(expected_path)
+        if is_mount_point(expected_path):
+            raise RawSnapshotError("Git Raw Source 仓库路径不允许跨越挂载点")
+        info = expected_path.lstat()
+        if _is_link_or_reparse(info) or not stat.S_ISDIR(info.st_mode):
+            raise RawSnapshotError("Git Raw Source 仓库目录已变化或不安全")
+        resolved = expected_path.resolve(strict=True)
+        if resolved != repository.path.resolve(strict=True):
+            raise RawSnapshotError("Git Raw Source 仓库路径在调查期间发生变化")
+        if repository.prefix:
+            root_result = subprocess.run(
+                ["git", "-C", str(resolved), "rev-parse", "--show-toplevel"],
+                check=True, capture_output=True, text=True, timeout=GIT_TIMEOUT_SECONDS,
+                env=_git_env(),
+            )
+            if Path(root_result.stdout.strip()).resolve(strict=True) != resolved:
+                raise RawSnapshotError("Git 子模块仓库根目录在调查期间发生变化")
+        if _git_revision(resolved, repository.revision) != repository.revision:
+            raise RawSnapshotError("Git Raw Source Revision 在按需读取前发生变化")
+    except RawSnapshotError:
+        raise
+    except (OSError, subprocess.SubprocessError) as error:
+        raise RawSnapshotError(
+            f"Git Raw Source 仓库不可用：{repository.prefix or '.'}"
+        ) from error
 
 
 def materialize_raw_file(
@@ -452,23 +736,24 @@ def materialize_raw_file(
     digest = hashlib.sha256()
     try:
         if source.adapter == "git":
+            repository = source.git_repositories.get(entry.repository_prefix)
+            if repository is None:
+                raise RawSnapshotError(f"Git 文件缺少所属仓库：{relative_path}")
+            _validate_git_repository(source, repository)
             try:
-                reject_symlink_components(source.source_path)
-                if is_mount_point(source.source_path):
-                    raise RawSnapshotError("Git Raw Source 路径在调查期间变成挂载点")
-                if _git_revision(source.source_path, source.revision) != source.revision:
-                    raise RawSnapshotError("Git Raw Source Revision 在按需读取前发生变化")
                 result = subprocess.run(
-                    ["git", "-C", str(source.source_path), "cat-file", "blob", entry.blob_sha or ""],
+                    ["git", "-C", str(repository.path), "cat-file", "blob", entry.blob_sha or ""],
                     check=True, capture_output=True, timeout=GIT_READ_TIMEOUT_SECONDS,
                     env=_git_env(),
                 )
             except (OSError, subprocess.SubprocessError) as error:
-                raise RawSnapshotError(f"无法读取固定 Git Blob：{relative_path}") from error
+                raise RawSnapshotError(
+                    f"无法从固定 Git 仓库读取 Blob：{relative_path} ({repository.revision})"
+                ) from error
             data = result.stdout
             if len(data) != entry.size:
                 raise RawSnapshotError(f"Git Blob 大小与固定 Tree 不一致：{relative_path}")
-            git_hasher = hashlib.sha256() if source.object_format == "sha256" else hashlib.sha1()
+            git_hasher = hashlib.sha256() if repository.object_format == "sha256" else hashlib.sha1()
             git_hasher.update(f"blob {len(data)}\0".encode("ascii"))
             git_hasher.update(data)
             if git_hasher.hexdigest() != entry.blob_sha:
@@ -526,13 +811,34 @@ def materialize_raw_file(
         target.unlink(missing_ok=True)
         raise
 
+    repository = (
+        source.git_repositories.get(entry.repository_prefix)
+        if source.adapter == "git" else None
+    )
     return {
         "path": relative_path,
         "size": entry.size,
         "sha256": digest.hexdigest(),
         **({"blob_sha": entry.blob_sha} if entry.blob_sha else {}),
+        **({
+            "repository_path": repository.prefix,
+            "repository_revision": repository.revision,
+        } if repository else {}),
     }
 
+
+
+
+def _git_search_prefix(path_prefix: str, repository_prefix: str) -> str | None:
+    if not repository_prefix:
+        return path_prefix
+    if not path_prefix or path_prefix == repository_prefix:
+        return ""
+    if repository_prefix.startswith(path_prefix + "/"):
+        return ""
+    if path_prefix.startswith(repository_prefix + "/"):
+        return path_prefix[len(repository_prefix) + 1:]
+    return None
 
 
 def search_raw_source(
@@ -544,7 +850,7 @@ def search_raw_source(
     *,
     checkpoint: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
-    """Search a pinned source without materializing its contents into the ACP view."""
+    """Search every pinned repository in a logical Raw Source without materializing files."""
     source = catalog.sources.get(source_id)
     if source is None:
         raise RawSnapshotError(f"搜索请求引用了本轮未授权的 Raw Source：{source_id}")
@@ -567,57 +873,81 @@ def search_raw_source(
     scanned_bytes = 0
 
     if source.adapter == "git":
-        try:
-            reject_symlink_components(source.source_path)
-            if is_mount_point(source.source_path):
-                raise RawSnapshotError("Git Raw Source 路径在搜索期间变成挂载点")
-            if _git_revision(source.source_path, source.revision) != source.revision:
-                raise RawSnapshotError("Git Raw Source Revision 在搜索前发生变化")
-            command = [
-                "git", "-c", "core.quotePath=false", "-C", str(source.source_path),
-                "grep", "-n", "-I", "-F",
-                "--max-count=1", "--full-name", "-e", query, source.revision, "--",
-            ]
-            if prefix:
-                command.append(prefix if prefix in source.files else prefix + "/")
-            result = subprocess.run(
-                command, check=False, capture_output=True,
-                timeout=GIT_SEARCH_TIMEOUT_SECONDS, env=_git_env(),
-            )
-        except (OSError, subprocess.SubprocessError) as error:
-            raise RawSnapshotError("无法在固定 Git Revision 中搜索 Raw Source") from error
-        if result.returncode not in {0, 1}:
-            raise RawSnapshotError("Git Raw Source 搜索失败")
-        output = result.stdout
-        if len(output) > MAX_SEARCH_OUTPUT_BYTES:
-            output = output[:MAX_SEARCH_OUTPUT_BYTES]
-            truncated = True
-        lines = output.splitlines()
-        if truncated and lines and not output.endswith(b"\n"):
-            lines = lines[:-1]
-        for raw_line in lines:
+        repositories = sorted(
+            source.git_repositories.values(),
+            key=lambda item: (item.prefix.count("/"), item.prefix),
+        )
+        output_bytes = 0
+        for repository_index, repository in enumerate(repositories):
             _checkpoint(checkpoint)
+            local_prefix = _git_search_prefix(prefix, repository.prefix)
+            if local_prefix is None:
+                continue
+            _validate_git_repository(source, repository)
+            command = [
+                "git", "-c", "core.quotePath=false", "-C", str(repository.path),
+                "grep", "-n", "-I", "-F", "--max-count=1", "--full-name",
+                "-e", query, repository.revision, "--",
+            ]
+            if local_prefix:
+                command.append(local_prefix)
             try:
-                fields = raw_line.decode("utf-8", errors="replace").split(":", 3)
-                if len(fields) == 4 and fields[0] == source.revision:
-                    _, file_name, line_text, snippet = fields
-                else:
-                    file_name, line_text, snippet = raw_line.decode(
-                        "utf-8", errors="replace"
-                    ).split(":", 2)
-                line_number = int(line_text)
-                _safe_parts(file_name)
-            except (ValueError, UnicodeDecodeError) as error:
-                raise RawSnapshotError("Git Raw Source 搜索结果无法解析") from error
-            matches.append({
-                "source_id": source_id,
-                "revision": source.revision,
-                "path": file_name,
-                "line": line_number,
-                "snippet": snippet[:500],
-            })
-            if len(matches) >= max_results:
-                truncated = truncated or len(lines) > len(matches)
+                result = subprocess.run(
+                    command, check=False, capture_output=True,
+                    timeout=GIT_SEARCH_TIMEOUT_SECONDS, env=_git_env(),
+                )
+            except (OSError, subprocess.SubprocessError) as error:
+                raise RawSnapshotError(
+                    f"无法在固定 Git Revision 中搜索 Raw Source：{repository.prefix or '.'}"
+                ) from error
+            if result.returncode not in {0, 1}:
+                raise RawSnapshotError(
+                    f"Git Raw Source 搜索失败：{repository.prefix or '.'}"
+                )
+            output = result.stdout
+            remaining = MAX_SEARCH_OUTPUT_BYTES - output_bytes
+            if len(output) > remaining:
+                output = output[:remaining]
+                if output and not output.endswith(b"\n"):
+                    output = output[:output.rfind(b"\n") + 1] if b"\n" in output else b""
+                truncated = True
+            output_bytes += len(output)
+            lines = output.splitlines()
+            for line_index, raw_line in enumerate(lines):
+                _checkpoint(checkpoint)
+                try:
+                    decoded = raw_line.decode("utf-8", errors="replace")
+                    fields = decoded.split(":", 3)
+                    if len(fields) == 4 and fields[0] == repository.revision:
+                        _, file_name, line_text, snippet = fields
+                    else:
+                        file_name, line_text, snippet = decoded.split(":", 2)
+                    line_number = int(line_text)
+                    _safe_parts(file_name)
+                    full_path = (
+                        f"{repository.prefix}/{file_name}"
+                        if repository.prefix else file_name
+                    )
+                    _safe_parts(full_path)
+                except (ValueError, UnicodeDecodeError) as error:
+                    raise RawSnapshotError("Git Raw Source 搜索结果无法解析") from error
+                entry = source.files.get(full_path)
+                if entry is None or entry.repository_prefix != repository.prefix:
+                    continue
+                matches.append({
+                    "source_id": source_id,
+                    "revision": source.revision,
+                    "repository_path": repository.prefix,
+                    "repository_revision": repository.revision,
+                    "path": full_path,
+                    "line": line_number,
+                    "snippet": snippet[:500],
+                })
+                if len(matches) >= max_results:
+                    if line_index < len(lines) - 1 or repository_index < len(repositories) - 1:
+                        truncated = True
+                    break
+            if len(matches) >= max_results or output_bytes >= MAX_SEARCH_OUTPUT_BYTES:
                 break
     else:
         query_bytes = query.encode("utf-8")
@@ -692,6 +1022,7 @@ def search_raw_source(
         "scanned_files": scanned_files if source.adapter == "filesystem" else None,
         "scanned_bytes": scanned_bytes if source.adapter == "filesystem" else None,
     }
+
 
 def cleanup_raw_snapshot(snapshot_root: Path) -> None:
     """Remove a catalog or view created by this module, including read-only files."""
