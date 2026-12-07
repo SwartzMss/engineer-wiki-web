@@ -850,6 +850,11 @@ def materialize_raw_file(
             raise RawSnapshotError("解析文档目标路径超出隔离目录")
         target.parent.mkdir(parents=True, exist_ok=True)
         payload = json.dumps(parsed, ensure_ascii=False, indent=2).encode("utf-8")
+        if len(payload) > MAX_MATERIALIZED_FILE_BYTES:
+            raise RawSnapshotError(
+                f"解析后的文档超过单文件物化上限 {MAX_MATERIALIZED_FILE_BYTES // (1024 * 1024)} MiB："
+                f"{relative_path}"
+            )
         try:
             with target.open("xb") as output:
                 output.write(payload)
