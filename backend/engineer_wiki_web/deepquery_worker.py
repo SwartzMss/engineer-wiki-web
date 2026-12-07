@@ -547,7 +547,9 @@ class DeepQueryWorker:
                     f"已按需读取 {len(loaded_paths)} 个文件（{loaded_bytes / (1024 * 1024):.1f} MiB），"
                     "TRAE ACP 继续调查。",
                 )
-                prompt = make_deepquery_followup_prompt(\n                    newly_loaded, batch.reason, len(loaded_paths), loaded_bytes,\n                )
+                prompt = make_deepquery_followup_prompt(
+                    newly_loaded, batch.reason, len(loaded_paths), loaded_bytes,
+                )
             if answer is None:
                 raise QueryFailure("DeepQuery 未返回最终调查结果")
             phase = "校验 Raw Source Evidence Contract"
