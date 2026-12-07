@@ -18,7 +18,7 @@ from .paths import is_mount_point, reject_symlink_components, resolve_raw_source
 # pathological directory trees without imposing a repository byte-size limit.
 MAX_CATALOG_FILES = 1_000_000
 MAX_MATERIALIZED_FILE_BYTES = 64 * 1024 * 1024
-MAX_MATERIALIZED_FILES_PER_RUN = 500
+MAX_MATERIALIZED_FILES_PER_RUN = 400
 MAX_MATERIALIZED_BYTES_PER_RUN = 256 * 1024 * 1024
 MAX_FILE_REQUESTS_PER_TURN = 50
 MAX_MATERIALIZATION_ROUNDS = 8
