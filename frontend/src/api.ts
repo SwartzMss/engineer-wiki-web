@@ -246,6 +246,7 @@ export interface DeepQueryCitation {
   locator?: string | null;
   content_type?: 'text' | 'document';
   document_kind?: string | null;
+  parser_version?: string | null;
   file_sha256: string;
   verified: true;
 }
