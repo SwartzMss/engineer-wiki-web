@@ -7,6 +7,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import signal
 import stat
@@ -61,6 +62,7 @@ class DeepQueryCitation(BaseModel):
     path: str = Field(min_length=1, max_length=1024)
     line_start: int | None = Field(default=None, ge=1, strict=True)
     line_end: int | None = Field(default=None, ge=1, strict=True)
+    locator: str | None = Field(default=None, min_length=1, max_length=512)
 
 
 class DeepQueryAnswer(BaseModel):
@@ -77,7 +79,10 @@ class DeepQueryAnswer(BaseModel):
         if result.outcome == "PASS" and not result.citations:
             raise ValueError("PASS 必须包含 Raw Source 引用")
         for citation in result.citations:
-            if ((citation.line_start is None) != (citation.line_end is None)
+            if citation.locator is not None:
+                if citation.line_start is not None or citation.line_end is not None:
+                    raise ValueError("文档 Locator 不能同时使用行号范围")
+            elif ((citation.line_start is None) != (citation.line_end is None)
                     or (citation.line_start is not None and citation.line_end < citation.line_start)):
                 raise ValueError("Raw Source 行号范围无效")
         return result
@@ -94,6 +99,9 @@ class VerifiedDeepQueryCitation(BaseModel):
     line_start: int | None = Field(default=None, ge=1, strict=True)
     line_end: int | None = Field(default=None, ge=1, strict=True)
     line_count: int = Field(ge=0, strict=True)
+    locator: str | None = Field(default=None, max_length=512)
+    content_type: Literal["text", "document"] = "text"
+    document_kind: str | None = Field(default=None, max_length=64)
     file_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     verified: Literal[True] = True
     preview_start: int = Field(ge=1, strict=True)
@@ -109,7 +117,7 @@ def verify_deepquery_citations(
     *,
     max_citation_lines: int = 200,
 ) -> list[dict]:
-    """Bind every model-provided locator to a file and line range in the pinned snapshot."""
+    """Bind text lines or parsed document blocks to the original pinned file digest."""
     if not isinstance(raw_manifest, dict) or not isinstance(raw_manifest.get("sources"), list):
         raise ValueError("Raw Source Manifest 无效")
     sources = {
@@ -118,14 +126,11 @@ def verify_deepquery_citations(
         if isinstance(item, dict) and isinstance(item.get("id"), str)
     }
     verified: list[dict] = []
-    seen: set[tuple[str, str, str, int | None, int | None]] = set()
+    seen: set[tuple[str, str, str, int | None, int | None, str | None]] = set()
     if raw_view.is_symlink():
         raise ValueError("Raw Source View 根目录不能是符号链接")
     root = raw_view.resolve(strict=True)
     if not root.is_dir():
-        raise ValueError("Raw Source View 根目录无效")
-    source_root = root / "sources"
-    if source_root.is_symlink() or not source_root.is_dir():
         raise ValueError("Raw Source View 根目录无效")
 
     for citation in answer.citations:
@@ -134,21 +139,56 @@ def verify_deepquery_citations(
             raise ValueError(f"引用了本轮未授权的 Raw Source：{citation.source_id}")
         if citation.revision != source.get("revision"):
             raise ValueError(f"Raw Source Revision 与本轮快照不一致：{citation.source_id}")
-        if not citation.path or "\\\\" in citation.path or citation.path.startswith("/"):
+        if not citation.path or "\\" in citation.path or citation.path.startswith("/"):
             raise ValueError("Raw Source Locator 路径无效")
         parts = tuple(citation.path.split("/"))
         if any(part in {"", ".", ".."} for part in parts) or PurePosixPath(citation.path).is_absolute():
             raise ValueError("Raw Source Locator 包含路径穿越")
-        source_dir = source_root / citation.source_id
-        target = source_dir.joinpath(*parts)
+
+        entry = next(
+            (item for item in source.get("files", [])
+             if isinstance(item, dict) and item.get("path") == citation.path),
+            None,
+        )
+        if entry is None:
+            raise ValueError(f"Raw Source 文件尚未在本轮物化：{citation.path}")
+        is_document = entry.get("content_type") == "document"
+        if is_document:
+            expected_materialized_path = (
+                f"documents/{citation.source_id}/"
+                f"{hashlib.sha256(citation.path.encode('utf-8')).hexdigest()}.json"
+            )
+            if entry.get("materialized_path") != expected_materialized_path:
+                raise ValueError(f"解析文档路径与固定 Manifest 不一致：{citation.path}")
+            if citation.locator is None:
+                raise ValueError(f"文档证据必须提供段落、表格或页面 Locator：{citation.path}")
+            if citation.line_start is not None or citation.line_end is not None:
+                raise ValueError("文档证据使用 Locator，不接受解析文本行号")
+            view_parts = tuple(expected_materialized_path.split("/"))
+            materialized_size = entry.get("materialized_size")
+            expected_materialized_sha = entry.get("materialized_sha256")
+        else:
+            if citation.locator is not None:
+                raise ValueError(f"普通文本文件不能使用文档 Locator：{citation.path}")
+            expected_materialized_path = f"sources/{citation.source_id}/" + "/".join(parts)
+            view_parts = tuple(expected_materialized_path.split("/"))
+            materialized_size = entry.get("size")
+            expected_materialized_sha = entry.get("sha256")
+
+        if (not isinstance(materialized_size, int) or materialized_size < 0
+                or materialized_size > MAX_MATERIALIZED_FILE_BYTES * 4):
+            raise ValueError(f"Raw Source 物化文件大小无效：{citation.path}")
+        if not isinstance(expected_materialized_sha, str) or not re.fullmatch(
+            r"[0-9a-f]{64}", expected_materialized_sha
+        ):
+            raise ValueError(f"Raw Source 物化文件摘要无效：{citation.path}")
+
+        target = root.joinpath(*view_parts)
         try:
-            source_info = source_dir.lstat()
-            if stat.S_ISLNK(source_info.st_mode) or not stat.S_ISDIR(source_info.st_mode):
-                raise ValueError("Raw Source 来源目录无效")
-            if not target.resolve(strict=True).is_relative_to(source_dir.resolve(strict=True)):
-                raise ValueError("Raw Source Locator 超出来源目录")
-            current = source_dir
-            for part in parts:
+            if not target.resolve(strict=True).is_relative_to(root):
+                raise ValueError("Raw Source Locator 超出隔离目录")
+            current = root
+            for part in view_parts:
                 current = current / part
                 info = current.lstat()
                 if stat.S_ISLNK(info.st_mode):
@@ -156,17 +196,9 @@ def verify_deepquery_citations(
             info = target.lstat()
         except OSError as error:
             raise ValueError(f"Raw Source 文件不存在：{citation.source_id}/{citation.path}") from error
-        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_MATERIALIZED_FILE_BYTES:
-            raise ValueError("Raw Source Locator 必须指向安全的普通文件")
-        entry = next(
-            (item for item in source.get("files", [])
-             if isinstance(item, dict) and item.get("path") == citation.path),
-            None,
-        )
-        if entry is None:
-            raise ValueError(f"Raw Source 文件不在本轮 Manifest：{citation.path}")
-        if type(entry.get("size")) is not int or info.st_size != entry["size"]:
-            raise ValueError(f"Raw Source 文件大小与 Manifest 不一致：{citation.path}")
+        if not stat.S_ISREG(info.st_mode) or info.st_size != materialized_size:
+            raise ValueError(f"Raw Source 物化文件大小与 Manifest 不一致：{citation.path}")
+
         try:
             with target.open("rb") as stream:
                 opened = os.fstat(stream.fileno())
@@ -174,36 +206,116 @@ def verify_deepquery_citations(
                     info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
                 ):
                     raise ValueError(f"Raw Source 文件在验证前发生变化：{citation.path}")
-                content = stream.read(MAX_MATERIALIZED_FILE_BYTES + 1)
+                content = stream.read(materialized_size + 1)
                 after = os.fstat(stream.fileno())
             if (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns) != (
                 info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
-            ) or len(content) != info.st_size:
+            ) or len(content) != materialized_size:
                 raise ValueError(f"Raw Source 文件在验证期间发生变化：{citation.path}")
         except OSError as error:
             raise ValueError(f"无法读取 Raw Source 文件：{citation.path}") from error
-        digest = hashlib.sha256(content).hexdigest()
-        if digest != entry.get("sha256"):
-            raise ValueError(f"Raw Source 文件摘要与 Manifest 不一致：{citation.path}")
-        try:
-            text = content.decode("utf-8-sig")
-        except UnicodeDecodeError as error:
-            raise ValueError(f"Raw Source 文件不是 UTF-8 文本，不能作为行级证据：{citation.path}") from error
-        if "\x00" in text:
-            raise ValueError(f"Raw Source 文件包含二进制 NUL，不能作为文本证据：{citation.path}")
-        lines = text.splitlines()
-        if (citation.line_start is None) != (citation.line_end is None):
-            raise ValueError("Raw Source 行号必须同时提供起始和结束位置")
-        if citation.line_start is not None:
-            if citation.line_end < citation.line_start:
-                raise ValueError("Raw Source 行号范围无效")
-            if citation.line_end > len(lines):
-                raise ValueError(f"Raw Source 行号超出文件范围：{citation.path}")
-            if citation.line_end - citation.line_start + 1 > max_citation_lines:
-                raise ValueError(f"Raw Source 单条引用不能超过 {max_citation_lines} 行")
+        materialized_digest = hashlib.sha256(content).hexdigest()
+        if materialized_digest != expected_materialized_sha:
+            raise ValueError(f"Raw Source 物化内容摘要与 Manifest 不一致：{citation.path}")
+
+        document_kind = None
+        if is_document:
+            try:
+                parsed = json.loads(content.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError) as error:
+                raise ValueError(f"解析文档不是有效的 UTF-8 JSON：{citation.path}") from error
+            original_sha = entry.get("sha256")
+            if (not isinstance(original_sha, str)
+                    or parsed.get("source", {}).get("sha256") != original_sha):
+                raise ValueError(f"解析文档未绑定原始文件 SHA-256：{citation.path}")
+            if parsed.get("parser_version") != entry.get("parser_version"):
+                raise ValueError(f"解析文档版本与 Manifest 不一致：{citation.path}")
+            blocks = parsed.get("blocks")
+            if not isinstance(blocks, list):
+                raise ValueError(f"解析文档缺少结构化内容块：{citation.path}")
+            selected = [
+                block for block in blocks
+                if isinstance(block, dict) and block.get("locator") == citation.locator
+            ]
+            if len(selected) != 1:
+                raise ValueError(
+                    f"文档 Locator 不存在或不唯一：{citation.path}#{citation.locator}"
+                )
+            block = selected[0]
+            block_text = block.get("text")
+            document_kind = block.get("kind")
+            if not isinstance(block_text, str) or not block_text.strip():
+                raise ValueError("文档 Locator 没有可引用的正文")
+            lines = block_text.splitlines() or [block_text]
+            preview_start = 1
+            preview_end = min(len(lines), 200)
+            preview_lines = []
+            preview_bytes = 0
+            preview_truncated = len(lines) > 200
+            for line in lines[:200]:
+                bounded_line = line[:2000]
+                if len(bounded_line) != len(line):
+                    preview_truncated = True
+                encoded_size = len(bounded_line.encode("utf-8"))
+                if preview_bytes + encoded_size > 32 * 1024:
+                    preview_truncated = True
+                    break
+                preview_lines.append(bounded_line)
+                preview_bytes += encoded_size
+            if not preview_lines:
+                preview_lines = [""]
+            line_count = len(lines)
+            file_sha256 = original_sha
+            parser_version = parsed.get("parser_version")
+        else:
+            try:
+                text = content.decode("utf-8-sig")
+            except UnicodeDecodeError as error:
+                raise ValueError(
+                    f"Raw Source 文件不是 UTF-8 文本，不能作为行级证据：{citation.path}"
+                ) from error
+            if "\x00" in text:
+                raise ValueError(f"Raw Source 文件包含二进制 NUL，不能作为文本证据：{citation.path}")
+            lines = text.splitlines()
+            if (citation.line_start is None) != (citation.line_end is None):
+                raise ValueError("Raw Source 行号必须同时提供起始和结束位置")
+            if citation.line_start is not None:
+                if citation.line_end < citation.line_start:
+                    raise ValueError("Raw Source 行号范围无效")
+                if citation.line_end > len(lines):
+                    raise ValueError(f"Raw Source 行号超出文件范围：{citation.path}")
+                if citation.line_end - citation.line_start + 1 > max_citation_lines:
+                    raise ValueError(f"Raw Source 单条引用不能超过 {max_citation_lines} 行")
+            preview_start = max(1, (citation.line_start or 1) - 3)
+            requested_end = (
+                citation.line_end if citation.line_end is not None
+                else min(20, len(lines))
+            )
+            preview_end = min(len(lines), requested_end + 3)
+            preview_lines = []
+            preview_bytes = 0
+            preview_truncated = False
+            for line in lines[preview_start - 1:preview_end]:
+                bounded_line = line[:2000]
+                if len(bounded_line) != len(line):
+                    preview_truncated = True
+                encoded_size = len(bounded_line.encode("utf-8"))
+                if preview_bytes + encoded_size > 32 * 1024:
+                    preview_truncated = True
+                    break
+                preview_lines.append(bounded_line)
+                preview_bytes += encoded_size
+            if not preview_lines:
+                preview_lines = [""]
+            line_count = len(lines)
+            file_sha256 = entry.get("sha256")
+            parser_version = None
+
+        if not isinstance(file_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", file_sha256):
+            raise ValueError(f"原始文件 SHA-256 无效：{citation.path}")
         key = (
             citation.source_id, citation.revision, citation.path,
-            citation.line_start, citation.line_end,
+            citation.line_start, citation.line_end, citation.locator,
         )
         if key in seen:
             raise ValueError("DeepQuery 结果包含重复的 Raw Source 引用")
@@ -215,30 +327,14 @@ def verify_deepquery_citations(
             "path": citation.path,
             "line_start": citation.line_start,
             "line_end": citation.line_end,
-            "file_sha256": digest,
+            "locator": citation.locator,
+            "file_sha256": file_sha256,
+            "parser_version": parser_version,
         }
         evidence_id = hashlib.sha256(
             json.dumps(evidence_payload, ensure_ascii=False, sort_keys=True,
                        separators=(",", ":")).encode("utf-8")
         ).hexdigest()
-        preview_start = max(1, (citation.line_start or 1) - 3)
-        requested_end = citation.line_end if citation.line_end is not None else min(20, len(lines))
-        preview_end = min(len(lines), requested_end + 3)
-        preview_lines = []
-        preview_bytes = 0
-        preview_truncated = False
-        for line in lines[preview_start - 1:preview_end]:
-            bounded_line = line[:2000]
-            if len(bounded_line) != len(line):
-                preview_truncated = True
-            encoded_size = len(bounded_line.encode("utf-8"))
-            if preview_bytes + encoded_size > 32 * 1024:
-                preview_truncated = True
-                break
-            preview_lines.append(bounded_line)
-            preview_bytes += encoded_size
-        if not preview_lines:
-            preview_lines = [""]
         verified.append(VerifiedDeepQueryCitation(
             evidence_id=evidence_id,
             source_id=citation.source_id,
@@ -246,8 +342,11 @@ def verify_deepquery_citations(
             path=citation.path,
             line_start=citation.line_start,
             line_end=citation.line_end,
-            line_count=len(lines),
-            file_sha256=digest,
+            line_count=line_count,
+            locator=citation.locator,
+            content_type="document" if is_document else "text",
+            document_kind=document_kind,
+            file_sha256=file_sha256,
             verified=True,
             preview_start=preview_start,
             preview_end=preview_start + len(preview_lines) - 1,
