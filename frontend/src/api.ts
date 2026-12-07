@@ -234,6 +234,8 @@ export interface DeepQueryResult {
     revision: string;
     file_count: number;
     total_bytes: number;
+    loaded_file_count: number;
+    loaded_bytes: number;
   }>;
 }
 
