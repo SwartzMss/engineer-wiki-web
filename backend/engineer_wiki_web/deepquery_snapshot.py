@@ -595,7 +595,13 @@ def search_raw_source(
         for raw_line in lines:
             _checkpoint(checkpoint)
             try:
-                file_name, line_text, snippet = raw_line.decode("utf-8", errors="replace").split(":", 2)
+                fields = raw_line.decode("utf-8", errors="replace").split(":", 3)
+                if len(fields) == 4 and fields[0] == source.revision:
+                    _, file_name, line_text, snippet = fields
+                else:
+                    file_name, line_text, snippet = raw_line.decode(
+                        "utf-8", errors="replace"
+                    ).split(":", 2)
                 line_number = int(line_text)
                 _safe_parts(file_name)
             except (ValueError, UnicodeDecodeError) as error:
