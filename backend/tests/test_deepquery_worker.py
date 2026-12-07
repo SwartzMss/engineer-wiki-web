@@ -79,6 +79,7 @@ class Host:
         self.action = action
         self.workspace = None
         self.prompt = None
+        self.initial_prompt = None
         self.manifest = None
         self.calls = 0
         self.session_id = "deepquery-test-session"
@@ -87,6 +88,8 @@ class Host:
         self.workspace = workspace
         self.prompt = prompt
         self.calls += 1
+        if self.calls == 1:
+            self.initial_prompt = prompt
         assert (workspace / "wiki/index.md").read_text(encoding="utf-8").endswith(
             "Startup flow is documented."
         )
@@ -95,8 +98,11 @@ class Host:
         source = current_manifest["sources"][0]
         assert "location" not in source
         assert (workspace / "raw" / source["catalog_path"]).is_file()
-        assert "wiki-deepquery" in prompt
-        assert "Raw Source 目录索引" in prompt
+        if self.calls == 1:
+            assert "wiki-deepquery" in prompt
+            assert "完整路径索引" in prompt
+        else:
+            assert "按需物化" in prompt
         assert not (workspace / "raw-snapshot").exists()
         assert not (workspace / "raw-catalog").exists()
         assert str(workspace).find("source-code") == -1
@@ -182,10 +188,10 @@ def test_deepquery_worker_builds_catalog_and_materializes_only_requested_files(t
 
     assert followup_result["execution_status"] == "completed"
     assert followup_result["query_result"]["parent_run_id"] == run["run_id"]
-    assert "上轮调查上下文" in followup_host.prompt
-    assert "启动入口位于 startup.c。" in followup_host.prompt
-    assert result["query_result"]["citations"][0]["evidence_id"] in followup_host.prompt
-    assert result["query_result"]["raw_snapshot_id"] in followup_host.prompt
+    assert "上轮调查上下文" in followup_host.initial_prompt
+    assert "启动入口位于 startup.c。" in followup_host.initial_prompt
+    assert result["query_result"]["citations"][0]["evidence_id"] in followup_host.initial_prompt
+    assert result["query_result"]["raw_snapshot_id"] in followup_host.initial_prompt
     assert followup_result["query_result"]["wiki_snapshot_id"] == result["query_result"]["wiki_snapshot_id"]
 
 
