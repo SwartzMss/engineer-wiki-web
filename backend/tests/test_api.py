@@ -680,6 +680,7 @@ def test_deepquery_evidence_preview_returns_document_locator_metadata(tmp_path, 
                 "locator": "table:2/row:3/cell:1",
                 "content_type": "document",
                 "document_kind": "table_cell",
+                "parser_version": "1.0.0",
                 "file_sha256": "b" * 64,
                 "verified": True,
                 "preview_start": 1,
@@ -709,6 +710,7 @@ def test_deepquery_evidence_preview_returns_document_locator_metadata(tmp_path, 
     assert body["locator"] == "table:2/row:3/cell:1"
     assert body["content_type"] == "document"
     assert body["document_kind"] == "table_cell"
+    assert body["parser_version"] == "1.0.0"
     assert body["line_start"] is None and body["line_end"] is None
 
 
