@@ -20,6 +20,7 @@ dependencies = [
 [project.scripts]
 engineer-wiki-query-worker = "engineer_wiki_web.query_worker:main"
 engineer-wiki-deepquery-worker = "engineer_wiki_web.deepquery_worker:main"
+engineer-wiki-document-parser = "engineer_wiki_web.document_parser:main"
 
 [project.optional-dependencies]
 dev = [
