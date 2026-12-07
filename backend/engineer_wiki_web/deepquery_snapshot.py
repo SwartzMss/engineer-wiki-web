@@ -22,6 +22,14 @@ MAX_MATERIALIZED_FILES_PER_RUN = 400
 MAX_MATERIALIZED_BYTES_PER_RUN = 256 * 1024 * 1024
 MAX_FILE_REQUESTS_PER_TURN = 50
 MAX_MATERIALIZATION_ROUNDS = 8
+MAX_SEARCH_ROUNDS = 8
+MAX_AGENT_TURNS = 17
+MAX_SEARCH_REQUESTS_PER_TURN = 10
+MAX_SEARCH_RESULTS = 100
+MAX_SEARCH_FILES_PER_REQUEST = 5_000
+MAX_SEARCH_BYTES_PER_REQUEST = 512 * 1024 * 1024
+MAX_SEARCH_OUTPUT_BYTES = 4 * 1024 * 1024
+GIT_SEARCH_TIMEOUT_SECONDS = 90
 INDEX_PAGE_SIZE = 500
 GIT_TIMEOUT_SECONDS = 120
 GIT_READ_TIMEOUT_SECONDS = 120
@@ -522,6 +530,158 @@ def materialize_raw_file(
         **({"blob_sha": entry.blob_sha} if entry.blob_sha else {}),
     }
 
+
+
+def search_raw_source(
+    catalog: RawCatalog,
+    source_id: str,
+    query: str,
+    path_prefix: str = "",
+    max_results: int = 50,
+    *,
+    checkpoint: Callable[[], None] | None = None,
+) -> dict[str, Any]:
+    """Search a pinned source without materializing its contents into the ACP view."""
+    source = catalog.sources.get(source_id)
+    if source is None:
+        raise RawSnapshotError(f"搜索请求引用了本轮未授权的 Raw Source：{source_id}")
+    query = query.strip()
+    if (not query or len(query) > 256 or "\x00" in query
+            or any(ord(ch) < 32 for ch in query)):
+        raise RawSnapshotError("Raw Source 搜索词无效或超过 256 个字符")
+    if not 1 <= max_results <= MAX_SEARCH_RESULTS:
+        raise RawSnapshotError(f"Raw Source 搜索结果上限必须在 1 到 {MAX_SEARCH_RESULTS} 之间")
+
+    prefix = path_prefix.rstrip("/")
+    if prefix:
+        _safe_parts(prefix)
+        if not any(path == prefix or path.startswith(prefix + "/") for path in source.files):
+            raise RawSnapshotError(f"搜索目录不在本轮固定 Catalog 中：{source_id}/{prefix}")
+
+    matches: list[dict[str, Any]] = []
+    truncated = False
+    scanned_files = 0
+    scanned_bytes = 0
+
+    if source.adapter == "git":
+        try:
+            reject_symlink_components(source.source_path)
+            if is_mount_point(source.source_path):
+                raise RawSnapshotError("Git Raw Source 路径在搜索期间变成挂载点")
+            if _git_revision(source.source_path, source.revision) != source.revision:
+                raise RawSnapshotError("Git Raw Source Revision 在搜索前发生变化")
+            command = [
+                "git", "-C", str(source.source_path), "grep", "-n", "-I", "-F",
+                "--max-count=1", "--full-name", "-e", query, source.revision, "--",
+            ]
+            if prefix:
+                command.append(prefix if prefix in source.files else prefix + "/")
+            result = subprocess.run(
+                command, check=False, capture_output=True,
+                timeout=GIT_SEARCH_TIMEOUT_SECONDS, env=_git_env(),
+            )
+        except (OSError, subprocess.SubprocessError) as error:
+            raise RawSnapshotError("无法在固定 Git Revision 中搜索 Raw Source") from error
+        if result.returncode not in {0, 1}:
+            raise RawSnapshotError("Git Raw Source 搜索失败")
+        output = result.stdout
+        if len(output) > MAX_SEARCH_OUTPUT_BYTES:
+            output = output[:MAX_SEARCH_OUTPUT_BYTES]
+            truncated = True
+        lines = output.splitlines()
+        if truncated and lines and not output.endswith(b"\n"):
+            lines = lines[:-1]
+        for raw_line in lines:
+            _checkpoint(checkpoint)
+            try:
+                file_name, line_text, snippet = raw_line.decode("utf-8", errors="replace").split(":", 2)
+                line_number = int(line_text)
+                _safe_parts(file_name)
+            except (ValueError, UnicodeDecodeError) as error:
+                raise RawSnapshotError("Git Raw Source 搜索结果无法解析") from error
+            matches.append({
+                "source_id": source_id,
+                "revision": source.revision,
+                "path": file_name,
+                "line": line_number,
+                "snippet": snippet[:500],
+            })
+            if len(matches) >= max_results:
+                truncated = truncated or len(lines) > len(matches)
+                break
+    else:
+        query_bytes = query.encode("utf-8")
+        for relative, entry in sorted(source.files.items()):
+            _checkpoint(checkpoint)
+            if prefix and not (relative == prefix or relative.startswith(prefix + "/")):
+                continue
+            if scanned_files >= MAX_SEARCH_FILES_PER_REQUEST:
+                truncated = True
+                break
+            if scanned_bytes + entry.size > MAX_SEARCH_BYTES_PER_REQUEST:
+                truncated = True
+                break
+            parts = _safe_parts(relative)
+            file_path = (
+                source.source_path
+                if source.source_is_file
+                else source.source_path.joinpath(*parts)
+            )
+            try:
+                reject_symlink_components(file_path)
+                current = source.source_path
+                if is_mount_point(current):
+                    raise RawSnapshotError("Filesystem Raw Source 在搜索期间变成挂载点")
+                if not source.source_is_file:
+                    for part in parts:
+                        current = current / part
+                        if is_mount_point(current):
+                            raise RawSnapshotError("Filesystem Raw Source 搜索期间跨越挂载点")
+                before = file_path.lstat()
+                signature = _safe_signature(before)
+                if not stat.S_ISREG(before.st_mode) or signature != entry.stat_signature:
+                    raise RawSnapshotError(f"Filesystem Raw Source 在搜索前发生变化：{relative}")
+                digest = hashlib.sha256()
+                file_matches: list[dict[str, Any]] = []
+                line_number = 0
+                with file_path.open("rb") as stream:
+                    opened = os.fstat(stream.fileno())
+                    if _safe_signature(opened) != signature:
+                        raise RawSnapshotError(f"Filesystem Raw Source 在搜索打开前发生变化：{relative}")
+                    for line in stream:
+                        _checkpoint(checkpoint)
+                        digest.update(line)
+                        line_number += 1
+                        if query_bytes in line and len(matches) + len(file_matches) < max_results:
+                            file_matches.append({
+                                "source_id": source_id,
+                                "revision": source.revision,
+                                "path": relative,
+                                "line": line_number,
+                                "snippet": line.decode("utf-8", errors="replace").rstrip("\r\n")[:500],
+                            })
+                    after = os.fstat(stream.fileno())
+                if _safe_signature(after) != signature or digest.hexdigest() != entry.sha256:
+                    raise RawSnapshotError(f"Filesystem Raw Source 搜索内容与固定 Revision 不一致：{relative}")
+            except OSError as error:
+                raise RawSnapshotError(f"无法搜索 Filesystem Raw Source：{relative}") from error
+            scanned_files += 1
+            scanned_bytes += entry.size
+            matches.extend(file_matches)
+            if len(matches) >= max_results:
+                truncated = True
+                break
+
+    return {
+        "source_id": source_id,
+        "revision": source.revision,
+        "query": query,
+        "path_prefix": prefix,
+        "matches": matches,
+        "truncated": truncated,
+        "scanned_files": scanned_files if source.adapter == "filesystem" else None,
+        "scanned_bytes": scanned_bytes if source.adapter == "filesystem" else None,
+    }
 
 def cleanup_raw_snapshot(snapshot_root: Path) -> None:
     """Remove a catalog or view created by this module, including read-only files."""
