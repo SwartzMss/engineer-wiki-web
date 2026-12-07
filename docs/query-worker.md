@@ -66,26 +66,26 @@ knowledge_bases:
 - Git 元数据目录、原始工作区和来源绝对路径不会复制到 ACP View。
 - 目录索引文件只读；Raw 文件仅在本轮调查明确请求后才会物化。
 
-### DOC / DOCX / PDF 文档读取
+### DOCX 文档读取
 
 DeepQuery 使用与 `engineer-wiki-document` CLI 相同的 Document Parser 实现，但由 Worker 在服务端按需调用，不要求 Agent 执行 Shell：
 
 - Raw Catalog 仍只登记原始文件路径、大小和 Git Blob SHA / filesystem SHA-256，不在建索引时解析文档。
-- 搜索阶段只解析符合查询范围的 DOC/DOCX/PDF 候选文件，返回原始文件路径、文档格式、段落 / 表格 / PDF 页 Locator 和有限片段。
+- 搜索阶段只解析符合查询范围的 DOCX 候选文件，返回原始文件路径、文档格式、段落或表格 Locator 和有限片段。
 - Agent 请求读取后，Worker 从固定 Git Blob 或经过 SHA-256 复核的 filesystem 文件读取原始字节，再解析为结构化 JSON，放入 `./raw/documents/<source-id>/<path-hash>.json`。Manifest 记录原始文件 SHA-256、解析文件 SHA-256、解析器版本和 `materialized_path`。
 - Agent 必须读取已加载条目的 `materialized_path`，从 `blocks[]` 中核对 `locator`、`kind` 和 `text`。文档引用使用原始 Locator（如 `paragraph:12`、`table:2/row:3/cell:1`、`page:4`），不能把解析 JSON 的行号当作原文位置。
 - Evidence Contract 同时校验原始文件 SHA-256、解析内容摘要、解析器版本和 Locator 唯一性；预览内容来自服务端解析结果。普通 UTF-8 文件仍使用行号校验。
 - 每个原始文档和解析后 JSON 都受 64 MiB 单文件限制；单次 Run 的累计物化预算按实际进入 ACP View 的字节数计算。超过限制时明确失败，不静默截断。
-- DOCX 解析正文段落、标题样式、表格单元格及可读取的页眉 / 页脚；PDF 按页提取可复制文本，不执行 OCR；旧版 DOC 需要 DeepQuery Worker 主机安装 LibreOffice。图片 OCR、复杂表格版面还原和原始 DOC 页码映射不在当前范围。
+- DOCX 解析正文段落、标题样式、表格单元格及可读取的页眉和页脚。搜索跳过旧版 .doc 与 .pdf，显式读取这些文件会返回格式不支持。
 
 解析器命令、依赖和离线部署说明见[Document Parser](document-parser.md)。
 
 **按需搜索与读取流程：**
 
 1. Agent 阅读 Wiki，并根据问题浏览 Raw Catalog 目录索引。
-2. 需要定位函数名、符号或配置字符串时，Agent 返回唯一 JSON：`{"status":"search","searches":[{"source_id":"...","query":"...","path_prefix":"src/","max_results":50}]}`。Worker 在固定 Revision 上执行只读搜索，返回文件路径、行号或文档 Locator 和有限片段；Git 对主仓库及每个子模块执行 `git grep`，Filesystem 扫描普通文本并重新校验 SHA-256；DOC/DOCX/PDF 则从固定 Blob 或已校验的 filesystem 原始字节调用 Document Parser，按段落、表格单元格或 PDF 页搜索。
+2. 需要定位函数名、符号或配置字符串时，Agent 返回唯一 JSON：`{"status":"search","searches":[{"source_id":"...","query":"...","path_prefix":"src/","max_results":50}]}`。Worker 在固定 Revision 上执行只读搜索，返回文件路径、行号或文档 Locator 和有限片段；Git 对主仓库及每个子模块执行 `git grep`，Filesystem 扫描普通文本并重新校验 SHA-256；DOCX 则从固定 Blob 或已校验的 filesystem 原始字节调用 Document Parser，按段落或表格单元格搜索。
 3. 搜索结果只用于定位，不是证据。需要读取内容时，Agent 返回唯一 JSON：`{"status":"need_files","files":[{"source_id":"...","path":"..."}],"reason":"..."}`，每批最多请求 50 个文件。
-4. Worker 校验来源 ID 和路径必须精确存在于本轮固定 Catalog，再读取文件：Git 来源根据文件所属的 `repository_path`，从对应仓库的固定 Commit 对象库读取 Blob 并校验 Git 对象摘要；Filesystem 来源重新检查文件身份、大小、修改时间和 SHA-256。普通文本按原路径物化；DOC/DOCX/PDF 解析为结构化 JSON，原始文件 SHA-256 与解析内容摘要分别记录。
+4. Worker 校验来源 ID 和路径必须精确存在于本轮固定 Catalog，再读取文件：Git 来源根据文件所属的 `repository_path`，从对应仓库的固定 Commit 对象库读取 Blob 并校验 Git 对象摘要；Filesystem 来源重新检查文件身份、大小、修改时间和 SHA-256。普通文本按原路径物化；DOCX 解析为结构化 JSON，原始文件 SHA-256 与解析内容摘要分别记录。
 5. Worker 只把请求的文件或其结构化解析结果放入 ACP View，更新 Manifest，再通过同一 ACP Session 的 `session/load` 继续调查。普通文本位于 `sources/<source-id>/`；文档 JSON 位于 `documents/<source-id>/`，由 Manifest 的 `materialized_path` 指向。Agent 可以交替执行搜索和文件读取，直到证据充分并返回最终答案。
 6. Evidence Contract 只接受本轮已经物化的文件。搜索片段和未读取的索引条目都不能作为证据引用。
 
@@ -108,7 +108,7 @@ DeepQuery 使用与 `engineer-wiki-document` CLI 相同的 Document Parser 实�
 DeepQuery 的模型输出只被视为不可信候选证据。Worker 在发布结果前执行 Evidence Contract：
 - `source_id` 必须属于本轮授权 Manifest，`revision` 必须与该来源固定 Revision 完全一致（Git 为 Commit SHA，Filesystem 为 inventory SHA-256）。
 - `path` 必须精确匹配本轮 Catalog，且对应文件必须已经在本轮 ACP View 中物化；普通文本位于 `sources/<source-id>/`，文档解析 JSON 位于 `documents/<source-id>/`。拒绝绝对路径、路径穿越、符号链接、来源目录逃逸和索引外文件。
-- 普通文本的物化文件大小与 SHA-256 必须与本轮 Manifest 一致；Git 原始文件在物化时还必须通过固定 Tree 中的 Blob SHA 校验。DOC/DOCX/PDF 必须同时校验原始文件 SHA-256、解析 JSON SHA-256、解析器版本和原文 block Locator 唯一性。
+- 普通文本的物化文件大小与 SHA-256 必须与本轮 Manifest 一致；Git 原始文件在物化时还必须通过固定 Tree 中的 Blob SHA 校验。DOCX 必须同时校验原始文件 SHA-256、解析 JSON SHA-256、解析器版本和原文 block Locator 唯一性。
 - 普通 UTF-8 文件使用行号：从 1 开始，必须同时提供起止行，或同时为空表示文件级引用；行范围必须在真实文件行数内，单条最多 200 行。文档引用必须使用 `locator`（如 `paragraph:12`、`table:2/row:3/cell:1`、`page:4`），且 `line_start` / `line_end` 都为 null。
 - 拒绝重复引用。每条通过校验的引用由服务端生成稳定 `evidence_id`，并记录原始 `file_sha256`、`parser_version`（文档）、`locator` 或 `line_count`、`verified=true`。
 - `PASS` 必须包含至少一条已验证引用。任一引用无法绑定到本轮固定 Revision 和已物化文件时，整份结果失败关闭，不发布部分验证结果。
