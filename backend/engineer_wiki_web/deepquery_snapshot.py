@@ -829,16 +829,30 @@ def materialize_raw_file(
 
 
 
-def _git_search_prefix(path_prefix: str, repository_prefix: str) -> str | None:
+def _git_search_prefix(
+    path_prefix: str,
+    repository_prefix: str,
+    child_repository_prefixes: list[str],
+) -> str | None:
     if not repository_prefix:
-        return path_prefix
-    if not path_prefix or path_prefix == repository_prefix:
-        return ""
-    if repository_prefix.startswith(path_prefix + "/"):
-        return ""
-    if path_prefix.startswith(repository_prefix + "/"):
-        return path_prefix[len(repository_prefix) + 1:]
-    return None
+        local_prefix = path_prefix
+    elif not path_prefix or path_prefix == repository_prefix:
+        local_prefix = ""
+    elif repository_prefix.startswith(path_prefix + "/"):
+        local_prefix = ""
+    elif path_prefix.startswith(repository_prefix + "/"):
+        local_prefix = path_prefix[len(repository_prefix) + 1:]
+    else:
+        return None
+
+    # A parent Git tree stores a submodule as one Gitlink, not as searchable files.
+    # Search the child repository instead whenever the requested prefix enters it.
+    if local_prefix and any(
+        local_prefix == child or local_prefix.startswith(child + "/")
+        for child in child_repository_prefixes
+    ):
+        return None
+    return local_prefix
 
 
 def search_raw_source(
@@ -880,7 +894,15 @@ def search_raw_source(
         output_bytes = 0
         for repository_index, repository in enumerate(repositories):
             _checkpoint(checkpoint)
-            local_prefix = _git_search_prefix(prefix, repository.prefix)
+            child_prefixes = [
+                item.prefix[len(repository.prefix) + 1:] if repository.prefix
+                else item.prefix
+                for item in repositories
+                if item.prefix and item.prefix.startswith(repository.prefix + "/")
+            ]
+            local_prefix = _git_search_prefix(
+                prefix, repository.prefix, child_prefixes,
+            )
             if local_prefix is None:
                 continue
             _validate_git_repository(source, repository)
