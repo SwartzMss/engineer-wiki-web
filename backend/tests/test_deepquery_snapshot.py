@@ -11,6 +11,7 @@ from engineer_wiki_web.deepquery_snapshot import (
     build_raw_catalog,
     cleanup_raw_snapshot,
     materialize_raw_file,
+    search_raw_source,
 )
 from engineer_wiki_web.deepquery_view import (
     prepare_deepquery_view,
@@ -203,6 +204,55 @@ def test_git_catalog_indexes_repository_larger_than_old_archive_limit(tmp_path):
     assert catalog.sources["large-code"].total_bytes == 129 * 1024 * 1024
     assert not (catalog.root / "sources/large-code/large.bin").exists()
 
+
+
+def test_git_search_uses_the_pinned_commit_and_returns_locator_hints(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    repo = _git_repo(workspace)
+    source_file = repo / "src" / "startup.c"
+    source_file.parent.mkdir()
+    source_file.write_text("void startupSequence(void) {\n  boot();\n}\n", encoding="utf-8")
+    _git(repo, "add", "src/startup.c")
+    _git(repo, "commit", "-qm", "first")
+    first_commit = _git(repo, "rev-parse", "HEAD")
+    kb = _kb({"id": "product-code", "adapter": "git", "location": "code", "ref": "main"})
+    catalog = build_raw_catalog(kb, workspace, tmp_path / "catalog")
+
+    source_file.write_text("void replacement(void) {}\n", encoding="utf-8")
+    _git(repo, "add", "src/startup.c")
+    _git(repo, "commit", "-qm", "second")
+
+    result = search_raw_source(
+        catalog, "product-code", "startupSequence", "src", max_results=10,
+    )
+
+    assert result["revision"] == first_commit
+    assert result["matches"][0]["path"] == "src/startup.c"
+    assert result["matches"][0]["line"] == 1
+    assert "startupSequence" in result["matches"][0]["snippet"]
+    assert not result["truncated"]
+
+
+def test_filesystem_search_returns_matches_from_the_pinned_inventory(tmp_path):
+    workspace = tmp_path / "workspace"
+    source = workspace / "design"
+    (source / "docs").mkdir(parents=True)
+    (source / "docs" / "startup.md").write_text(
+        "# Startup\n\nstartupSequence is described here.\n",
+        encoding="utf-8",
+    )
+    kb = _kb({"id": "design-docs", "adapter": "filesystem", "location": "design"})
+    catalog = build_raw_catalog(kb, workspace, tmp_path / "catalog")
+
+    result = search_raw_source(
+        catalog, "design-docs", "startupSequence", "docs", max_results=10,
+    )
+
+    assert result["matches"][0]["path"] == "docs/startup.md"
+    assert result["matches"][0]["line"] == 3
+    assert "startupSequence" in result["matches"][0]["snippet"]
+    assert result["scanned_files"] == 1
 
 def test_git_catalog_rejects_symlinks_without_publishing_partial_catalog(tmp_path):
     workspace = tmp_path / "workspace"
