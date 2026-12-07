@@ -298,6 +298,8 @@ def make_deepquery_prompt(
         '{"status":"need_files","files":[{"source_id":"...","path":"..."}],"reason":"..."}。'
         "每次最多请求 50 个文件；source_id 和 path 必须逐字来自索引，不得猜测或构造路径。"
         "平台会校验请求并物化文件，然后在同一 ACP Session 中继续本轮调查。"
+        "单文件最多物化 64 MiB；单次 Run 最多物化 400 个文件、累计 256 MiB，最多 8 轮请求。"
+        "请求前先检查索引中的 size，优先选择与问题直接相关且预算内的文件。"
         "不要把索引中的文件大小或 Blob SHA 当作已经读取的文件内容；未物化的文件不能作为证据。"
         "文件足够后才返回最终 JSON：outcome、answer、citations。outcome 为 PASS/PARTIAL/BLOCKED/FAIL，answer 为中文 Markdown 字符串。"
         'citations 为 [{"source_id":"...","revision":"...","path":"...","line_start":1,"line_end":3}] 数组。'
@@ -340,6 +342,7 @@ def make_deepquery_prompt(
 
 def make_deepquery_followup_prompt(
     loaded_files: list[dict], reason: str = "",
+    loaded_file_count: int = 0, loaded_bytes: int = 0,
 ) -> str:
     return (
         "平台已经从本轮固定 Revision 中按需物化以下文件，文件现已出现在 ./raw/sources 中：\n"
@@ -542,7 +545,7 @@ class DeepQueryWorker:
                     f"已按需读取 {len(loaded_paths)} 个文件（{loaded_bytes / (1024 * 1024):.1f} MiB），"
                     "TRAE ACP 继续调查。",
                 )
-                prompt = make_deepquery_followup_prompt(newly_loaded, batch.reason)
+                prompt = make_deepquery_followup_prompt(\n                    newly_loaded, batch.reason, len(loaded_paths), loaded_bytes,\n                )
             if answer is None:
                 raise QueryFailure("DeepQuery 未返回最终调查结果")
             phase = "校验 Raw Source Evidence Contract"
