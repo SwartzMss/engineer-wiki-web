@@ -12,7 +12,7 @@ from pathlib import Path, PureWindowsPath
 from typing import Any, Callable
 
 from .models import KnowledgeBase
-from .paths import is_mount_point, reject_symlink_components, resolve_raw_source_path
+from .paths import PathPolicyError, is_mount_point, reject_symlink_components, resolve_raw_source_path
 
 # Catalog metadata is cheap compared with copying a repository. This guard protects
 # pathological directory trees without imposing a repository byte-size limit.
@@ -260,7 +260,7 @@ def _resolve_git_submodule(
     try:
         reject_symlink_components(child_path)
         info = child_path.lstat()
-    except OSError as error:
+    except (OSError, PathPolicyError) as error:
         raise RawSnapshotError(f"Git 子模块未初始化或目录不存在：{relative_path}") from error
     if _is_link_or_reparse(info) or not stat.S_ISDIR(info.st_mode):
         raise RawSnapshotError(f"Git 子模块不是安全的本地目录：{relative_path}")
@@ -699,9 +699,9 @@ def _validate_git_repository(
             raise RawSnapshotError("Git Raw Source Revision 在按需读取前发生变化")
     except RawSnapshotError:
         raise
-    except (OSError, subprocess.SubprocessError) as error:
+    except (OSError, PathPolicyError, subprocess.SubprocessError) as error:
         raise RawSnapshotError(
-            f"Git Raw Source 仓库不可用：{repository.prefix or '.'}"
+            f"Git Raw Source 仓库不可用或路径不安全：{repository.prefix or '.'}"
         ) from error
 
 
