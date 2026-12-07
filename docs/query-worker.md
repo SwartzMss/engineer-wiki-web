@@ -66,6 +66,20 @@ knowledge_bases:
 - Git 元数据目录、原始工作区和来源绝对路径不会复制到 ACP View。
 - 目录索引文件只读；Raw 文件仅在本轮调查明确请求后才会物化。
 
+### DOC / DOCX / PDF 文档读取
+
+DeepQuery 使用与 `engineer-wiki-document` CLI 相同的 Document Parser 实现，但由 Worker 在服务端按需调用，不要求 Agent 执行 Shell：
+
+- Raw Catalog 仍只登记原始文件路径、大小和 Git Blob SHA / filesystem SHA-256，不在建索引时解析文档。
+- 搜索阶段只解析符合查询范围的 DOC/DOCX/PDF 候选文件，返回原始文件路径、文档格式、段落 / 表格 / PDF 页 Locator 和有限片段。
+- Agent 请求读取后，Worker 从固定 Git Blob 或经过 SHA-256 复核的 filesystem 文件读取原始字节，再解析为结构化 JSON，放入 `./raw/documents/<source-id>/<path-hash>.json`。Manifest 记录原始文件 SHA-256、解析文件 SHA-256、解析器版本和 `materialized_path`。
+- Agent 必须读取已加载条目的 `materialized_path`，从 `blocks[]` 中核对 `locator`、`kind` 和 `text`。文档引用使用原始 Locator（如 `paragraph:12`、`table:2/row:3/cell:1`、`page:4`），不能把解析 JSON 的行号当作原文位置。
+- Evidence Contract 同时校验原始文件 SHA-256、解析内容摘要、解析器版本和 Locator 唯一性；预览内容来自服务端解析结果。普通 UTF-8 文件仍使用行号校验。
+- 每个原始文档和解析后 JSON 都受 64 MiB 单文件限制；单次 Run 的累计物化预算按实际进入 ACP View 的字节数计算。超过限制时明确失败，不静默截断。
+- DOCX 解析正文段落、标题样式、表格单元格及可读取的页眉 / 页脚；PDF 按页提取可复制文本，不执行 OCR；旧版 DOC 需要 DeepQuery Worker 主机安装 LibreOffice。图片 OCR、复杂表格版面还原和原始 DOC 页码映射不在当前范围。
+
+解析器命令、依赖和离线部署说明见[Document Parser](document-parser.md)。
+
 **按需搜索与读取流程：**
 
 1. Agent 阅读 Wiki，并根据问题浏览 Raw Catalog 目录索引。
