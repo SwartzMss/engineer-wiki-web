@@ -151,7 +151,7 @@ def verify_deepquery_citations(
             None,
         )
         if entry is None:
-            raise ValueError(f"Raw Source 文件尚未在本轮物化：{citation.path}")
+            raise ValueError(f"Raw Source 文件不存在或不在本轮 Manifest 中：{citation.path}")
         is_document = entry.get("content_type") == "document"
         if is_document:
             expected_materialized_path = (
