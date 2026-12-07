@@ -459,8 +459,8 @@ export default function DeepQueryPanel({
                   <dl>
                     <dt>Wiki</dt><dd><code>{itemResult.wiki_snapshot_id}</code></dd>
                     <dt>Raw</dt><dd>{itemResult.raw_sources.map(source =>
-                      source.source_id + ' · ' + source.revision + ' · ' + source.file_count
-                        + ' 个文件 · ' + formatBytes(source.total_bytes),
+                      source.source_id + ' · 已读取 ' + source.loaded_file_count + '/' + source.file_count
+                        + ' 个文件 · ' + formatBytes(source.loaded_bytes) + ' / ' + formatBytes(source.total_bytes),
                     ).join('；')}</dd>
                   </dl>
                 </details>
