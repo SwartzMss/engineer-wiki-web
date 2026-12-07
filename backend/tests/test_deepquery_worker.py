@@ -101,8 +101,8 @@ class Host:
         if self.calls == 1:
             assert "wiki-deepquery" in prompt
             assert "完整路径索引" in prompt
-        else:
-            assert "按需物化" in prompt
+        elif self.calls == 2:
+            assert "只读文本搜索" in prompt
         assert not (workspace / "raw-snapshot").exists()
         assert not (workspace / "raw-catalog").exists()
         assert str(workspace).find("source-code") == -1
@@ -113,13 +113,28 @@ class Host:
                 self.action()
             checkpoint()
             return {
-                "status": "need_files",
-                "files": [{"source_id": "source-code", "path": "startup.c"}],
-                "reason": "定位启动入口",
+                "status": "search",
+                "searches": [{
+                    "source_id": "source-code", "query": "main",
+                    "path_prefix": "startup.c", "max_results": 10,
+                }],
             }, self.session_id
 
         assert expected_session == self.session_id
+        if self.calls == 2:
+            assert not (workspace / "raw/sources/source-code/startup.c").exists()
+            assert "startup.c" in prompt
+            assert '"line":1' in prompt
+            checkpoint()
+            return {
+                "status": "need_files",
+                "files": [{"source_id": "source-code", "path": "startup.c"}],
+                "reason": "读取启动入口",
+            }, self.session_id
+
+        assert self.calls == 3
         assert (workspace / "raw/sources/source-code/startup.c").is_file()
+        assert "按需物化以下文件" in prompt
         self.manifest = current_manifest
         if self.action:
             self.action()
@@ -174,7 +189,7 @@ def test_deepquery_worker_builds_catalog_and_materializes_only_requested_files(t
     assert result["query_result"]["raw_sources"][0]["loaded_bytes"] == len(
         (tmp_path / "source-code/startup.c").read_bytes()
     )
-    assert host.calls == 2
+    assert host.calls == 3
     assert not host.workspace.exists()
     assert not (tmp_path / "runtime/state/deepquery-views").joinpath(run["run_id"]).exists()
     assert store.deepquery_worker_available("deepquery-test-worker")
