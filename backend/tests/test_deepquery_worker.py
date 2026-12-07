@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 
 import pytest
@@ -13,8 +14,16 @@ from engineer_wiki_web.deepquery_worker import (
 )
 from engineer_wiki_web.models import KnowledgeBase
 from engineer_wiki_web.reader import load_snapshot_data
-from engineer_wiki_web.deepquery_snapshot import materialize_raw_sources
-from engineer_wiki_web.deepquery_view import prepare_deepquery_view
+from engineer_wiki_web.deepquery_snapshot import (
+    build_raw_catalog,
+    materialize_raw_file,
+)
+from engineer_wiki_web.deepquery_view import (
+    prepare_deepquery_view,
+    set_tree_readonly,
+    set_tree_writable,
+    write_deepquery_manifest,
+)
 from engineer_wiki_web.run_models import DeepQueryRunCreateRequest
 from engineer_wiki_web.run_store import RunStateConflict, RunStore
 from engineer_wiki_web.settings import Settings
@@ -70,22 +79,63 @@ class Host:
         self.action = action
         self.workspace = None
         self.prompt = None
+        self.initial_prompt = None
         self.manifest = None
+        self.calls = 0
+        self.session_id = "deepquery-test-session"
 
-    def execute(self, workspace, prompt, checkpoint):
+    def execute(self, workspace, prompt, checkpoint, expected_session=None):
         self.workspace = workspace
         self.prompt = prompt
+        self.calls += 1
+        if self.calls == 1:
+            self.initial_prompt = prompt
         assert (workspace / "wiki/index.md").read_text(encoding="utf-8").endswith(
             "Startup flow is documented."
         )
-        assert (workspace / "raw/sources/source-code/startup.c").is_file()
-        self.manifest = json.loads(
-            (workspace / "raw/deepquery-manifest.json").read_text(encoding="utf-8")
-        )
+        manifest_path = workspace / "raw/deepquery-manifest.json"
+        current_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        source = current_manifest["sources"][0]
+        assert "location" not in source
+        assert (workspace / "raw" / source["catalog_path"]).is_file()
+        if self.calls == 1:
+            assert "wiki-deepquery" in prompt
+            assert "完整路径索引" in prompt
+        elif self.calls == 2:
+            assert "只读文本搜索" in prompt
         assert not (workspace / "raw-snapshot").exists()
+        assert not (workspace / "raw-catalog").exists()
         assert str(workspace).find("source-code") == -1
-        assert "wiki-deepquery" in prompt
-        assert "Wiki 与 Raw Source 快照" in prompt
+
+        if self.calls == 1:
+            assert not (workspace / "raw/sources/source-code/startup.c").exists()
+            if self.action:
+                self.action()
+            checkpoint()
+            return {
+                "status": "search",
+                "searches": [{
+                    "source_id": "source-code", "query": "main",
+                    "path_prefix": "startup.c", "max_results": 10,
+                }],
+            }, self.session_id
+
+        assert expected_session == self.session_id
+        if self.calls == 2:
+            assert not (workspace / "raw/sources/source-code/startup.c").exists()
+            assert "startup.c" in prompt
+            assert '"line":1' in prompt
+            checkpoint()
+            return {
+                "status": "need_files",
+                "files": [{"source_id": "source-code", "path": "startup.c"}],
+                "reason": "读取启动入口",
+            }, self.session_id
+
+        assert self.calls == 3
+        assert (workspace / "raw/sources/source-code/startup.c").is_file()
+        assert "按需物化以下文件" in prompt
+        self.manifest = current_manifest
         if self.action:
             self.action()
         checkpoint()
@@ -100,7 +150,7 @@ class Host:
                 "line_start": 1,
                 "line_end": 3,
             }],
-        }
+        }, self.session_id
 
 
 def _worker(tmp_path, store, settings, host):
@@ -109,7 +159,7 @@ def _worker(tmp_path, store, settings, host):
     )
 
 
-def test_deepquery_worker_builds_isolated_wiki_and_raw_view_then_cleans_it(tmp_path, monkeypatch):
+def test_deepquery_worker_builds_catalog_and_materializes_only_requested_files(tmp_path, monkeypatch):
     import engineer_wiki_web.deepquery as deepquery_module
 
     kb, store, settings = _setup(tmp_path)
@@ -135,6 +185,11 @@ def test_deepquery_worker_builds_isolated_wiki_and_raw_view_then_cleans_it(tmp_p
     assert citation["line_count"] == 3
     assert len(citation["file_sha256"]) == 64
     assert len(citation["evidence_id"]) == 64
+    assert result["query_result"]["raw_sources"][0]["loaded_file_count"] == 1
+    assert result["query_result"]["raw_sources"][0]["loaded_bytes"] == len(
+        (tmp_path / "source-code/startup.c").read_bytes()
+    )
+    assert host.calls == 3
     assert not host.workspace.exists()
     assert not (tmp_path / "runtime/state/deepquery-views").joinpath(run["run_id"]).exists()
     assert store.deepquery_worker_available("deepquery-test-worker")
@@ -148,10 +203,10 @@ def test_deepquery_worker_builds_isolated_wiki_and_raw_view_then_cleans_it(tmp_p
 
     assert followup_result["execution_status"] == "completed"
     assert followup_result["query_result"]["parent_run_id"] == run["run_id"]
-    assert "上轮调查上下文" in followup_host.prompt
-    assert "启动入口位于 startup.c。" in followup_host.prompt
-    assert result["query_result"]["citations"][0]["evidence_id"] in followup_host.prompt
-    assert result["query_result"]["raw_snapshot_id"] in followup_host.prompt
+    assert "上轮调查上下文" in followup_host.initial_prompt
+    assert "启动入口位于 startup.c。" in followup_host.initial_prompt
+    assert result["query_result"]["citations"][0]["evidence_id"] in followup_host.initial_prompt
+    assert result["query_result"]["raw_snapshot_id"] in followup_host.initial_prompt
     assert followup_result["query_result"]["wiki_snapshot_id"] == result["query_result"]["wiki_snapshot_id"]
 
 
@@ -229,13 +284,14 @@ def test_deepquery_answer_requires_citations_for_pass_and_valid_line_ranges():
         })
 
 
-def test_deepquery_prompt_pins_wiki_and_raw_manifest_metadata():
+def test_deepquery_prompt_pins_wiki_and_raw_catalog_metadata():
     manifest = {
         "snapshot_id": "b" * 64,
         "knowledge_base_id": "demo",
         "sources": [{
-            "id": "source-code", "adapter": "git", "location": "source-code",
-            "revision": "a" * 40, "file_count": 2, "total_bytes": 100,
+            "id": "source-code", "adapter": "git", "revision": "a" * 40,
+            "file_count": 2, "total_bytes": 100,
+            "catalog_path": "catalog/source-code/root-0001.json", "files": [],
         }],
     }
 
@@ -245,15 +301,21 @@ def test_deepquery_prompt_pins_wiki_and_raw_manifest_metadata():
     assert "c" * 64 in prompt
     assert "source-code" in prompt
     assert "a" * 40 in prompt
+    assert "catalog/source-code/root-0001.json" in prompt
     assert "不得访问工作目录之外" in prompt
+    assert "location" not in prompt
 
 
 def _evidence_fixture(tmp_path):
     kb, _, _ = _setup(tmp_path)
-    snapshot_root = tmp_path / "raw-snapshot-evidence"
-    manifest = materialize_raw_sources(kb, tmp_path, snapshot_root)
+    catalog = build_raw_catalog(kb, tmp_path, tmp_path / "raw-catalog-evidence")
     raw_view = tmp_path / "raw-view-evidence"
-    prepare_deepquery_view(snapshot_root, raw_view)
+    manifest = prepare_deepquery_view(catalog, raw_view)
+    set_tree_writable(raw_view)
+    loaded = materialize_raw_file(catalog, "source-code", "startup.c", raw_view)
+    manifest["sources"][0]["files"].append(loaded)
+    write_deepquery_manifest(raw_view, manifest)
+    set_tree_readonly(raw_view)
     source = manifest["sources"][0]
     citation = {
         "source_id": source["id"],
@@ -325,10 +387,14 @@ def test_evidence_contract_rejects_non_utf8_file_for_line_citations(tmp_path):
     kb, _, _ = _setup(tmp_path)
     source_file = tmp_path / "source-code/startup.c"
     source_file.write_bytes(b"\xff\xfe\x00")
-    snapshot_root = tmp_path / "raw-snapshot-binary"
-    manifest = materialize_raw_sources(kb, tmp_path, snapshot_root)
+    catalog = build_raw_catalog(kb, tmp_path, tmp_path / "raw-catalog-binary")
     raw_view = tmp_path / "raw-view-binary"
-    prepare_deepquery_view(snapshot_root, raw_view)
+    manifest = prepare_deepquery_view(catalog, raw_view)
+    set_tree_writable(raw_view)
+    loaded = materialize_raw_file(catalog, "source-code", "startup.c", raw_view)
+    manifest["sources"][0]["files"].append(loaded)
+    write_deepquery_manifest(raw_view, manifest)
+    set_tree_readonly(raw_view)
     source = manifest["sources"][0]
     answer = DeepQueryAnswer.validate_answer({
         "outcome": "PASS",
@@ -363,10 +429,14 @@ def test_evidence_contract_rejects_line_ranges_over_200_lines(tmp_path):
     kb, _, _ = _setup(tmp_path)
     source_file = tmp_path / "source-code/startup.c"
     source_file.write_text("\n".join(f"line {index}" for index in range(1, 251)), encoding="utf-8")
-    snapshot_root = tmp_path / "raw-snapshot-long"
-    manifest = materialize_raw_sources(kb, tmp_path, snapshot_root)
+    catalog = build_raw_catalog(kb, tmp_path, tmp_path / "raw-catalog-long")
     raw_view = tmp_path / "raw-view-long"
-    prepare_deepquery_view(snapshot_root, raw_view)
+    manifest = prepare_deepquery_view(catalog, raw_view)
+    set_tree_writable(raw_view)
+    loaded = materialize_raw_file(catalog, "source-code", "startup.c", raw_view)
+    manifest["sources"][0]["files"].append(loaded)
+    write_deepquery_manifest(raw_view, manifest)
+    set_tree_readonly(raw_view)
     source = manifest["sources"][0]
     answer = DeepQueryAnswer.validate_answer({
         "outcome": "PASS", "answer": "Long citation.",

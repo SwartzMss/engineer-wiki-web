@@ -381,7 +381,7 @@ test('DeepQuery runs as a separate investigation and displays verified Raw evide
       raw_snapshot_id: 'c'.repeat(64),
       raw_sources: [{
         source_id: 'source-code', adapter: 'git', revision: 'd'.repeat(40),
-        file_count: 1, total_bytes: 42,
+        file_count: 1, total_bytes: 42, loaded_file_count: 1, loaded_bytes: 42,
       }],
       citations: [{
         evidence_id: 'e'.repeat(64), source_id: 'source-code', revision: 'd'.repeat(40),
