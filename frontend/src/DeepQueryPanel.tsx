@@ -135,7 +135,10 @@ function EvidenceItem({ citation, index, runId }: {
             ? '文件级引用'
             : '行 ' + citation.line_start + '–' + citation.line_end}</span>
         {citation.content_type === 'document'
-          ? <span>文档块：{citation.document_kind ?? '正文'}</span>
+          ? <>
+              <span>文档块：{citation.document_kind ?? '正文'}</span>
+              {citation.parser_version && <span>解析器：{citation.parser_version}</span>}
+            </>
           : <span>共 {citation.line_count} 行</span>}
       </div>
       <button type="button" className="deepquery-preview-toggle"
