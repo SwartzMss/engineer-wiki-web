@@ -25,6 +25,7 @@ from .deepquery_snapshot import (
     MAX_MATERIALIZED_BYTES_PER_RUN,
     MAX_MATERIALIZED_FILE_BYTES,
     MAX_MATERIALIZED_FILES_PER_RUN,
+    MAX_FILE_REQUESTS_PER_TURN,
     MAX_MATERIALIZATION_ROUNDS,
     RawSnapshotError,
     build_raw_catalog,
