@@ -348,6 +348,8 @@ def make_deepquery_followup_prompt(
         "平台已经从本轮固定 Revision 中按需物化以下文件，文件现已出现在 ./raw/sources 中：\n"
         + json.dumps(loaded_files, ensure_ascii=False, separators=(",", ":"))
         + "\n请求原因：" + json.dumps(reason, ensure_ascii=False)
+        + f"\n当前累计已物化 {loaded_file_count}/400 个文件、{loaded_bytes / (1024 * 1024):.1f}/256 MiB；"
+        "单文件上限 64 MiB，最多 8 轮请求。"
         + "\n请读取这些文件并继续原调查。若仍缺少依赖文件，按相同格式返回 need_files JSON；"
         "若证据已经充分，返回最终 outcome、answer、citations JSON。不得引用未物化文件。"
     )
