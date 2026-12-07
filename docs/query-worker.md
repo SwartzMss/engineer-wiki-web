@@ -66,18 +66,19 @@ knowledge_bases:
 - Git 元数据目录、原始工作区和来源绝对路径不会复制到 ACP View。
 - 目录索引文件只读；Raw 文件仅在本轮调查明确请求后才会物化。
 
-**按需读取流程：**
+**按需搜索与读取流程：**
 
 1. Agent 阅读 Wiki，并根据问题浏览 Raw Catalog 目录索引。
-2. 需要文件内容时，Agent 返回唯一 JSON：`{"status":"need_files","files":[{"source_id":"...","path":"..."}],"reason":"..."}`，每批最多请求 50 个文件。
-3. Worker 校验来源 ID 和路径必须精确存在于本轮固定 Catalog，再读取文件：Git 来源通过固定 Blob SHA 执行 `git cat-file blob` 并校验 Git 对象摘要；Filesystem 来源重新检查文件身份、大小、修改时间和 SHA-256。
-4. Worker 只把请求的文件复制到 ACP View，更新 Manifest，再通过同一 ACP Session 的 `session/load` 继续调查。Agent 可以再次请求文件，直到证据充分并返回最终答案。
-5. Evidence Contract 只接受本轮已经物化的文件。未读取的索引条目不能作为证据引用。
+2. 需要定位函数名、符号或配置字符串时，Agent 返回唯一 JSON：`{"status":"search","searches":[{"source_id":"...","query":"...","path_prefix":"src/","max_results":50}]}`。Worker 在固定 Revision 上执行只读字面搜索，返回文件路径、行号和有限代码片段；Git 使用 `git grep`，Filesystem 对索引文件执行受预算约束的扫描并重新校验 SHA-256。
+3. 搜索结果只用于定位，不是证据。需要读取内容时，Agent 返回唯一 JSON：`{"status":"need_files","files":[{"source_id":"...","path":"..."}],"reason":"..."}`，每批最多请求 50 个文件。
+4. Worker 校验来源 ID 和路径必须精确存在于本轮固定 Catalog，再读取文件：Git 来源通过固定 Blob SHA 执行 `git cat-file blob` 并校验 Git 对象摘要；Filesystem 来源重新检查文件身份、大小、修改时间和 SHA-256。
+5. Worker 只把请求的文件复制到 ACP View，更新 Manifest，再通过同一 ACP Session 的 `session/load` 继续调查。Agent 可以交替执行搜索和文件读取，直到证据充分并返回最终答案。
+6. Evidence Contract 只接受本轮已经物化的文件。搜索片段和未读取的索引条目都不能作为证据引用。
 
 **单次调查资源预算：**
 
-- 每批最多 50 个文件请求，最多 8 轮按需读取。
-- 单个文件最多 64 MiB；单次调查累计物化最多 400 个文件、256 MiB。
+- 每批最多 10 个搜索请求或 50 个文件请求；搜索和文件读取分别最多 8 轮。
+- 单个文件最多 64 MiB；单次调查累计物化最多 400 个文件、256 MiB。Filesystem 单次搜索最多扫描 5,000 个文件或 512 MiB，Git 搜索最多返回 100 条定位结果。
 - 这些预算约束的是单次调查实际读取的内容，不限制 Git 仓库本身的总大小。超出预算时明确失败，不静默截断或漏掉文件。
 - Filesystem 来源为了建立内容级 inventory Revision，仍需在索引阶段完整读取一次文件内容进行 SHA-256 计算；Git 来源则只读取 Tree 元数据，真正的 Blob 内容按需读取。
 
