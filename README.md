@@ -80,6 +80,17 @@ node frontend/scripts/create-offline-cache.mjs
 
 将更新后的 `frontend/package-lock.json`、`frontend/offline/npm-cache.tar.gz` 和 `frontend/offline/manifest.json` 一并提交。仓库内 PR 的 CI 会解析锁文件、验证 Linux/Windows 离线安装，并自动提交更新后的锁文件与离线缓存。
 
+#### 文档解析工具
+
+Python 安装会同时安装离线文档解析依赖，并提供 `engineer-wiki-document` 命令：
+
+```bash
+engineer-wiki-document search path/to/design.docx "startup"
+engineer-wiki-document parse path/to/design.docx
+```
+
+支持 DOCX 正文 / 表格 / 页眉页脚、PDF 可提取文本，以及通过 LibreOffice 转换的旧版 DOC。旧版 DOC 需要额外安装 LibreOffice；PDF 当前不执行 OCR。完整说明见[Document Parser](docs/document-parser.md)。
+
 ### 3. 启动知识图谱与对话
 
 安装并登录 TRAE CLI，再运行以下命令。Windows 启动器会在当前 PATH 及 TRAE CLI 的常见安装位置查找可执行文件。请仅在可信本机工作区使用问答，权限边界见 [TRAE ACP 问答](docs/query-worker.md)。
