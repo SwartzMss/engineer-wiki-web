@@ -54,10 +54,10 @@ knowledge_bases:
 
 `deepquery_snapshot.build_raw_catalog()` 固定每个来源的 Revision，并构建只含文件元数据的目录索引：
 
-- Git 来源先通过 `git rev-parse --verify <ref>^{commit}` 固定完整 Commit SHA，再通过 `git ls-tree -r -l -z <commit>` 枚举路径、文件大小和 Git Blob SHA。索引阶段不读取 Blob 内容，也不执行 `git archive`。Git 符号链接、子模块和非普通文件会明确失败，不静默跳过。
+- Git 来源先通过 `git rev-parse --verify <ref>^{commit}` 固定完整 Commit SHA，再通过 `git ls-tree -r -l -z <commit>` 枚举路径、文件大小和 Git Blob SHA。索引阶段不读取 Blob 内容，也不执行 `git archive`。Gitlink（mode `160000`）会从该 Commit 的 `.gitmodules` 解析路径，并按 Gitlink SHA 递归索引已初始化的本地子模块；最多 8 层、128 个子模块。主仓库和每个子模块分别固定 Commit，文件仍呈现为一棵统一的逻辑目录树。平台不执行 clone/fetch，也不联网；子模块未初始化、Gitlink Commit 不在本地对象库、符号链接或非普通文件均明确失败，不静默跳过。
 - Filesystem 来源递归枚举文件，并流式计算每个文件的 SHA-256，形成确定性的 inventory Revision。索引阶段会读取文件内容用于计算摘要，但不会复制文件；后续物化时还会重新检查文件元数据和 SHA-256。
 - 每个来源生成分层、分页的目录索引，根索引路径记录在 `catalog_path`。目录页最多 500 项，模型可以沿目录索引继续定位文件，不需要把全仓库路径清单塞进 Prompt。
-- Manifest 只向 ACP 暴露来源 ID、Adapter、固定 Revision、文件数量、总字节数和目录索引路径；原始来源路径只保留在 Worker 内部，不写入 ACP View。
+- Manifest 向 ACP 暴露来源 ID、Adapter、根 Revision、文件数量、总字节数、目录索引路径，以及 `repositories`（每个仓库的根相对路径、固定 Revision 和对象格式）；原始来源绝对路径和 Git 元数据目录只保留在 Worker 内部，不写入 ACP View。Git 文件条目和已物化文件还记录 `repository_path` / `repository_revision`，用于追溯文件所属的对象库。
 - Git 仓库没有全仓库字节数上限，也没有 TAR 归档上限。目录索引最多接受每来源 1,000,000 个文件，这是元数据资源保护上限，不是源码内容大小限制。
 
 `deepquery_view.prepare_deepquery_view()` 只把目录索引复制到全新的 ACP 工作目录，并为每个来源创建空的 `sources/<source-id>/` 目录。初始 ACP View 不包含任何 Raw 文件内容：
@@ -69,15 +69,15 @@ knowledge_bases:
 **按需搜索与读取流程：**
 
 1. Agent 阅读 Wiki，并根据问题浏览 Raw Catalog 目录索引。
-2. 需要定位函数名、符号或配置字符串时，Agent 返回唯一 JSON：`{"status":"search","searches":[{"source_id":"...","query":"...","path_prefix":"src/","max_results":50}]}`。Worker 在固定 Revision 上执行只读字面搜索，返回文件路径、行号和有限代码片段；Git 使用 `git grep`，Filesystem 对索引文件执行受预算约束的扫描并重新校验 SHA-256。
+2. 需要定位函数名、符号或配置字符串时，Agent 返回唯一 JSON：`{"status":"search","searches":[{"source_id":"...","query":"...","path_prefix":"src/","max_results":50}]}`。Worker 在固定 Revision 上执行只读字面搜索，返回文件路径、行号和有限代码片段；Git 会分别在主仓库和每个子模块的固定 Commit 上执行 `git grep`，再合并为统一路径；Filesystem 对索引文件执行受预算约束的扫描并重新校验 SHA-256。
 3. 搜索结果只用于定位，不是证据。需要读取内容时，Agent 返回唯一 JSON：`{"status":"need_files","files":[{"source_id":"...","path":"..."}],"reason":"..."}`，每批最多请求 50 个文件。
-4. Worker 校验来源 ID 和路径必须精确存在于本轮固定 Catalog，再读取文件：Git 来源通过固定 Blob SHA 执行 `git cat-file blob` 并校验 Git 对象摘要；Filesystem 来源重新检查文件身份、大小、修改时间和 SHA-256。
+4. Worker 校验来源 ID 和路径必须精确存在于本轮固定 Catalog，再读取文件：Git 来源根据文件所属的 `repository_path`，从对应仓库的固定 Commit 对象库执行 `git cat-file blob` 并校验 Git 对象摘要；Filesystem 来源重新检查文件身份、大小、修改时间和 SHA-256。
 5. Worker 只把请求的文件复制到 ACP View，更新 Manifest，再通过同一 ACP Session 的 `session/load` 继续调查。Agent 可以交替执行搜索和文件读取，直到证据充分并返回最终答案。
 6. Evidence Contract 只接受本轮已经物化的文件。搜索片段和未读取的索引条目都不能作为证据引用。
 
 **单次调查资源预算：**
 
-- 每批最多 10 个搜索请求或 50 个文件请求；搜索和文件读取分别最多 8 轮。
+- 每批最多 10 个搜索请求或 50 个文件请求；搜索和文件读取分别最多 8 轮。每个 Git Raw Source 最多递归 8 层、128 个子模块，所有仓库共享每来源 1,000,000 个文件的 Catalog 上限。
 - 单个文件最多 64 MiB；单次调查累计物化最多 400 个文件、256 MiB。Filesystem 单次搜索最多扫描 5,000 个文件或 512 MiB，Git 搜索最多返回 100 条定位结果。
 - 这些预算约束的是单次调查实际读取的内容，不限制 Git 仓库本身的总大小。超出预算时明确失败，不静默截断或漏掉文件。
 - Filesystem 来源为了建立内容级 inventory Revision，仍需在索引阶段完整读取一次文件内容进行 SHA-256 计算；Git 来源则只读取 Tree 元数据，真正的 Blob 内容按需读取。

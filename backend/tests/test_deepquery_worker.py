@@ -291,7 +291,12 @@ def test_deepquery_prompt_pins_wiki_and_raw_catalog_metadata():
         "sources": [{
             "id": "source-code", "adapter": "git", "revision": "a" * 40,
             "file_count": 2, "total_bytes": 100,
-            "catalog_path": "catalog/source-code/root-0001.json", "files": [],
+            "catalog_path": "catalog/source-code/root-0001.json",
+            "repositories": [
+                {"path": "", "revision": "a" * 40, "object_format": "sha1"},
+                {"path": "modules/child", "revision": "d" * 40, "object_format": "sha1"},
+            ],
+            "files": [],
         }],
     }
 
@@ -301,6 +306,8 @@ def test_deepquery_prompt_pins_wiki_and_raw_catalog_metadata():
     assert "c" * 64 in prompt
     assert "source-code" in prompt
     assert "a" * 40 in prompt
+    assert "modules/child" in prompt
+    assert "d" * 40 in prompt
     assert "catalog/source-code/root-0001.json" in prompt
     assert "不得访问工作目录之外" in prompt
     assert "location" not in prompt

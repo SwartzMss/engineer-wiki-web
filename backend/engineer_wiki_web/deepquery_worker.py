@@ -301,7 +301,8 @@ def make_deepquery_prompt(
         "sources": [
             {"id": item["id"], "adapter": item["adapter"], "revision": item["revision"],
              "file_count": item["file_count"], "total_bytes": item["total_bytes"],
-             "catalog_path": item["catalog_path"]}
+             "catalog_path": item["catalog_path"],
+             "repositories": item.get("repositories", [])}
             for item in raw_manifest["sources"]
         ],
     }
@@ -312,6 +313,10 @@ def make_deepquery_prompt(
         "Raw Source 文件目录为 ./raw/sources；完整路径索引位于 ./raw/catalog/<source-id>/，"
         "每个来源的根索引路径由 ./raw/deepquery-manifest.json 中的 catalog_path 指定。"
         "目录索引按页组织；读取目录条目中的 index 路径继续遍历。文件条目提供精确相对 path、size 和 Git blob_sha 或 filesystem sha256。"
+        "Git 子模块已合并进同一个逻辑目录树；manifest 的 repositories 列出每个本地仓库的根相对 path、固定 revision 和对象格式，根仓库 path 为空。"
+        "Git 文件条目还提供 repository_path 和 repository_revision，用于确认文件实际所属的对象库与 Commit。"
+        "最终 citations 中的 revision 必须使用来源顶层 revision（根仓库 Commit）；子模块 Commit 由文件条目的 repository_revision 单独绑定，不要把它替换进 citation revision。"
+        "平台只解析本地已初始化的子模块，不会 clone、fetch 或联网；子模块未初始化或 Gitlink Commit 不在本地对象库时会明确失败。"
         "原始文件内容不会预先复制到工作区。只有在 ./raw/sources/<source-id>/<path> 实际存在时，才表示该文件已按需物化并可读取。"
         "先根据问题浏览目录索引，选择必要文件；需要文件内容时，必须返回唯一 JSON 对象："
         '{"status":"need_files","files":[{"source_id":"...","path":"..."}],"reason":"..."}。'
@@ -319,7 +324,7 @@ def make_deepquery_prompt(
         "需要定位符号、函数名或配置字符串时，可返回唯一 JSON："
         '{"status":"search","searches":[{"source_id":"...","query":"...","path_prefix":"src/","max_results":50}]}。'
         "搜索词为字面匹配，path_prefix 必须来自目录索引；每批最多 10 个搜索请求。"
-        "平台会在固定 Revision 上执行只读搜索并返回文件路径、行号和片段；搜索结果仅用于定位，不是证据。"
+        "平台会分别在每个仓库对应的固定 Revision 上执行只读搜索，再合并返回统一路径、行号和片段；搜索结果仅用于定位，不是证据。"
         "需要引用时仍必须请求并物化原文件。"
         "平台会校验文件请求并物化文件，然后在同一 ACP Session 中继续本轮调查。"
         "单文件最多物化 64 MiB；单次 Run 最多物化 400 个文件、累计 256 MiB，最多 8 轮文件请求和 8 轮搜索请求。"
@@ -625,8 +630,8 @@ class DeepQueryWorker:
             result["parent_run_id"] = parent_run_id
             result["raw_sources"] = [
                 {"source_id": item["id"], "adapter": item["adapter"],
-                 "revision": item["revision"], "file_count": item["file_count"],
-                 "total_bytes": item["total_bytes"],
+                 "revision": item["revision"], "repositories": item.get("repositories", []),
+                 "file_count": item["file_count"], "total_bytes": item["total_bytes"],
                  "loaded_file_count": len(item["files"]),
                  "loaded_bytes": sum(file["size"] for file in item["files"])}
                 for item in raw_manifest["sources"]
