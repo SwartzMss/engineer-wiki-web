@@ -898,7 +898,9 @@ def search_raw_source(
                 item.prefix[len(repository.prefix) + 1:] if repository.prefix
                 else item.prefix
                 for item in repositories
-                if item.prefix and item.prefix.startswith(repository.prefix + "/")
+                if item.prefix and (
+                    not repository.prefix or item.prefix.startswith(repository.prefix + "/")
+                )
             ]
             local_prefix = _git_search_prefix(
                 prefix, repository.prefix, child_prefixes,
