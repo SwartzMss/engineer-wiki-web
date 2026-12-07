@@ -63,9 +63,11 @@ function formatBytes(bytes: number): string {
 }
 
 function citationLocator(citation: DeepQueryCitation): string {
-  const range = citation.line_start === null
-    ? ''
-    : '#L' + citation.line_start + '-L' + citation.line_end;
+  const range = citation.locator
+    ? '#' + citation.locator
+    : citation.line_start === null
+      ? ''
+      : '#L' + citation.line_start + '-L' + citation.line_end;
   return citation.source_id + '@' + citation.revision + ':' + citation.path + range;
 }
 
@@ -96,7 +98,7 @@ function EvidenceItem({ citation, index, runId }: {
       setPreview(next);
       setPreviewOpen(true);
     } catch (err) {
-      setPreviewError(err instanceof Error ? err.message : '无法加载源码上下文');
+      setPreviewError(err instanceof Error ? err.message : '无法加载证据上下文');
     } finally {
       setPreviewLoading(false);
     }
@@ -127,26 +129,37 @@ function EvidenceItem({ citation, index, runId }: {
       <div className="deepquery-evidence-meta">
         <span>Source：{citation.source_id}</span>
         <span>Revision：{citation.revision}</span>
-        <span>{citation.line_start === null ? '文件级引用' : '行 ' + citation.line_start + '–' + citation.line_end}</span>
-        <span>共 {citation.line_count} 行</span>
+        <span>{citation.locator
+          ? '原文位置 ' + citation.locator
+          : citation.line_start === null
+            ? '文件级引用'
+            : '行 ' + citation.line_start + '–' + citation.line_end}</span>
+        {citation.content_type === 'document'
+          ? <>
+              <span>文档块：{citation.document_kind ?? '正文'}</span>
+              {citation.parser_version && <span>解析器：{citation.parser_version}</span>}
+            </>
+          : <span>共 {citation.line_count} 行</span>}
       </div>
       <button type="button" className="deepquery-preview-toggle"
         onClick={() => void togglePreview()} disabled={previewLoading}
         aria-expanded={previewOpen}>
         {previewLoading ? <LoaderCircle size={14} className="spin" /> : <FileCode2 size={14} />}
-        {previewLoading ? '正在读取' : previewOpen ? '收起源码上下文' : '查看源码上下文'}
+        {previewLoading ? '正在读取' : previewOpen ? '收起证据上下文' : '查看证据上下文'}
       </button>
       {previewError && <p className="deepquery-error" role="alert">{previewError}</p>}
       {previewOpen && preview && <section className="deepquery-source-preview"
-        aria-label="已验证的源码上下文">
+        aria-label="已验证的原文上下文">
         <header>
-          <span><ShieldCheck size={13} /> Revision 固定 · SHA-256 已验证</span>
+          <span><ShieldCheck size={13} /> Revision 固定 · 原文件 SHA-256 已验证</span>
           <code>{preview.path}</code>
         </header>
         <pre>{preview.preview_lines.map((line, lineIndex) => {
           const lineNumber = preview.preview_start + lineIndex;
-          const cited = citation.line_start !== null && citation.line_end !== null
-            && lineNumber >= citation.line_start && lineNumber <= citation.line_end;
+          const cited = citation.locator !== null && citation.locator !== undefined
+            ? true
+            : citation.line_start !== null && citation.line_end !== null
+              && lineNumber >= citation.line_start && lineNumber <= citation.line_end;
           return <span className={cited ? 'deepquery-source-line is-cited' : 'deepquery-source-line'}
             key={lineNumber}>
             <span className="deepquery-source-line-number">{lineNumber}</span>

@@ -243,6 +243,10 @@ export interface DeepQueryCitation {
   line_start: number | null;
   line_end: number | null;
   line_count: number;
+  locator?: string | null;
+  content_type?: 'text' | 'document';
+  document_kind?: string | null;
+  parser_version?: string | null;
   file_sha256: string;
   verified: true;
 }
@@ -393,6 +397,9 @@ export interface DeepQueryEvidencePreview {
   path: string;
   line_start: number | null;
   line_end: number | null;
+  locator?: string | null;
+  content_type?: 'text' | 'document';
+  document_kind?: string | null;
   file_sha256: string;
   preview_start: number;
   preview_end: number;

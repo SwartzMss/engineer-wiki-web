@@ -80,6 +80,17 @@ node frontend/scripts/create-offline-cache.mjs
 
 将更新后的 `frontend/package-lock.json`、`frontend/offline/npm-cache.tar.gz` 和 `frontend/offline/manifest.json` 一并提交。仓库内 PR 的 CI 会解析锁文件、验证 Linux/Windows 离线安装，并自动提交更新后的锁文件与离线缓存。
 
+#### 文档解析工具
+
+Python 安装会同时安装离线文档解析依赖，并提供 `engineer-wiki-document` 命令：
+
+```bash
+engineer-wiki-document search path/to/design.docx "startup"
+engineer-wiki-document parse path/to/design.docx
+```
+
+支持 DOCX 正文 / 表格 / 页眉页脚、PDF 可提取文本，以及通过 LibreOffice 转换的旧版 DOC。旧版 DOC 需要额外安装 LibreOffice；PDF 当前不执行 OCR。完整说明见[Document Parser](docs/document-parser.md)。
+
 ### 3. 启动知识图谱与对话
 
 安装并登录 TRAE CLI，再运行以下命令。Windows 启动器会在当前 PATH 及 TRAE CLI 的常见安装位置查找可执行文件。请仅在可信本机工作区使用问答，权限边界见 [TRAE ACP 问答](docs/query-worker.md)。
@@ -107,7 +118,7 @@ Windows PowerShell：
 - 默认启动器仍仅监听 127.0.0.1。团队可使用同源 HTTPS 反向代理部署：构建 frontend/dist，代理 /api 到仅监听回环地址的 FastAPI，保留原始 Host、由可信代理设置 X-Forwarded-Proto=https，禁止直接暴露后端。Worker 与 SQLite 仍在同一服务端。
 - 浏览器匿名身份自动初始化；服务端 SQLite 保存独立 Query / DeepQuery 历史，所有会话、Run、事件、证据及追问按 owner_id 隔离。Cookie 使用 HttpOnly / SameSite=Lax，HTTPS 下使用 Secure 与 __Host- 前缀。HTTP 仅允许回环开发环境。浏览器身份默认 180 天，打开会话时续期；清除 Cookie、换浏览器或过期将失去旧历史访问权。
 - 匿名身份不是真实员工认证；同一浏览器配置共享身份。所有访问者仍共享 Wiki、Raw Source 配置及 Agent 的服务端权限。仅向受信任团队开放，并在部署层限制网络访问、保护服务账号与文件权限。
-- 管理员负责选择授权且可供消费的 Markdown Wiki 目录。Web 不读取源码目录、Git 历史、Skill 或生产端管理数据；Raw Source、Revision、Locator 等溯源信息由生产端写入 Markdown 正文或脚注，Web 按普通文本展示，不声称重新验证原始来源。
+- 管理员负责配置授权的 Markdown Wiki 目录和 DeepQuery Raw Sources。Reader / 普通 Chat 只消费 Markdown Wiki；DeepQuery Worker 只读取配置中明确授权的 Raw Source，并在固定 Revision 上按需搜索和读取代码、DOC/DOCX/PDF 等资料，独立校验原始文件摘要与 Evidence Locator。Web 不负责生成或修改 Wiki，也不会自动扫描未授权目录。
 - Chat 回答中的 Footnotes / 脚注属于模型生成内容，若出现会默认折叠并标注“未经独立验证”；独立 `citations` 字段由 Web 校验页面是否属于当前快照，并单独显示为可点击 Wiki 页面入口。该校验只确认页面归属，不代表逐条事实已完成证据级验证。
 - Chat、回答和事件保存在 runtime/state/runs.sqlite3（schema v6）；搜索索引保存在 runtime/search-index，可随时重建。备份、恢复或升级前停止后端及 Worker。旧数据库升级要求见[架构说明](docs/architecture.md)。
 - POSIX 系统将搜索索引目录限制为 0700、数据库文件限制为 0600。Windows 的文件权限依赖配置工作区的 ACL，应用不会擅自重写 ACL；请确保工作区 ACL 仅授予预期用户。

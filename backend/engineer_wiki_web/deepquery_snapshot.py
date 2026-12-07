@@ -12,11 +12,18 @@ from pathlib import Path, PureWindowsPath
 from typing import Any, Callable
 
 from .models import KnowledgeBase
+from .document_parser import (
+    DocumentParserError,
+    PARSER_VERSION,
+    parse_document_bytes,
+    search_document,
+)
 from .paths import PathPolicyError, is_mount_point, reject_symlink_components, resolve_raw_source_path
 
 # Catalog metadata is cheap compared with copying a repository. This guard protects
 # pathological directory trees without imposing a repository byte-size limit.
 MAX_CATALOG_FILES = 1_000_000
+DOCUMENT_EXTENSIONS = {".doc", ".docx", ".pdf"}
 MAX_SUBMODULE_DEPTH = 8
 MAX_SUBMODULES_PER_SOURCE = 128
 MAX_MATERIALIZED_FILE_BYTES = 64 * 1024 * 1024
@@ -705,6 +712,106 @@ def _validate_git_repository(
         ) from error
 
 
+
+
+def _is_document_path(relative_path: str) -> bool:
+    return Path(relative_path).suffix.lower() in DOCUMENT_EXTENSIONS
+
+
+def _document_view_path(source_id: str, relative_path: str) -> str:
+    digest = hashlib.sha256(relative_path.encode("utf-8")).hexdigest()
+    return f"documents/{source_id}/{digest}.json"
+
+
+def _read_catalogued_source_bytes(
+    source: RawSourceCatalog,
+    relative_path: str,
+    entry: RawFile,
+    checkpoint: Callable[[], None] | None,
+) -> tuple[bytes, str]:
+    """Read and verify original bytes for document parsing without exposing them to ACP."""
+    if entry.size > MAX_MATERIALIZED_FILE_BYTES:
+        raise RawSnapshotError(
+            f"文档超过单文件解析上限 {MAX_MATERIALIZED_FILE_BYTES // (1024 * 1024)} MiB："
+            f"{relative_path}"
+        )
+    parts = _safe_parts(relative_path)
+    if source.adapter == "git":
+        repository = source.git_repositories.get(entry.repository_prefix)
+        if repository is None:
+            raise RawSnapshotError(f"Git 文件缺少所属仓库：{relative_path}")
+        _validate_git_repository(source, repository)
+        try:
+            result = subprocess.run(
+                ["git", "-C", str(repository.path), "cat-file", "blob", entry.blob_sha or ""],
+                check=True, capture_output=True, timeout=GIT_READ_TIMEOUT_SECONDS,
+                env=_git_env(),
+            )
+        except (OSError, subprocess.SubprocessError) as error:
+            raise RawSnapshotError(f"无法读取固定 Git 文档 Blob：{relative_path}") from error
+        data = result.stdout
+        if len(data) != entry.size:
+            raise RawSnapshotError(f"Git 文档 Blob 大小与固定 Tree 不一致：{relative_path}")
+        object_hasher = (
+            hashlib.sha256() if repository.object_format == "sha256" else hashlib.sha1()
+        )
+        object_hasher.update(f"blob {len(data)}\0".encode("ascii"))
+        object_hasher.update(data)
+        if object_hasher.hexdigest() != entry.blob_sha:
+            raise RawSnapshotError(f"Git 文档 Blob 摘要校验失败：{relative_path}")
+        _checkpoint(checkpoint)
+        return data, hashlib.sha256(data).hexdigest()
+
+    source_file_path = (
+        source.source_path
+        if source.source_is_file
+        else source.source_path.joinpath(*parts)
+    )
+    try:
+        reject_symlink_components(source_file_path)
+        current = source.source_path
+        if is_mount_point(current):
+            raise RawSnapshotError("Filesystem Raw Source 在文档读取期间变成挂载点")
+        if not source.source_is_file:
+            for part in parts:
+                current = current / part
+                if is_mount_point(current):
+                    raise RawSnapshotError("Filesystem Raw Source 文档读取期间跨越挂载点")
+        before = source_file_path.lstat()
+        signature = _safe_signature(before)
+        if (_is_link_or_reparse(before) or not stat.S_ISREG(before.st_mode)
+                or signature != entry.stat_signature):
+            raise RawSnapshotError(f"Filesystem 文档在读取前发生变化：{relative_path}")
+        chunks: list[bytes] = []
+        digest = hashlib.sha256()
+        total = 0
+        with source_file_path.open("rb") as stream:
+            opened = os.fstat(stream.fileno())
+            if _safe_signature(opened) != signature:
+                raise RawSnapshotError(f"Filesystem 文档在打开前发生变化：{relative_path}")
+            while True:
+                _checkpoint(checkpoint)
+                chunk = stream.read(1024 * 1024)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > entry.size or total > MAX_MATERIALIZED_FILE_BYTES:
+                    raise RawSnapshotError(f"Filesystem 文档读取长度超过固定索引：{relative_path}")
+                digest.update(chunk)
+                chunks.append(chunk)
+            after = os.fstat(stream.fileno())
+        if _safe_signature(after) != signature or total != entry.size:
+            raise RawSnapshotError(f"Filesystem 文档在读取期间发生变化：{relative_path}")
+    except RawSnapshotError:
+        raise
+    except (OSError, PathPolicyError) as error:
+        raise RawSnapshotError(f"无法读取 Filesystem 文档：{relative_path}") from error
+    raw_sha256 = digest.hexdigest()
+    if raw_sha256 != entry.sha256:
+        raise RawSnapshotError(f"Filesystem 文档 SHA-256 与固定索引不一致：{relative_path}")
+    return b"".join(chunks), raw_sha256
+
+
 def materialize_raw_file(
     catalog: RawCatalog,
     source_id: str,
@@ -725,6 +832,52 @@ def materialize_raw_file(
         raise RawSnapshotError(
             f"文件超过单文件按需读取上限 {MAX_MATERIALIZED_FILE_BYTES // (1024 * 1024)} MiB：{relative_path}"
         )
+    if _is_document_path(relative_path):
+        raw_data, raw_sha256 = _read_catalogued_source_bytes(
+            source, relative_path, entry, checkpoint,
+        )
+        try:
+            parsed = parse_document_bytes(raw_data, relative_path)
+        except DocumentParserError as error:
+            raise RawSnapshotError(f"无法解析工程文档 {relative_path}：{error}") from error
+        if parsed["source"]["sha256"] != raw_sha256:
+            raise RawSnapshotError(f"解析结果与原始文档 SHA-256 不一致：{relative_path}")
+        materialized_path = _document_view_path(source_id, relative_path)
+        target = raw_view / materialized_path
+        if target.exists() or target.is_symlink():
+            raise RawSnapshotError(f"文档已经物化，拒绝重复读取：{relative_path}")
+        if not target.resolve(strict=False).is_relative_to(raw_view.resolve(strict=True)):
+            raise RawSnapshotError("解析文档目标路径超出隔离目录")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        payload = json.dumps(parsed, ensure_ascii=False, indent=2).encode("utf-8")
+        if len(payload) > MAX_MATERIALIZED_FILE_BYTES:
+            raise RawSnapshotError(
+                f"解析后的文档超过单文件物化上限 {MAX_MATERIALIZED_FILE_BYTES // (1024 * 1024)} MiB："
+                f"{relative_path}"
+            )
+        try:
+            with target.open("xb") as output:
+                output.write(payload)
+            target.chmod(0o444)
+        except Exception:
+            target.unlink(missing_ok=True)
+            raise
+        return {
+            "path": relative_path,
+            "size": entry.size,
+            "sha256": raw_sha256,
+            "content_type": "document",
+            "materialized_path": materialized_path,
+            "materialized_size": len(payload),
+            "materialized_sha256": hashlib.sha256(payload).hexdigest(),
+            "parser_version": PARSER_VERSION,
+            "document_block_count": parsed["block_count"],
+            **({
+                "blob_sha": entry.blob_sha,
+                "repository_path": source.git_repositories[entry.repository_prefix].prefix,
+                "repository_revision": source.git_repositories[entry.repository_prefix].revision,
+            } if entry.blob_sha else {}),
+        }
     source_root = raw_view / "sources" / source_id
     target = source_root.joinpath(*parts)
     if target.exists() or target.is_symlink():
@@ -973,6 +1126,54 @@ def search_raw_source(
                     break
             if len(matches) >= max_results or output_bytes >= MAX_SEARCH_OUTPUT_BYTES:
                 break
+        document_files = 0
+        document_bytes = 0
+        for relative, entry in sorted(source.files.items()):
+            _checkpoint(checkpoint)
+            if not _is_document_path(relative):
+                continue
+            if prefix and not (relative == prefix or relative.startswith(prefix + "/")):
+                continue
+            if len(matches) >= max_results:
+                truncated = True
+                break
+            if document_files >= MAX_SEARCH_FILES_PER_REQUEST:
+                truncated = True
+                break
+            if document_bytes + entry.size > MAX_SEARCH_BYTES_PER_REQUEST:
+                truncated = True
+                break
+            raw_data, raw_sha256 = _read_catalogued_source_bytes(
+                source, relative, entry, checkpoint,
+            )
+            try:
+                parsed = parse_document_bytes(raw_data, relative)
+                if parsed["source"]["sha256"] != raw_sha256:
+                    raise RawSnapshotError(f"解析文档摘要与原始字节不一致：{relative}")
+                document_matches = search_document(
+                    parsed, query, max_results=max_results - len(matches),
+                )
+            except DocumentParserError as error:
+                raise RawSnapshotError(f"无法搜索工程文档 {relative}：{error}") from error
+            repository = source.git_repositories.get(entry.repository_prefix)
+            for match in document_matches:
+                matches.append({
+                    "source_id": source_id,
+                    "revision": source.revision,
+                    "repository_path": repository.prefix if repository else "",
+                    "repository_revision": repository.revision if repository else source.revision,
+                    "path": relative,
+                    "document": True,
+                    "document_format": parsed["source"]["format"],
+                    "locator": match["locator"],
+                    "kind": match["kind"],
+                    "snippet": match["snippet"],
+                })
+            document_files += 1
+            document_bytes += entry.size
+            if len(matches) >= max_results:
+                truncated = True
+                break
     else:
         query_bytes = query.encode("utf-8")
         for relative, entry in sorted(source.files.items()):
@@ -985,6 +1186,36 @@ def search_raw_source(
             if scanned_bytes + entry.size > MAX_SEARCH_BYTES_PER_REQUEST:
                 truncated = True
                 break
+            if _is_document_path(relative):
+                raw_data, raw_sha256 = _read_catalogued_source_bytes(
+                    source, relative, entry, checkpoint,
+                )
+                try:
+                    parsed = parse_document_bytes(raw_data, relative)
+                    if parsed["source"]["sha256"] != raw_sha256:
+                        raise RawSnapshotError(f"解析文档摘要与原始字节不一致：{relative}")
+                    document_matches = search_document(
+                        parsed, query, max_results=max_results - len(matches),
+                    )
+                except DocumentParserError as error:
+                    raise RawSnapshotError(f"无法搜索工程文档 {relative}：{error}") from error
+                for match in document_matches:
+                    matches.append({
+                        "source_id": source_id,
+                        "revision": source.revision,
+                        "path": relative,
+                        "document": True,
+                        "document_format": parsed["source"]["format"],
+                        "locator": match["locator"],
+                        "kind": match["kind"],
+                        "snippet": match["snippet"],
+                    })
+                scanned_files += 1
+                scanned_bytes += entry.size
+                if len(matches) >= max_results:
+                    truncated = True
+                    break
+                continue
             parts = _safe_parts(relative)
             file_path = (
                 source.source_path

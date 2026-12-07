@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+from io import BytesIO
 
 import pytest
+from docx import Document
 from pydantic import ValidationError
 
 from engineer_wiki_web.deepquery_worker import (
@@ -268,6 +270,91 @@ def test_deepquery_worker_cancellation_does_not_publish_answer(tmp_path, monkeyp
     assert result["execution_status"] == "cancelled"
     assert result["query_result"] is None
     assert not host.workspace.exists()
+
+
+
+
+def _document_bytes_for_evidence() -> bytes:
+    document = Document()
+    document.add_paragraph("The startup contract requires service readiness.")
+    table = document.add_table(rows=1, cols=1)
+    table.cell(0, 0).text = "Timeout must be 500 ms."
+    output = BytesIO()
+    document.save(output)
+    return output.getvalue()
+
+
+def test_deepquery_document_citation_is_verified_against_original_hash_and_block_locator(tmp_path):
+    kb, _, _ = _setup(tmp_path)
+    raw_file = tmp_path / "source-code" / "startup.docx"
+    raw_bytes = _document_bytes_for_evidence()
+    raw_file.write_bytes(raw_bytes)
+
+    catalog = build_raw_catalog(kb, tmp_path, tmp_path / "catalog")
+    raw_view = tmp_path / "raw-view"
+    manifest = prepare_deepquery_view(catalog, raw_view)
+    set_tree_writable(raw_view)
+    loaded = materialize_raw_file(
+        catalog, "source-code", "startup.docx", raw_view,
+    )
+    manifest["sources"][0]["files"].append(loaded)
+    write_deepquery_manifest(raw_view, manifest)
+    set_tree_readonly(raw_view)
+
+    answer = DeepQueryAnswer.validate_answer({
+        "outcome": "PASS",
+        "answer": "超时约束为 500 ms。",
+        "citations": [{
+            "source_id": "source-code",
+            "revision": manifest["sources"][0]["revision"],
+            "path": "startup.docx",
+            "locator": "table:1/row:1/cell:1",
+            "line_start": None,
+            "line_end": None,
+        }],
+    })
+    verified = verify_deepquery_citations(answer, manifest, raw_view)
+
+    assert verified[0]["content_type"] == "document"
+    assert verified[0]["locator"] == "table:1/row:1/cell:1"
+    assert verified[0]["document_kind"] == "table_cell"
+    assert verified[0]["file_sha256"] == hashlib.sha256(raw_bytes).hexdigest()
+    assert "500 ms" in "\n".join(verified[0]["preview_lines"])
+    assert verified[0]["verified"] is True
+
+
+def test_deepquery_document_citation_rejects_unknown_locator_and_line_numbers(tmp_path):
+    kb, _, _ = _setup(tmp_path)
+    (tmp_path / "source-code" / "startup.docx").write_bytes(_document_bytes_for_evidence())
+    catalog = build_raw_catalog(kb, tmp_path, tmp_path / "catalog")
+    raw_view = tmp_path / "raw-view"
+    manifest = prepare_deepquery_view(catalog, raw_view)
+    set_tree_writable(raw_view)
+    loaded = materialize_raw_file(catalog, "source-code", "startup.docx", raw_view)
+    manifest["sources"][0]["files"].append(loaded)
+    write_deepquery_manifest(raw_view, manifest)
+    set_tree_readonly(raw_view)
+
+    unknown = DeepQueryAnswer.validate_answer({
+        "outcome": "PARTIAL", "answer": "Unknown block.",
+        "citations": [{
+            "source_id": "source-code", "revision": manifest["sources"][0]["revision"],
+            "path": "startup.docx", "locator": "paragraph:999",
+            "line_start": None, "line_end": None,
+        }],
+    })
+    with pytest.raises(ValueError, match="Locator"):
+        verify_deepquery_citations(unknown, manifest, raw_view)
+
+    with pytest.raises(ValueError, match="Locator"):
+        DeepQueryAnswer.validate_answer({
+            "outcome": "PARTIAL", "answer": "Line numbers are not document locators.",
+            "citations": [{
+                "source_id": "source-code", "revision": manifest["sources"][0]["revision"],
+                "path": "startup.docx", "locator": "paragraph:1",
+                "line_start": 1, "line_end": 2,
+            }],
+        })
 
 
 def test_deepquery_answer_requires_citations_for_pass_and_valid_line_ranges():
