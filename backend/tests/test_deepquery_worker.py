@@ -172,7 +172,7 @@ def test_deepquery_worker_builds_catalog_and_materializes_only_requested_files(t
     assert len(citation["evidence_id"]) == 64
     assert result["query_result"]["raw_sources"][0]["loaded_file_count"] == 1
     assert result["query_result"]["raw_sources"][0]["loaded_bytes"] == len(
-        "int main(void) {\n  return 0;\n}\n"
+        (tmp_path / "source-code/startup.c").read_bytes()
     )
     assert host.calls == 2
     assert not host.workspace.exists()
