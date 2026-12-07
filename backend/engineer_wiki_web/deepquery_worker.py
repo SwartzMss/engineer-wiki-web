@@ -260,7 +260,7 @@ class DeepQueryFileRequest(BaseModel):
 class DeepQueryFileRequestBatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
     status: Literal["need_files"]
-    files: list[DeepQueryFileRequest] = Field(min_length=1, max_length=50)
+    files: list[DeepQueryFileRequest] = Field(min_length=1, max_length=MAX_FILE_REQUESTS_PER_TURN)
     reason: str = Field(default="", max_length=1000)
 
 
