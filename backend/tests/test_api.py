@@ -297,7 +297,9 @@ def _prepare_run_api(tmp_path, monkeypatch):
     wiki = tmp_path / "knowledge/wiki"
     wiki.mkdir(parents=True)
     (wiki / "index.md").write_text("# Wiki", encoding="utf-8")
-    return TestClient(app)
+    client = TestClient(app, base_url='https://testserver')
+    assert client.get('/api/v1/session').status_code == 200
+    return client
 
 
 def _query_run_payload(client, idempotency_key="run-request-001"):
@@ -516,7 +518,8 @@ def test_create_deepquery_run_requires_explicit_authorization_and_worker_isolati
         "discover_skills",
         lambda: {"skills": [{"name": "wiki-deepquery", "status": "available"}]},
     )
-    client = TestClient(app)
+    client = TestClient(app, base_url='https://testserver')
+    assert client.get('/api/v1/session').status_code == 200
     payload = {
         "contract_version": "1",
         "idempotency_key": "deepquery-api-001",
@@ -560,7 +563,9 @@ def test_create_deepquery_run_fails_closed_without_raw_source_authorization(tmp_
         "discover_skills",
         lambda: {"skills": [{"name": "wiki-deepquery", "status": "available"}]},
     )
-    response = TestClient(app).post("/api/v1/runs", json={
+    client = TestClient(app, base_url="https://testserver")
+    assert client.get("/api/v1/session").status_code == 200
+    response = client.post("/api/v1/runs", json={
         "contract_version": "1",
         "idempotency_key": "deepquery-api-002",
         "knowledge_base_id": "demo",
@@ -601,12 +606,16 @@ def test_deepquery_evidence_preview_returns_only_verified_stored_excerpt(tmp_pat
     }
 
     class Store:
-        def get_run(self, run_id):
+        def browser_owner(self, token):
+            return "test-owner"
+
+        def get_run(self, run_id, *, owner_id):
+            assert owner_id == "test-owner"
             assert run_id == run["run_id"]
             return run
 
     monkeypatch.setattr(main_module, "_load_run_store", lambda settings: Store())
-    client = TestClient(app)
+    client = TestClient(app, base_url="https://testserver")
 
     response = client.get(f"/api/v1/runs/{run['run_id']}/evidence/{evidence_id}")
 
@@ -634,11 +643,15 @@ def test_deepquery_evidence_preview_rejects_unavailable_or_unverified_evidence(
     _use_test_workspace(tmp_path, monkeypatch)
 
     class Store:
-        def get_run(self, run_id):
+        def browser_owner(self, token):
+            return "test-owner"
+
+        def get_run(self, run_id, *, owner_id):
+            assert owner_id == "test-owner"
             return {"run_id": run_id, **run}
 
     monkeypatch.setattr(main_module, "_load_run_store", lambda settings: Store())
-    response = TestClient(app).get(
+    response = TestClient(app, base_url="https://testserver").get(
         f"/api/v1/runs/run_deepquery_002/evidence/{'e' * 64}"
     )
 
@@ -651,10 +664,14 @@ def test_deepquery_evidence_preview_rejects_invalid_evidence_id(tmp_path, monkey
     _use_test_workspace(tmp_path, monkeypatch)
 
     class Store:
-        def get_run(self, run_id):
+        def browser_owner(self, token):
+            return "test-owner"
+
+        def get_run(self, run_id, *, owner_id):
+            assert owner_id == "test-owner"
             raise AssertionError("invalid evidence IDs must be rejected before Run lookup")
 
     monkeypatch.setattr(main_module, "_load_run_store", lambda settings: Store())
-    response = TestClient(app).get("/api/v1/runs/run_deepquery_003/evidence/not-a-sha")
+    response = TestClient(app, base_url="https://testserver").get("/api/v1/runs/run_deepquery_003/evidence/not-a-sha")
 
     assert response.status_code == 404
