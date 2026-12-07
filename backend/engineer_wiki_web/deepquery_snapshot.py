@@ -571,7 +571,8 @@ def search_raw_source(
             if _git_revision(source.source_path, source.revision) != source.revision:
                 raise RawSnapshotError("Git Raw Source Revision 在搜索前发生变化")
             command = [
-                "git", "-C", str(source.source_path), "grep", "-n", "-I", "-F",
+                "git", "-c", "core.quotePath=false", "-C", str(source.source_path),
+                "grep", "-n", "-I", "-F",
                 "--max-count=1", "--full-name", "-e", query, source.revision, "--",
             ]
             if prefix:
