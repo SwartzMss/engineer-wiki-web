@@ -1148,6 +1148,8 @@ def search_raw_source(
             )
             try:
                 parsed = parse_document_bytes(raw_data, relative)
+                if parsed["source"]["sha256"] != raw_sha256:
+                    raise RawSnapshotError(f"解析文档摘要与原始字节不一致：{relative}")
                 document_matches = search_document(
                     parsed, query, max_results=max_results - len(matches),
                 )
@@ -1190,6 +1192,8 @@ def search_raw_source(
                 )
                 try:
                     parsed = parse_document_bytes(raw_data, relative)
+                    if parsed["source"]["sha256"] != raw_sha256:
+                        raise RawSnapshotError(f"解析文档摘要与原始字节不一致：{relative}")
                     document_matches = search_document(
                         parsed, query, max_results=max_results - len(matches),
                     )
