@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 from pathlib import Path
 
@@ -9,8 +8,15 @@ import pytest
 
 from engineer_wiki_web.deepquery_snapshot import (
     RawSnapshotError,
+    build_raw_catalog,
     cleanup_raw_snapshot,
-    materialize_raw_sources,
+    materialize_raw_file,
+)
+from engineer_wiki_web.deepquery_view import (
+    prepare_deepquery_view,
+    set_tree_readonly,
+    set_tree_writable,
+    write_deepquery_manifest,
 )
 from engineer_wiki_web.models import KnowledgeBase
 
@@ -44,7 +50,23 @@ def _git_repo(root: Path) -> Path:
     return repo
 
 
-def test_filesystem_snapshot_has_stable_inventory_and_read_only_files(tmp_path):
+def _view(catalog, root: Path):
+    raw_view = root / "raw-view"
+    manifest = prepare_deepquery_view(catalog, raw_view)
+    return raw_view, manifest
+
+
+def _load_file(catalog, raw_view: Path, manifest: dict, source_id: str, path: str):
+    set_tree_writable(raw_view)
+    loaded = materialize_raw_file(catalog, source_id, path, raw_view)
+    source = next(item for item in manifest["sources"] if item["id"] == source_id)
+    source["files"].append(loaded)
+    write_deepquery_manifest(raw_view, manifest)
+    set_tree_readonly(raw_view)
+    return loaded
+
+
+def test_filesystem_catalog_is_stable_and_does_not_copy_source_contents(tmp_path):
     workspace = tmp_path / "workspace"
     source = workspace / "design"
     source.mkdir(parents=True)
@@ -53,18 +75,25 @@ def test_filesystem_snapshot_has_stable_inventory_and_read_only_files(tmp_path):
     (source / "nested" / "detail.txt").write_text("detail", encoding="utf-8")
     kb = _kb({"id": "design-docs", "adapter": "filesystem", "location": "design"})
 
-    first = materialize_raw_sources(kb, workspace, tmp_path / "snapshot-one")
-    second = materialize_raw_sources(kb, workspace, tmp_path / "snapshot-two")
+    first = build_raw_catalog(kb, workspace, tmp_path / "catalog-one")
+    second = build_raw_catalog(kb, workspace, tmp_path / "catalog-two")
 
-    assert first["snapshot_id"] == second["snapshot_id"]
-    assert first["sources"][0]["revision"] == second["sources"][0]["revision"]
-    assert (tmp_path / "snapshot-one/sources/design-docs/overview.md").read_text() == "design-v1"
-    assert (tmp_path / "snapshot-one/sources/design-docs/nested/detail.txt").read_text() == "detail"
-    assert json.loads((tmp_path / "snapshot-one/manifest.json").read_text())["snapshot_id"] == first["snapshot_id"]
-    assert not (tmp_path / "snapshot-one/sources/design-docs/overview.md").stat().st_mode & 0o222
+    assert first.manifest["snapshot_id"] == second.manifest["snapshot_id"]
+    assert first.sources["design-docs"].revision == second.sources["design-docs"].revision
+    raw_view, manifest = _view(first, tmp_path)
+    assert not (raw_view / "sources/design-docs/overview.md").exists()
+    assert (raw_view / manifest["sources"][0]["catalog_path"]).is_file()
+
+    loaded = _load_file(first, raw_view, manifest, "design-docs", "overview.md")
+
+    assert loaded["size"] == len("design-v1")
+    assert (raw_view / "sources/design-docs/overview.md").read_text() == "design-v1"
+    stored = json.loads((raw_view / "deepquery-manifest.json").read_text())
+    assert stored["sources"][0]["files"] == [loaded]
+    assert not (raw_view / "sources/design-docs/overview.md").stat().st_mode & 0o222
 
 
-def test_filesystem_snapshot_supports_absolute_source_outside_workspace(tmp_path):
+def test_filesystem_catalog_supports_absolute_source_outside_workspace(tmp_path):
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     external = tmp_path / "external-project"
@@ -72,22 +101,28 @@ def test_filesystem_snapshot_supports_absolute_source_outside_workspace(tmp_path
     (external / "design.md").write_text("external design", encoding="utf-8")
     kb = _kb({"id": "external-docs", "adapter": "filesystem", "location": str(external)})
 
-    result = materialize_raw_sources(kb, workspace, tmp_path / "snapshot")
+    catalog = build_raw_catalog(kb, workspace, tmp_path / "catalog")
+    raw_view, manifest = _view(catalog, tmp_path)
 
-    assert result["sources"][0]["file_count"] == 1
-    assert (tmp_path / "snapshot/sources/external-docs/design.md").read_text() == "external design"
+    assert catalog.sources["external-docs"].file_count == 1
+    assert not (raw_view / "sources/external-docs/design.md").exists()
+    _load_file(catalog, raw_view, manifest, "external-docs", "design.md")
+    assert (raw_view / "sources/external-docs/design.md").read_text() == "external design"
 
 
 def test_filesystem_single_file_source_is_supported(tmp_path):
     workspace = tmp_path / "workspace"
     workspace.mkdir()
-    (workspace / "design.md").write_text("single file", encoding="utf-8")
+    source_file = workspace / "design.md"
+    source_file.write_text("single file", encoding="utf-8")
     kb = _kb({"id": "design-doc", "adapter": "filesystem", "location": "design.md"})
 
-    result = materialize_raw_sources(kb, workspace, tmp_path / "snapshot")
+    catalog = build_raw_catalog(kb, workspace, tmp_path / "catalog")
+    raw_view, manifest = _view(catalog, tmp_path)
+    _load_file(catalog, raw_view, manifest, "design-doc", "design.md")
 
-    assert result["sources"][0]["file_count"] == 1
-    assert (tmp_path / "snapshot/sources/design-doc/design.md").read_text() == "single file"
+    assert catalog.sources["design-doc"].file_count == 1
+    assert (raw_view / "sources/design-doc/design.md").read_text() == "single file"
 
 
 def test_filesystem_revision_changes_when_any_file_changes(tmp_path):
@@ -98,15 +133,34 @@ def test_filesystem_revision_changes_when_any_file_changes(tmp_path):
     file.write_text("v1", encoding="utf-8")
     kb = _kb({"id": "docs", "adapter": "filesystem", "location": "docs"})
 
-    first = materialize_raw_sources(kb, workspace, tmp_path / "snapshot-one")
+    first = build_raw_catalog(kb, workspace, tmp_path / "catalog-one")
     file.write_text("v2", encoding="utf-8")
-    second = materialize_raw_sources(kb, workspace, tmp_path / "snapshot-two")
+    second = build_raw_catalog(kb, workspace, tmp_path / "catalog-two")
 
-    assert first["sources"][0]["revision"] != second["sources"][0]["revision"]
-    assert first["snapshot_id"] != second["snapshot_id"]
+    assert first.sources["docs"].revision != second.sources["docs"].revision
+    assert first.manifest["snapshot_id"] != second.manifest["snapshot_id"]
 
 
-def test_git_snapshot_pins_commit_and_ignores_later_worktree_changes(tmp_path):
+def test_filesystem_file_change_after_catalog_fails_on_demand_read(tmp_path):
+    workspace = tmp_path / "workspace"
+    source = workspace / "docs"
+    source.mkdir(parents=True)
+    file = source / "a.md"
+    file.write_text("v1", encoding="utf-8")
+    kb = _kb({"id": "docs", "adapter": "filesystem", "location": "docs"})
+
+    catalog = build_raw_catalog(kb, workspace, tmp_path / "catalog")
+    raw_view, _manifest = _view(catalog, tmp_path)
+    file.write_text("v2", encoding="utf-8")
+    set_tree_writable(raw_view)
+
+    with pytest.raises(RawSnapshotError, match="发生变化|SHA-256"):
+        materialize_raw_file(catalog, "docs", "a.md", raw_view)
+
+    assert not (raw_view / "sources/docs/a.md").exists()
+
+
+def test_git_catalog_pins_commit_and_materializes_only_requested_blob(tmp_path):
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     repo = _git_repo(workspace)
@@ -117,19 +171,40 @@ def test_git_snapshot_pins_commit_and_ignores_later_worktree_changes(tmp_path):
     first_commit = _git(repo, "rev-parse", "HEAD")
     kb = _kb({"id": "product-code", "adapter": "git", "location": "code", "ref": "main"})
 
-    first = materialize_raw_sources(kb, workspace, tmp_path / "snapshot-one")
+    catalog = build_raw_catalog(kb, workspace, tmp_path / "catalog")
+    raw_view, manifest = _view(catalog, tmp_path)
+    assert catalog.sources["product-code"].revision == first_commit
+    assert not (raw_view / "sources/product-code/module.txt").exists()
+
     source_file.write_text("uncommitted-change", encoding="utf-8")
     _git(repo, "add", "module.txt")
     _git(repo, "commit", "-qm", "second")
-    second = materialize_raw_sources(kb, workspace, tmp_path / "snapshot-two")
+    loaded = _load_file(catalog, raw_view, manifest, "product-code", "module.txt")
 
-    assert first["sources"][0]["revision"] == first_commit
-    assert (tmp_path / "snapshot-one/sources/product-code/module.txt").read_text() == "commit-one"
-    assert second["sources"][0]["revision"] != first["sources"][0]["revision"]
-    assert (tmp_path / "snapshot-two/sources/product-code/module.txt").read_text() == "uncommitted-change"
+    assert (raw_view / "sources/product-code/module.txt").read_text() == "commit-one"
+    assert loaded["blob_sha"] == catalog.sources["product-code"].files["module.txt"].blob_sha
+    assert manifest["sources"][0]["revision"] == first_commit
 
 
-def test_git_snapshot_rejects_symlinks_without_materializing_partial_data(tmp_path):
+def test_git_catalog_indexes_repository_larger_than_old_archive_limit(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    repo = _git_repo(workspace)
+    large_file = repo / "large.bin"
+    with large_file.open("wb") as stream:
+        stream.truncate(129 * 1024 * 1024)
+    _git(repo, "add", "large.bin")
+    _git(repo, "commit", "-qm", "large tree")
+    kb = _kb({"id": "large-code", "adapter": "git", "location": "code", "ref": "main"})
+
+    catalog = build_raw_catalog(kb, workspace, tmp_path / "catalog")
+
+    assert catalog.sources["large-code"].file_count == 1
+    assert catalog.sources["large-code"].total_bytes == 129 * 1024 * 1024
+    assert not (catalog.root / "sources/large-code/large.bin").exists()
+
+
+def test_git_catalog_rejects_symlinks_without_publishing_partial_catalog(tmp_path):
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     repo = _git_repo(workspace)
@@ -143,54 +218,39 @@ def test_git_snapshot_rejects_symlinks_without_materializing_partial_data(tmp_pa
     _git(repo, "commit", "-qm", "symlink")
     kb = _kb({"id": "product-code", "adapter": "git", "location": "code"})
 
-    destination = tmp_path / "snapshot"
+    destination = tmp_path / "catalog"
     with pytest.raises(RawSnapshotError, match="符号链接"):
-        materialize_raw_sources(kb, workspace, destination)
+        build_raw_catalog(kb, workspace, destination)
 
     assert not destination.exists()
 
 
-def test_snapshot_cancellation_cleans_partial_output(tmp_path):
+def test_directory_catalog_indexes_are_paged(tmp_path):
+    workspace = tmp_path / "workspace"
+    source = workspace / "many"
+    source.mkdir(parents=True)
+    for index in range(501):
+        (source / f"file-{index:03}.txt").write_text(str(index), encoding="utf-8")
+    kb = _kb({"id": "many-files", "adapter": "filesystem", "location": "many"})
+
+    catalog = build_raw_catalog(kb, workspace, tmp_path / "catalog")
+    raw_view, manifest = _view(catalog, tmp_path)
+    root_index = json.loads((raw_view / manifest["sources"][0]["catalog_path"]).read_text())
+    next_index = json.loads((raw_view / root_index["next"]).read_text())
+
+    assert len(root_index["entries"]) == 500
+    assert len(next_index["entries"]) == 1
+    assert catalog.sources["many-files"].file_count == 501
+
+
+def test_cleanup_removes_read_only_catalog_tree(tmp_path):
     workspace = tmp_path / "workspace"
     source = workspace / "docs"
     source.mkdir(parents=True)
     (source / "a.md").write_text("data", encoding="utf-8")
     kb = _kb({"id": "docs", "adapter": "filesystem", "location": "docs"})
+    catalog = build_raw_catalog(kb, workspace, tmp_path / "catalog")
 
-    def cancel():
-        raise RuntimeError("cancelled")
+    cleanup_raw_snapshot(catalog.root)
 
-    destination = tmp_path / "snapshot"
-    with pytest.raises(RuntimeError, match="cancelled"):
-        materialize_raw_sources(kb, workspace, destination, checkpoint=cancel)
-
-    assert not destination.exists()
-
-
-def test_snapshot_requires_a_new_destination_directory(tmp_path):
-    workspace = tmp_path / "workspace"
-    (workspace / "docs").mkdir(parents=True)
-    destination = tmp_path / "existing"
-    destination.mkdir()
-
-    with pytest.raises(RawSnapshotError, match="全新的目录"):
-        materialize_raw_sources(
-            _kb({"id": "docs", "adapter": "filesystem", "location": "docs"}),
-            workspace,
-            destination,
-        )
-
-
-def test_cleanup_removes_read_only_snapshot_tree(tmp_path):
-    workspace = tmp_path / "workspace"
-    source = workspace / "docs"
-    source.mkdir(parents=True)
-    (source / "nested").mkdir()
-    (source / "nested" / "a.md").write_text("data", encoding="utf-8")
-    kb = _kb({"id": "docs", "adapter": "filesystem", "location": "docs"})
-    destination = tmp_path / "snapshot"
-    materialize_raw_sources(kb, workspace, destination)
-
-    cleanup_raw_snapshot(destination)
-
-    assert not destination.exists()
+    assert not catalog.root.exists()
