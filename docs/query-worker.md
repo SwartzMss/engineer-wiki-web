@@ -54,7 +54,7 @@ knowledge_bases:
 
 `deepquery_snapshot.build_raw_catalog()` 固定每个来源的 Revision，并构建只含文件元数据的目录索引：
 
-- Git 来源先通过 `git rev-parse --verify <ref>^{commit}` 固定完整 Commit SHA，再通过 `git ls-tree -r -l -z <commit>` 枚举路径、文件大小和 Git Blob SHA。索引阶段不读取 Blob 内容，也不执行 `git archive`。
+- Git 来源先通过 `git rev-parse --verify <ref>^{commit}` 固定完整 Commit SHA，再通过 `git ls-tree -r -l -z <commit>` 枚举路径、文件大小和 Git Blob SHA。索引阶段不读取 Blob 内容，也不执行 `git archive`。Git 符号链接、子模块和非普通文件会明确失败，不静默跳过。
 - Filesystem 来源递归枚举文件，并流式计算每个文件的 SHA-256，形成确定性的 inventory Revision。索引阶段会读取文件内容用于计算摘要，但不会复制文件；后续物化时还会重新检查文件元数据和 SHA-256。
 - 每个来源生成分层、分页的目录索引，根索引路径记录在 `catalog_path`。目录页最多 500 项，模型可以沿目录索引继续定位文件，不需要把全仓库路径清单塞进 Prompt。
 - Manifest 只向 ACP 暴露来源 ID、Adapter、固定 Revision、文件数量、总字节数和目录索引路径；原始来源路径只保留在 Worker 内部，不写入 ACP View。
