@@ -176,7 +176,7 @@ def verify_deepquery_citations(
             expected_materialized_sha = entry.get("sha256")
 
         if (not isinstance(materialized_size, int) or materialized_size < 0
-                or materialized_size > MAX_MATERIALIZED_FILE_BYTES * 4):
+                or materialized_size > MAX_MATERIALIZED_FILE_BYTES):
             raise ValueError(f"Raw Source 物化文件大小无效：{citation.path}")
         if not isinstance(expected_materialized_sha, str) or not re.fullmatch(
             r"[0-9a-f]{64}", expected_materialized_sha
@@ -709,7 +709,12 @@ class DeepQueryWorker:
                         source_manifest["files"].append(loaded)
                         newly_loaded.append(loaded)
                         loaded_paths.add((source_id, relative_path))
-                        loaded_bytes += loaded["size"]
+                        loaded_bytes += loaded.get("materialized_size", loaded["size"])
+                        if loaded_bytes > MAX_MATERIALIZED_BYTES_PER_RUN:
+                            raise QueryFailure(
+                                f"单次调查解析后物化内容不能超过 "
+                                f"{MAX_MATERIALIZED_BYTES_PER_RUN // (1024 * 1024)} MiB"
+                            )
                     write_deepquery_manifest(raw_view, raw_manifest)
                 finally:
                     set_tree_readonly(raw_view)
@@ -744,7 +749,9 @@ class DeepQueryWorker:
                  "revision": item["revision"], "repositories": item.get("repositories", []),
                  "file_count": item["file_count"], "total_bytes": item["total_bytes"],
                  "loaded_file_count": len(item["files"]),
-                 "loaded_bytes": sum(file["size"] for file in item["files"])}
+                 "loaded_bytes": sum(
+                     file.get("materialized_size", file["size"]) for file in item["files"]
+                 )}
                 for item in raw_manifest["sources"]
             ]
             cleanup_raw_snapshot(run_root)
