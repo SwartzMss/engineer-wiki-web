@@ -50,39 +50,53 @@ knowledge_bases:
 
 `GET /api/v1/knowledge-bases/{id}/deepquery-status` 只检查 DeepQuery Skill 文件及上述显式路径的存在性、类型和读取权限，不读取 Raw 内容、不解析 Git Revision，也不证明 Agent 已加载 Skill。返回 `ready` 仅表示具备进入下一阶段的配置条件，不表示已经可以安全执行调查。
 
-**当前实现进度：DeepQuery 已具备独立 Run 队列、TRAE ACP Worker、固定 Wiki / Raw Snapshot，以及 Evidence Contract 的服务端校验。**
+**当前实现进度：DeepQuery 使用 Raw Catalog + 按需物化，不再对整个 Git 仓库执行 TAR 归档或全量文件复制。**
 
-`deepquery_snapshot.materialize_raw_sources()` 是供后续 Worker 调用的独立快照构建器：
-- Git 来源通过 `git rev-parse --verify <ref>^{commit}` 固定完整 Commit SHA，并从该 Commit 生成归档；不会把工作区未提交修改混入快照。
-- Filesystem 来源生成按相对路径、文件大小和 SHA-256 内容摘要排序的确定性清单，Revision 为该清单的 SHA-256。
-- 两种来源都复制到全新隔离目录，生成包含来源 ID、配置路径、请求 ref、固定 Revision 和逐文件 SHA-256 的 `manifest.json`；快照文件只读。
-- 单来源最多 5000 个文件、64 MiB；单文件最多 16 MiB；Git 归档最多 128 MiB。超过上限、读取期间变化、符号链接、挂载点、特殊文件、路径冲突或不安全名称都会使整个快照失败并清理部分产物，不允许静默漏文件。
-- 该函数接受 Worker checkpoint，可响应取消和租约检查。
+`deepquery_snapshot.build_raw_catalog()` 固定每个来源的 Revision，并构建只含文件元数据的目录索引：
 
-**快照物化、ACP View 构建和独立 DeepQuery Worker 已接通。**
+- Git 来源先通过 `git rev-parse --verify <ref>^{commit}` 固定完整 Commit SHA，再通过 `git ls-tree -r -l -z <commit>` 枚举路径、文件大小和 Git Blob SHA。索引阶段不读取 Blob 内容，也不执行 `git archive`。
+- Filesystem 来源递归枚举文件，并流式计算每个文件的 SHA-256，形成确定性的 inventory Revision。索引阶段会读取文件内容用于计算摘要，但不会复制文件；后续物化时还会重新检查文件元数据和 SHA-256。
+- 每个来源生成分层、分页的目录索引，根索引路径记录在 `catalog_path`。目录页最多 500 项，模型可以沿目录索引继续定位文件，不需要把全仓库路径清单塞进 Prompt。
+- Manifest 只向 ACP 暴露来源 ID、Adapter、固定 Revision、文件数量、总字节数和目录索引路径；原始来源路径只保留在 Worker 内部，不写入 ACP View。
+- Git 仓库没有全仓库字节数上限，也没有 TAR 归档上限。目录索引最多接受每来源 1,000,000 个文件，这是元数据资源保护上限，不是源码内容大小限制。
 
-`deepquery_snapshot.materialize_raw_sources()` 负责固定来源 Revision 并生成只读 Raw Snapshot；`deepquery_view.prepare_deepquery_view()` 再校验 Manifest 摘要、每个文件的大小与 SHA-256、Filesystem inventory Revision，并将清单内文件复制到全新的 ACP 工作目录：
-- ACP View 只包含 `sources/<source-id>/...` 和 `deepquery-manifest.json`，不会暴露原始工作区路径。
-- Manifest 中保留来源 ID、adapter、配置 location、固定 Revision、文件数量及大小，便于 Skill 输出可核验的 Raw Locator。
-- 清单缺失、路径穿越、符号链接、文件篡改、Revision 不匹配或取消都会使构建失败，并清理不完整的 View。
-- 单来源最多 64 MiB，全部来源合计最多 256 MiB；单文件最多 16 MiB。
+`deepquery_view.prepare_deepquery_view()` 只把目录索引复制到全新的 ACP 工作目录，并为每个来源创建空的 `sources/<source-id>/` 目录。初始 ACP View 不包含任何 Raw 文件内容：
+
+- ACP View 包含 `catalog/<source-id>/...`、`sources/<source-id>/...` 和 `deepquery-manifest.json`。
+- Git 元数据目录、原始工作区和来源绝对路径不会复制到 ACP View。
+- 目录索引文件只读；Raw 文件仅在本轮调查明确请求后才会物化。
+
+**按需读取流程：**
+
+1. Agent 阅读 Wiki，并根据问题浏览 Raw Catalog 目录索引。
+2. 需要文件内容时，Agent 返回唯一 JSON：`{"status":"need_files","files":[{"source_id":"...","path":"..."}],"reason":"..."}`，每批最多请求 50 个文件。
+3. Worker 校验来源 ID 和路径必须精确存在于本轮固定 Catalog，再读取文件：Git 来源通过固定 Blob SHA 执行 `git cat-file blob` 并校验 Git 对象摘要；Filesystem 来源重新检查文件身份、大小、修改时间和 SHA-256。
+4. Worker 只把请求的文件复制到 ACP View，更新 Manifest，再通过同一 ACP Session 的 `session/load` 继续调查。Agent 可以再次请求文件，直到证据充分并返回最终答案。
+5. Evidence Contract 只接受本轮已经物化的文件。未读取的索引条目不能作为证据引用。
+
+**单次调查资源预算：**
+
+- 每批最多 50 个文件请求，最多 8 轮按需读取。
+- 单个文件最多 64 MiB；单次调查累计物化最多 500 个文件、256 MiB。
+- 这些预算约束的是单次调查实际读取的内容，不限制 Git 仓库本身的总大小。超出预算时明确失败，不静默截断或漏掉文件。
+- Filesystem 来源为了建立内容级 inventory Revision，仍需在索引阶段完整读取一次文件内容进行 SHA-256 计算；Git 来源则只读取 Tree 元数据，真正的 Blob 内容按需读取。
 
 **DeepQuery Worker 的执行边界：**
 - DeepQuery 使用独立的 `deepquery` operation 和独立队列，不进入 Query Chat，也不复用 Query ACP Session。
 - Worker 执行前重新读取可信 `config.yaml`，要求 Knowledge Base 路径与 Raw Source allowlist 和提交 Run 时一致；Skill 不可用或来源授权变化时失败关闭。
-- 每个 Run 新建独立目录，先通过 Reader 构建 Wiki-only 视图，再固定 Raw Snapshot 并构建经过 Manifest / SHA-256 校验的 Raw View。TRAE ACP 的 cwd 仅为该组合视图，不是原始工作区。
-- Wiki 视图位于 `./wiki`，Raw 视图位于 `./raw`；完整 Raw Manifest 位于 `./raw/deepquery-manifest.json`。原始来源路径不会传给 ACP。
-- Worker 使用 TRAE ACP 的 `--sandbox read-only`，不允许额外权限请求；每个 Run 使用全新 Session，不恢复或共享 Query Session。
+- 每个 Run 新建独立目录，先通过 Reader 构建 Wiki-only 视图，再固定 Raw Catalog 并构建目录索引 View。TRAE ACP 的 cwd 仅为该组合视图，不是原始工作区。
+- Worker 在每次文件物化前短暂开放 Raw View 写入权限，完成文件和 Manifest 更新后立即恢复只读，再继续 ACP 调查。
+- Worker 使用 TRAE ACP 的 `--sandbox read-only`，不允许额外权限请求；每个 Run 使用全新 Session，同一 Run 内的按需读取轮次通过 `session/load` 恢复该 Session。
 - 取消、租约、进度事件和失败处理复用 Run Store 的控制面；DeepQuery Worker 心跳独立于 Query Worker。
-- 成功发布前清理临时快照和 ACP View；若无法确认 ACP 进程树停止，则保留目录并停止 Worker，避免误删仍在使用的文件。
+- 成功发布前清理 Raw Catalog 和 ACP View；若无法确认 ACP 进程树停止，则保留目录并停止 Worker，避免误删仍在使用的文件。
 
 DeepQuery 的模型输出只被视为不可信候选证据。Worker 在发布结果前执行 Evidence Contract：
-- `source_id` 必须属于本轮授权 Manifest，`revision` 必须与该来源固定 Revision 完全一致。
-- `path` 必须精确匹配本轮 Manifest 文件清单；拒绝绝对路径、路径穿越、符号链接、来源目录逃逸和清单外文件。
-- 文件大小与 SHA-256 必须与 Manifest 一致；只接受 UTF-8 文本作为行级证据。
+- `source_id` 必须属于本轮授权 Manifest，`revision` 必须与该来源固定 Revision 完全一致（Git 为 Commit SHA，Filesystem 为 inventory SHA-256）。
+- `path` 必须精确匹配本轮 Catalog，且对应文件必须已经在本轮 ACP View 中物化；拒绝绝对路径、路径穿越、符号链接、来源目录逃逸和索引外文件。
+- 文件大小与 SHA-256 必须与本轮物化记录一致；Git 文件在物化时还必须通过固定 Tree 中的 Blob SHA 校验。只接受 UTF-8 文本作为行级证据。
 - 行号从 1 开始，必须同时提供起止行，或同时为空表示文件级引用；行范围必须在真实文件行数内，单条最多 200 行。
 - 拒绝重复引用。每条通过校验的引用由服务端生成稳定 `evidence_id`，并记录 `file_sha256`、`line_count`、`verified=true`。
-- `PASS` 必须包含至少一条已验证引用。任一引用无法绑定到本轮快照时，整份结果失败关闭，不发布部分验证结果。
+- `PASS` 必须包含至少一条已验证引用。任一引用无法绑定到本轮固定 Revision 和已物化文件时，整份结果失败关闭，不发布部分验证结果。
 
 Evidence Contract 证明 Locator 指向本轮固定快照中的确切文件及有效行范围；它不证明模型对代码语义的解释必然正确，也不替代人工评审。Web 提供独立 DeepQuery 工作台，可查看结果、执行轨迹和已验证证据，并在证据卡片中展开固定 Revision 的有限源码上下文。
 
