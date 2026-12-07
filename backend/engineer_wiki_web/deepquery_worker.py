@@ -224,15 +224,21 @@ def verify_deepquery_citations(
                 parsed = json.loads(content.decode("utf-8"))
             except (UnicodeDecodeError, json.JSONDecodeError) as error:
                 raise ValueError(f"解析文档不是有效的 UTF-8 JSON：{citation.path}") from error
+            if parsed.get("schema_version") != 1 or parsed.get("parser") != "engineer-wiki-document":
+                raise ValueError(f"解析文档 Schema 或解析器标识无效：{citation.path}")
             original_sha = entry.get("sha256")
-            if (not isinstance(original_sha, str)
-                    or parsed.get("source", {}).get("sha256") != original_sha):
-                raise ValueError(f"解析文档未绑定原始文件 SHA-256：{citation.path}")
+            source_info = parsed.get("source")
+            expected_format = Path(citation.path).suffix.lower().lstrip(".")
+            if (not isinstance(original_sha, str) or not isinstance(source_info, dict)
+                    or source_info.get("sha256") != original_sha
+                    or source_info.get("format") != expected_format):
+                raise ValueError(f"解析文档未绑定原始文件 SHA-256 或格式：{citation.path}")
             if parsed.get("parser_version") != entry.get("parser_version"):
                 raise ValueError(f"解析文档版本与 Manifest 不一致：{citation.path}")
             blocks = parsed.get("blocks")
-            if not isinstance(blocks, list):
-                raise ValueError(f"解析文档缺少结构化内容块：{citation.path}")
+            if (not isinstance(blocks, list) or parsed.get("block_count") != len(blocks)
+                    or entry.get("document_block_count") != len(blocks)):
+                raise ValueError(f"解析文档结构化内容块数量与 Manifest 不一致：{citation.path}")
             selected = [
                 block for block in blocks
                 if isinstance(block, dict) and block.get("locator") == citation.locator
