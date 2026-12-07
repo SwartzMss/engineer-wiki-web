@@ -315,6 +315,7 @@ def make_deepquery_prompt(
         "目录索引按页组织；读取目录条目中的 index 路径继续遍历。文件条目提供精确相对 path、size 和 Git blob_sha 或 filesystem sha256。"
         "Git 子模块已合并进同一个逻辑目录树；manifest 的 repositories 列出每个本地仓库的根相对 path、固定 revision 和对象格式，根仓库 path 为空。"
         "Git 文件条目还提供 repository_path 和 repository_revision，用于确认文件实际所属的对象库与 Commit。"
+        "最终 citations 中的 revision 必须使用来源顶层 revision（根仓库 Commit）；子模块 Commit 由文件条目的 repository_revision 单独绑定，不要把它替换进 citation revision。"
         "平台只解析本地已初始化的子模块，不会 clone、fetch 或联网；子模块未初始化或 Gitlink Commit 不在本地对象库时会明确失败。"
         "原始文件内容不会预先复制到工作区。只有在 ./raw/sources/<source-id>/<path> 实际存在时，才表示该文件已按需物化并可读取。"
         "先根据问题浏览目录索引，选择必要文件；需要文件内容时，必须返回唯一 JSON 对象："
@@ -629,8 +630,8 @@ class DeepQueryWorker:
             result["parent_run_id"] = parent_run_id
             result["raw_sources"] = [
                 {"source_id": item["id"], "adapter": item["adapter"],
-                 "revision": item["revision"], "file_count": item["file_count"],
-                 "total_bytes": item["total_bytes"],
+                 "revision": item["revision"], "repositories": item.get("repositories", []),
+                 "file_count": item["file_count"], "total_bytes": item["total_bytes"],
                  "loaded_file_count": len(item["files"]),
                  "loaded_bytes": sum(file["size"] for file in item["files"])}
                 for item in raw_manifest["sources"]
