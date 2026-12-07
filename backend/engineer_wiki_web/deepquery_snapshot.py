@@ -68,7 +68,7 @@ def _checkpoint(checkpoint: Callable[[], None] | None) -> None:
 
 
 def _safe_parts(name: str) -> tuple[str, ...]:
-    if not name or "\x00" in name or "\\" in name or name.startswith("/"):
+    if not name or len(name) > 1024 or "\x00" in name or "\\" in name or name.startswith("/"):
         raise RawSnapshotError("Raw Source 包含不安全的绝对路径或分隔符")
     parts = tuple(name.split("/"))
     if not parts or any(part in {"", ".", ".."} for part in parts):
@@ -399,16 +399,6 @@ def build_raw_catalog(
         except Exception:
             pass
         raise
-
-
-def _make_parents_writable(path: Path, stop: Path) -> None:
-    current = path
-    while current == stop or current.is_relative_to(stop):
-        if current.exists() and current.is_dir():
-            current.chmod(0o700)
-        if current == stop:
-            break
-        current = current.parent
 
 
 def materialize_raw_file(
