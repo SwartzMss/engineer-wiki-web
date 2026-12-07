@@ -27,10 +27,15 @@ from .deepquery_snapshot import (
     MAX_MATERIALIZED_FILES_PER_RUN,
     MAX_FILE_REQUESTS_PER_TURN,
     MAX_MATERIALIZATION_ROUNDS,
+    MAX_AGENT_TURNS,
+    MAX_SEARCH_ROUNDS,
+    MAX_SEARCH_REQUESTS_PER_TURN,
+    MAX_SEARCH_RESULTS,
     RawSnapshotError,
     build_raw_catalog,
     cleanup_raw_snapshot,
     materialize_raw_file,
+    search_raw_source,
 )
 from .deepquery_view import (
     prepare_deepquery_view,
@@ -265,6 +270,20 @@ class DeepQueryFileRequestBatch(BaseModel):
     reason: str = Field(default="", max_length=1000)
 
 
+class DeepQuerySearchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source_id: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")
+    query: str = Field(min_length=1, max_length=256)
+    path_prefix: str = Field(default="", max_length=1024)
+    max_results: int = Field(default=50, ge=1, le=MAX_SEARCH_RESULTS)
+
+
+class DeepQuerySearchBatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    status: Literal["search"]
+    searches: list[DeepQuerySearchRequest] = Field(min_length=1, max_length=MAX_SEARCH_REQUESTS_PER_TURN)
+
+
 class DeepQueryHost(Protocol):
     def execute(
         self, workspace: Path, prompt: str, checkpoint: Callable[[], None],
@@ -297,8 +316,13 @@ def make_deepquery_prompt(
         "先根据问题浏览目录索引，选择必要文件；需要文件内容时，必须返回唯一 JSON 对象："
         '{"status":"need_files","files":[{"source_id":"...","path":"..."}],"reason":"..."}。'
         "每次最多请求 50 个文件；source_id 和 path 必须逐字来自索引，不得猜测或构造路径。"
-        "平台会校验请求并物化文件，然后在同一 ACP Session 中继续本轮调查。"
-        "单文件最多物化 64 MiB；单次 Run 最多物化 400 个文件、累计 256 MiB，最多 8 轮请求。"
+        "需要定位符号、函数名或配置字符串时，可返回唯一 JSON："
+        '{"status":"search","searches":[{"source_id":"...","query":"...","path_prefix":"src/","max_results":50}]}。'
+        "搜索词为字面匹配，path_prefix 必须来自目录索引；每批最多 10 个搜索请求。"
+        "平台会在固定 Revision 上执行只读搜索并返回文件路径、行号和片段；搜索结果仅用于定位，不是证据。"
+        "需要引用时仍必须请求并物化原文件。"
+        "平台会校验文件请求并物化文件，然后在同一 ACP Session 中继续本轮调查。"
+        "单文件最多物化 64 MiB；单次 Run 最多物化 400 个文件、累计 256 MiB，最多 8 轮文件请求和 8 轮搜索请求。"
         "请求前先检查索引中的 size，优先选择与问题直接相关且预算内的文件。"
         "不要把索引中的文件大小或 Blob SHA 当作已经读取的文件内容；未物化的文件不能作为证据。"
         "文件足够后才返回最终 JSON：outcome、answer、citations。outcome 为 PASS/PARTIAL/BLOCKED/FAIL，answer 为中文 Markdown 字符串。"
@@ -352,6 +376,16 @@ def make_deepquery_followup_prompt(
         "单文件上限 64 MiB，最多 8 轮请求。"
         + "\n请读取这些文件并继续原调查。若仍缺少依赖文件，按相同格式返回 need_files JSON；"
         "若证据已经充分，返回最终 outcome、answer、citations JSON。不得引用未物化文件。"
+    )
+
+
+def make_deepquery_search_followup_prompt(results: list[dict]) -> str:
+    return (
+        "平台已在本轮固定 Raw Source Revision 上执行只读文本搜索。以下结果仅用于定位，不是已验证证据；"
+        "不得直接把搜索片段作为 citations。\n"
+        + json.dumps(results, ensure_ascii=False, separators=(",", ":"))
+        + "\n请根据命中路径请求需要的文件内容（need_files），或继续发起更精确的搜索（search）。"
+        "只有文件被物化并读取后，才能引用其行号。"
     )
 
 
@@ -487,16 +521,37 @@ class DeepQueryWorker:
             session_id = None
             loaded_paths: set[tuple[str, str]] = set()
             loaded_bytes = 0
+            materialization_rounds = 0
+            search_rounds = 0
             answer = None
-            for turn_index in range(MAX_MATERIALIZATION_ROUNDS + 1):
+            for turn_index in range(MAX_AGENT_TURNS):
                 raw, session_id = self.host.execute(
                     run_root, prompt, control.checkpoint, expected_session=session_id,
                 )
+                if raw.get("status") == "search":
+                    if search_rounds >= MAX_SEARCH_ROUNDS:
+                        raise QueryFailure("DeepQuery 搜索轮数超过安全上限，未能完成调查")
+                    search_batch = DeepQuerySearchBatch.model_validate(raw)
+                    search_results = [
+                        search_raw_source(
+                            raw_catalog, item.source_id, item.query, item.path_prefix,
+                            item.max_results, checkpoint=control.checkpoint,
+                        )
+                        for item in search_batch.searches
+                    ]
+                    search_rounds += 1
+                    control.progress(
+                        "searching",
+                        f"已完成第 {search_rounds} 轮 Raw Source 搜索，返回 "
+                        f"{sum(len(item['matches']) for item in search_results)} 条定位结果。",
+                    )
+                    prompt = make_deepquery_search_followup_prompt(search_results)
+                    continue
                 if raw.get("status") != "need_files":
                     phase = "校验 DeepQuery 结果结构"
                     answer = DeepQueryAnswer.validate_answer(raw)
                     break
-                if turn_index >= MAX_MATERIALIZATION_ROUNDS:
+                if materialization_rounds >= MAX_MATERIALIZATION_ROUNDS:
                     raise QueryFailure("DeepQuery 按需读取轮数超过安全上限，未能完成调查")
                 batch = DeepQueryFileRequestBatch.model_validate(raw)
                 requested = [(item.source_id, item.path) for item in batch.files]
@@ -547,6 +602,7 @@ class DeepQueryWorker:
                     f"已按需读取 {len(loaded_paths)} 个文件（{loaded_bytes / (1024 * 1024):.1f} MiB），"
                     "TRAE ACP 继续调查。",
                 )
+                materialization_rounds += 1
                 prompt = make_deepquery_followup_prompt(
                     newly_loaded, batch.reason, len(loaded_paths), loaded_bytes,
                 )
