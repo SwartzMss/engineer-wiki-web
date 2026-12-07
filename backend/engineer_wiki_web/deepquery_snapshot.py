@@ -307,7 +307,7 @@ def _write_directory_indexes(catalog_root: Path, source: RawSourceCatalog) -> No
         pages = [entries[i:i + INDEX_PAGE_SIZE] for i in range(0, len(entries), INDEX_PAGE_SIZE)] or [[]]
         for page_number, page_entries in enumerate(pages, start=1):
             relative_index = _directory_index_path(source.source_id, directory, page_number)
-            target = catalog_root.parent / relative_index
+            target = catalog_root / relative_index
             target.parent.mkdir(parents=True, exist_ok=True)
             next_path = (
                 _directory_index_path(source.source_id, directory, page_number + 1)
