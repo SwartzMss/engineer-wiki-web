@@ -102,6 +102,7 @@ class VerifiedDeepQueryCitation(BaseModel):
     locator: str | None = Field(default=None, max_length=512)
     content_type: Literal["text", "document"] = "text"
     document_kind: str | None = Field(default=None, max_length=64)
+    parser_version: str | None = Field(default=None, max_length=32)
     file_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     verified: Literal[True] = True
     preview_start: int = Field(ge=1, strict=True)
@@ -356,6 +357,7 @@ def verify_deepquery_citations(
             locator=citation.locator,
             content_type="document" if is_document else "text",
             document_kind=document_kind,
+            parser_version=parser_version,
             file_sha256=file_sha256,
             verified=True,
             preview_start=preview_start,
@@ -475,7 +477,7 @@ def make_deepquery_prompt(
                 "parent_evidence": [
                     {key: item.get(key) for key in (
                         "evidence_id", "source_id", "revision", "path",
-                        "line_start", "line_end", "locator", "file_sha256", "verified",
+                        "line_start", "line_end", "locator", "parser_version", "file_sha256", "verified",
                     )}
                     for item in parent_context["result"].get("citations", [])
                     if isinstance(item, dict)
