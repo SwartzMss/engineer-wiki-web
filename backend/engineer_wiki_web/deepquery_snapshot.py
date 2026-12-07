@@ -358,7 +358,7 @@ def build_raw_catalog(
                 )
             else:
                 captured = _build_filesystem_catalog(source_path, source.id, checkpoint)
-            _write_directory_indexes(catalog_root / source.id, captured)
+            _write_directory_indexes(target, captured)
             sources[source.id] = captured
             manifest_sources.append({
                 "id": captured.source_id,
@@ -455,11 +455,16 @@ def materialize_raw_file(
         else:
             try:
                 before = entry.stat_signature
-                info = source.source_path.joinpath(*parts).lstat()
+                source_file_path = (
+                    source.source_path
+                    if stat.S_ISREG(source.source_path.lstat().st_mode)
+                    else source.source_path.joinpath(*parts)
+                )
+                info = source_file_path.lstat()
                 if (before is None or not stat.S_ISREG(info.st_mode)
                         or _safe_signature(info) != before):
                     raise RawSnapshotError(f"Filesystem Raw Source 在按需读取前发生变化：{relative_path}")
-                with source.source_path.joinpath(*parts).open("rb") as input_stream, target.open("xb") as output:
+                with source_file_path.open("rb") as input_stream, target.open("xb") as output:
                     opened = os.fstat(input_stream.fileno())
                     if _safe_signature(opened) != before:
                         raise RawSnapshotError(f"Filesystem Raw Source 在打开前发生变化：{relative_path}")
