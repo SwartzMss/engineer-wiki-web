@@ -244,7 +244,7 @@ def test_v3_upgrade_preserves_chat_history_and_interrupts_old_runs(tmp_path):
     assert reopened.list_events("old-completed")["events"][0]["message"] == "historical"
     assert len(reopened.list_events("old-active")["events"]) == 2
     with sqlite3.connect(db) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 6
         assert not connection.execute("PRAGMA foreign_key_check").fetchall()
         cols = {r[1] for r in connection.execute("PRAGMA table_info(runs)")}
         assert not {"workspace_state", "review_execution_status", "publication_ref"} & cols
@@ -344,7 +344,16 @@ def test_run_store_v4_adds_separate_deepquery_worker_registry(tmp_path):
     database = tmp_path / "runs.sqlite3"
     store = RunStore(database)
     with sqlite3.connect(database) as connection:
+        connection.execute("PRAGMA foreign_keys=OFF")
         connection.execute("DROP TABLE deepquery_workers")
+        old_sql = connection.execute("SELECT sql FROM sqlite_master WHERE name='runs'").fetchone()[0]
+        old_sql = old_sql.replace("owner_id TEXT NOT NULL REFERENCES browser_identities(owner_id),", "")
+        old_sql = old_sql.replace("UNIQUE(owner_id,knowledge_base_id,idempotency_key)", "UNIQUE(knowledge_base_id,idempotency_key)")
+        connection.execute("DROP TABLE runs")
+        connection.execute(old_sql)
+        connection.execute("DROP INDEX idx_chat_owner_kb")
+        connection.execute("ALTER TABLE chat_sessions DROP COLUMN owner_id")
+        connection.execute("DROP TABLE browser_identities")
         connection.execute("PRAGMA user_version=4")
 
     upgraded = RunStore(database)
@@ -352,4 +361,4 @@ def test_run_store_v4_adds_separate_deepquery_worker_registry(tmp_path):
 
     assert upgraded.deepquery_worker_available("deepquery-worker")
     with sqlite3.connect(database) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 6

@@ -167,6 +167,33 @@ export async function fetchWikiGraph(
 }
 
 
+// Serialize first-use identity creation in a browser profile, including across
+// tabs when Web Locks is available. Never silently retry a POST on identity loss.
+let sessionReady: Promise<void> | undefined;
+
+async function openBrowserSession(): Promise<void> {
+  const open = async () => {
+    const response = await fetch('/api/v1/session', { cache: 'no-store', credentials: 'same-origin' });
+    if (!response.ok) throw await readApiError(response);
+  };
+  if (typeof navigator !== 'undefined' && navigator.locks) {
+    await navigator.locks.request('engineer-wiki-browser-identity', open);
+  } else {
+    await open();
+  }
+}
+
+async function sessionFetch(url: string, options?: RequestInit): Promise<Response> {
+  sessionReady ??= openBrowserSession().catch(error => {
+    sessionReady = undefined;
+    throw error;
+  });
+  await sessionReady;
+  if (options?.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+  const response = await fetch(url, { ...options, credentials: 'same-origin', cache: 'no-store' });
+  return response;
+}
+
 export interface QueryCitation {
   page_id: string;
 }
@@ -190,7 +217,7 @@ export interface QueryRun {
 }
 
 export async function createQueryRun(knowledgeBaseId: string, question: string, key: string, snapshotId: string, chatId: string): Promise<QueryRun> {
-  const response = await fetch('/api/v1/runs', {
+  const response = await sessionFetch('/api/v1/runs', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -203,7 +230,7 @@ export async function createQueryRun(knowledgeBaseId: string, question: string, 
 }
 
 export async function cancelQueryRun(runId: string): Promise<QueryRun> {
-  const response = await fetch('/api/v1/runs/' + encodeURIComponent(runId) + '/cancel', { method: 'POST' });
+  const response = await sessionFetch('/api/v1/runs/' + encodeURIComponent(runId) + '/cancel', { method: 'POST' });
   if (!response.ok) throw await readApiError(response);
   return await response.json() as QueryRun;
 }
@@ -275,7 +302,7 @@ export async function createDeepQueryRun(
   snapshotId: string,
   parentRunId?: string,
 ): Promise<DeepQueryRun> {
-  const response = await fetch('/api/v1/runs', {
+  const response = await sessionFetch('/api/v1/runs', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -291,7 +318,7 @@ export async function createDeepQueryRun(
 }
 
 export async function fetchDeepQueryRun(runId: string, signal?: AbortSignal): Promise<DeepQueryRun> {
-  const response = await fetch('/api/v1/runs/' + encodeURIComponent(runId), {
+  const response = await sessionFetch('/api/v1/runs/' + encodeURIComponent(runId), {
     signal, cache: 'no-store',
   });
   if (!response.ok) throw await readApiError(response);
@@ -299,7 +326,7 @@ export async function fetchDeepQueryRun(runId: string, signal?: AbortSignal): Pr
 }
 
 export async function cancelDeepQueryRun(runId: string): Promise<DeepQueryRun> {
-  const response = await fetch('/api/v1/runs/' + encodeURIComponent(runId) + '/cancel', {
+  const response = await sessionFetch('/api/v1/runs/' + encodeURIComponent(runId) + '/cancel', {
     method: 'POST',
   });
   if (!response.ok) throw await readApiError(response);
@@ -321,7 +348,7 @@ export async function fetchDeepQueryEvents(
   runId: string,
   signal?: AbortSignal,
 ): Promise<DeepQueryEvent[]> {
-  const response = await fetch(
+  const response = await sessionFetch(
     '/api/v1/runs/' + encodeURIComponent(runId) + '/events?cursor=0&limit=100',
     { signal, cache: 'no-store' },
   );
@@ -334,7 +361,7 @@ export async function fetchDeepQuerySessions(
   knowledgeBaseId: string,
   signal?: AbortSignal,
 ): Promise<DeepQuerySessionSummary[]> {
-  const response = await fetch(
+  const response = await sessionFetch(
     '/api/v1/knowledge-bases/' + encodeURIComponent(knowledgeBaseId) + '/deepquery-sessions',
     { signal, cache: 'no-store' },
   );
@@ -347,7 +374,7 @@ export async function fetchDeepQuerySession(
   sessionId: string,
   signal?: AbortSignal,
 ): Promise<DeepQuerySession> {
-  const response = await fetch(
+  const response = await sessionFetch(
     '/api/v1/knowledge-bases/' + encodeURIComponent(knowledgeBaseId)
       + '/deepquery-sessions/' + encodeURIComponent(sessionId),
     { signal, cache: 'no-store' },
@@ -377,7 +404,7 @@ export async function fetchDeepQueryEvidencePreview(
   evidenceId: string,
   signal?: AbortSignal,
 ): Promise<DeepQueryEvidencePreview> {
-  const response = await fetch(
+  const response = await sessionFetch(
     '/api/v1/runs/' + encodeURIComponent(runId) + '/evidence/' + encodeURIComponent(evidenceId),
     { signal, cache: 'no-store' },
   );
@@ -410,13 +437,13 @@ export async function fetchChatAvailability(knowledgeBaseId: string, signal: Abo
 }
 
 export async function fetchChats(knowledgeBaseId: string, signal?: AbortSignal): Promise<ChatSummary[]> {
-  const response = await fetch('/api/v1/knowledge-bases/' + encodeURIComponent(knowledgeBaseId) + '/chats', { signal, cache: 'no-store' });
+  const response = await sessionFetch('/api/v1/knowledge-bases/' + encodeURIComponent(knowledgeBaseId) + '/chats', { signal, cache: 'no-store' });
   if (!response.ok) throw await readApiError(response);
   return ((await response.json()) as { chats: ChatSummary[] }).chats;
 }
 
 export async function createChat(knowledgeBaseId: string, snapshotId: string): Promise<ChatSession> {
-  const response = await fetch('/api/v1/knowledge-bases/' + encodeURIComponent(knowledgeBaseId) + '/chats', {
+  const response = await sessionFetch('/api/v1/knowledge-bases/' + encodeURIComponent(knowledgeBaseId) + '/chats', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ snapshot_id: snapshotId }),
   });
@@ -430,7 +457,7 @@ export interface ChatDelta extends ChatSession {
 }
 
 export async function fetchChat(chatId: string, signal?: AbortSignal, afterTurn = 0): Promise<ChatDelta> {
-  const response = await fetch('/api/v1/chats/' + encodeURIComponent(chatId) + '?after_turn=' + afterTurn, { signal, cache: 'no-store' });
+  const response = await sessionFetch('/api/v1/chats/' + encodeURIComponent(chatId) + '?after_turn=' + afterTurn, { signal, cache: 'no-store' });
   if (!response.ok) throw await readApiError(response);
   return await response.json() as ChatDelta;
 }
