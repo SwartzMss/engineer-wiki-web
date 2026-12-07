@@ -98,7 +98,7 @@ function EvidenceItem({ citation, index, runId }: {
       setPreview(next);
       setPreviewOpen(true);
     } catch (err) {
-      setPreviewError(err instanceof Error ? err.message : '无法加载源码上下文');
+      setPreviewError(err instanceof Error ? err.message : '无法加载证据上下文');
     } finally {
       setPreviewLoading(false);
     }
@@ -142,11 +142,11 @@ function EvidenceItem({ citation, index, runId }: {
         onClick={() => void togglePreview()} disabled={previewLoading}
         aria-expanded={previewOpen}>
         {previewLoading ? <LoaderCircle size={14} className="spin" /> : <FileCode2 size={14} />}
-        {previewLoading ? '正在读取' : previewOpen ? '收起源码上下文' : '查看源码上下文'}
+        {previewLoading ? '正在读取' : previewOpen ? '收起证据上下文' : '查看证据上下文'}
       </button>
       {previewError && <p className="deepquery-error" role="alert">{previewError}</p>}
       {previewOpen && preview && <section className="deepquery-source-preview"
-        aria-label="已验证的源码上下文">
+        aria-label="已验证的原文上下文">
         <header>
           <span><ShieldCheck size={13} /> Revision 固定 · 原文件 SHA-256 已验证</span>
           <code>{preview.path}</code>
