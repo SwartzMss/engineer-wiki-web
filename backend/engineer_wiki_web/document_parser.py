@@ -318,8 +318,8 @@ def parse_document_bytes(
         document_format = "pdf"
 
     extracted_bytes = sum(len(block["text"].encode("utf-8")) for block in blocks)
-    if extracted_bytes > max_bytes * 4:
-        raise DocumentParserError("文档提取文本超过安全上限")
+    if extracted_bytes > max_bytes:
+        raise DocumentParserError("文档提取文本超过单文件解析上限")
     return {
         "schema_version": 1,
         "parser": PARSER_NAME,
