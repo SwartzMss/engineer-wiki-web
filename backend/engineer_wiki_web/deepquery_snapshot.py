@@ -50,6 +50,7 @@ class RawSourceCatalog:
     file_count: int
     total_bytes: int
     files: dict[str, RawFile]
+    source_is_file: bool = False
     object_format: str | None = None
 
 
@@ -121,6 +122,13 @@ def _git_revision(source_path: Path, ref: str | None) -> str:
 
 def _safe_signature(info: os.stat_result) -> tuple[int, int, int, int]:
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+
+
+def _is_link_or_reparse(info: os.stat_result) -> bool:
+    return stat.S_ISLNK(info.st_mode) or bool(
+        getattr(info, "st_file_attributes", 0)
+        & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+    )
 
 
 def _hash_filesystem_file(path: Path, checkpoint: Callable[[], None] | None) -> tuple[str, int, tuple[int, int, int, int]]:
@@ -201,7 +209,8 @@ def _build_filesystem_catalog(source_path: Path, source_id: str,
     files: dict[str, RawFile] = {}
     seen: set[str] = set()
     total = 0
-    if source_path.is_file():
+    source_is_file = stat.S_ISREG(source_path.lstat().st_mode)
+    if source_is_file:
         candidates = [(source_path, source_path.name)]
     else:
         candidates = []
@@ -226,7 +235,7 @@ def _build_filesystem_catalog(source_path: Path, source_id: str,
                     info = path.lstat()
                 except OSError as error:
                     raise RawSnapshotError("Filesystem Raw Source 在索引期间发生变化") from error
-                if stat.S_ISLNK(info.st_mode) or is_mount_point(path):
+                if _is_link_or_reparse(info) or is_mount_point(path):
                     raise RawSnapshotError("Filesystem Raw Source 包含符号链接或挂载点")
                 if stat.S_ISDIR(info.st_mode):
                     stack.append((path, parts))
@@ -260,7 +269,7 @@ def _build_filesystem_catalog(source_path: Path, source_id: str,
     return RawSourceCatalog(
         source_id=source_id, adapter="filesystem", source_path=source_path,
         revision="sha256:" + inventory.hexdigest(), file_count=len(files),
-        total_bytes=total, files=files,
+        total_bytes=total, files=files, source_is_file=source_is_file,
     )
 
 
@@ -434,6 +443,11 @@ def materialize_raw_file(
     try:
         if source.adapter == "git":
             try:
+                reject_symlink_components(source.source_path)
+                if is_mount_point(source.source_path):
+                    raise RawSnapshotError("Git Raw Source 路径在调查期间变成挂载点")
+                if _git_revision(source.source_path, source.revision) != source.revision:
+                    raise RawSnapshotError("Git Raw Source Revision 在按需读取前发生变化")
                 result = subprocess.run(
                     ["git", "-C", str(source.source_path), "cat-file", "blob", entry.blob_sha or ""],
                     check=True, capture_output=True, timeout=GIT_READ_TIMEOUT_SECONDS,
@@ -457,10 +471,22 @@ def materialize_raw_file(
                 before = entry.stat_signature
                 source_file_path = (
                     source.source_path
-                    if stat.S_ISREG(source.source_path.lstat().st_mode)
+                    if source.source_is_file
                     else source.source_path.joinpath(*parts)
                 )
+                reject_symlink_components(source_file_path)
+                current = source.source_path
+                if source.source_is_file:
+                    if is_mount_point(current):
+                        raise RawSnapshotError("Filesystem Raw Source 在调查期间变成挂载点")
+                else:
+                    for part in parts:
+                        current = current / part
+                        if is_mount_point(current):
+                            raise RawSnapshotError("Filesystem Raw Source 在调查期间跨越挂载点")
                 info = source_file_path.lstat()
+                if _is_link_or_reparse(info):
+                    raise RawSnapshotError("Filesystem Raw Source 在调查期间变成符号链接或重解析点")
                 if (before is None or not stat.S_ISREG(info.st_mode)
                         or _safe_signature(info) != before):
                     raise RawSnapshotError(f"Filesystem Raw Source 在按需读取前发生变化：{relative_path}")
