@@ -247,6 +247,10 @@ def verify_deepquery_citations(
             if not isinstance(block_text, str) or not block_text.strip():
                 raise ValueError("文档 Locator 没有可引用的正文")
             lines = block_text.splitlines() or [block_text]
+            if len(lines) > max_citation_lines:
+                raise ValueError(
+                    f"单个文档 Locator 内容超过 {max_citation_lines} 行：{citation.path}"
+                )
             preview_start = 1
             preview_end = min(len(lines), 200)
             preview_lines = []
