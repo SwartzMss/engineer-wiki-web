@@ -3,6 +3,9 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+from io import BytesIO
+
+from docx import Document
 from pathlib import Path
 
 import pytest
@@ -405,6 +408,86 @@ def test_git_catalog_fails_clearly_for_uninitialized_submodule(tmp_path):
     kb = _kb({"id": "product-code", "adapter": "git", "location": "code", "ref": "main"})
     with pytest.raises(RawSnapshotError, match="子模块未初始化"):
         build_raw_catalog(kb, workspace, tmp_path / "catalog")
+
+
+
+
+def _docx_bytes(*paragraphs: str) -> bytes:
+    document = Document()
+    for paragraph in paragraphs:
+        document.add_paragraph(paragraph)
+    table = document.add_table(rows=1, cols=2)
+    table.cell(0, 0).text = "Parameter"
+    table.cell(0, 1).text = "Timeout is 500 ms"
+    output = BytesIO()
+    document.save(output)
+    return output.getvalue()
+
+
+def test_filesystem_document_search_and_materialization_preserve_original_locator(tmp_path):
+    workspace = tmp_path / "workspace"
+    source_root = workspace / "design"
+    source_root.mkdir(parents=True)
+    original = _docx_bytes("Startup design", "The startup sequence waits for readiness.")
+    (source_root / "startup.docx").write_bytes(original)
+    kb = _kb({
+        "id": "design-docs", "adapter": "filesystem", "location": "design",
+    })
+
+    catalog = build_raw_catalog(kb, workspace, tmp_path / "catalog")
+    raw_view, manifest = _view(catalog, tmp_path)
+    search = search_raw_source(
+        catalog, "design-docs", "500 ms", max_results=10,
+    )
+
+    assert search["matches"][0]["path"] == "startup.docx"
+    assert search["matches"][0]["document"] is True
+    assert search["matches"][0]["locator"] == "table:1/row:1/cell:2"
+    loaded = _load_file(
+        catalog, raw_view, manifest, "design-docs", "startup.docx",
+    )
+    parsed_path = raw_view / loaded["materialized_path"]
+    parsed = json.loads(parsed_path.read_text(encoding="utf-8"))
+
+    assert loaded["content_type"] == "document"
+    assert loaded["sha256"] == __import__("hashlib").sha256(original).hexdigest()
+    assert parsed["source"]["sha256"] == loaded["sha256"]
+    assert parsed["blocks"][0]["locator"] == "paragraph:1"
+    assert not (raw_view / "sources/design-docs/startup.docx").exists()
+
+
+def test_git_document_search_and_materialization_use_the_pinned_blob(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    repo = _git_repo(workspace)
+    original = _docx_bytes("The original design requires startupToken.")
+    document_path = repo / "design.docx"
+    document_path.write_bytes(original)
+    _git(repo, "add", "design.docx")
+    _git(repo, "commit", "-qm", "original document")
+    original_commit = _git(repo, "rev-parse", "HEAD")
+
+    document_path.write_bytes(_docx_bytes("A later document has different content."))
+    _git(repo, "add", "design.docx")
+    _git(repo, "commit", "-qm", "replace document")
+
+    kb = _kb({
+        "id": "design-docs", "adapter": "git", "location": "code", "ref": original_commit,
+    })
+    catalog = build_raw_catalog(kb, workspace, tmp_path / "catalog")
+    raw_view, manifest = _view(catalog, tmp_path)
+    search = search_raw_source(
+        catalog, "design-docs", "startupToken", max_results=10,
+    )
+
+    assert search["matches"][0]["path"] == "design.docx"
+    assert search["matches"][0]["locator"] == "paragraph:1"
+    loaded = _load_file(catalog, raw_view, manifest, "design-docs", "design.docx")
+    parsed = json.loads((raw_view / loaded["materialized_path"]).read_text(encoding="utf-8"))
+
+    assert loaded["repository_revision"] == original_commit
+    assert parsed["source"]["sha256"] == loaded["sha256"]
+    assert "startupToken" in parsed["blocks"][0]["text"]
 
 
 def test_git_catalog_rejects_symlinks_without_publishing_partial_catalog(tmp_path):
