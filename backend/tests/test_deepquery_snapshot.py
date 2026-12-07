@@ -490,6 +490,30 @@ def test_git_document_search_and_materialization_use_the_pinned_blob(tmp_path):
     assert "startupToken" in parsed["blocks"][0]["text"]
 
 
+@pytest.mark.parametrize("adapter", ["filesystem", "git"])
+def test_unsupported_documents_are_skipped_in_search_and_rejected_on_read(tmp_path, adapter):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    source = _git_repo(workspace) if adapter == "git" else workspace / "code"
+    source.mkdir(exist_ok=True)
+    (source / "design").mkdir()
+    for filename in ("legacy.DOC", "design/manual.PDF", "design/notes.md"):
+        (source / filename).write_text("startupToken", encoding="utf-8")
+    if adapter == "git":
+        _git(source, "add", ".")
+        _git(source, "commit", "-qm", "mixed document formats")
+    kb = _kb({"id": "design-docs", "adapter": adapter, "location": "code"})
+    catalog = build_raw_catalog(kb, workspace, tmp_path / "catalog")
+    raw_view, _ = _view(catalog, tmp_path)
+
+    for prefix in ("", "design"):
+        search = search_raw_source(catalog, "design-docs", "startupToken", path_prefix=prefix)
+        assert [match["path"] for match in search["matches"]] == ["design/notes.md"]
+    for filename in ("legacy.DOC", "design/manual.PDF"):
+        with pytest.raises(RawSnapshotError, match="暂不支持读取"):
+            materialize_raw_file(catalog, "design-docs", filename, raw_view)
+
+
 def test_git_catalog_rejects_symlinks_without_publishing_partial_catalog(tmp_path):
     workspace = tmp_path / "workspace"
     workspace.mkdir()

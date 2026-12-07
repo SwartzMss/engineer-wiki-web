@@ -15,6 +15,7 @@ from .models import KnowledgeBase
 from .document_parser import (
     DocumentParserError,
     PARSER_VERSION,
+    SUPPORTED_EXTENSIONS,
     parse_document_bytes,
     search_document,
 )
@@ -23,7 +24,7 @@ from .paths import PathPolicyError, is_mount_point, reject_symlink_components, r
 # Catalog metadata is cheap compared with copying a repository. This guard protects
 # pathological directory trees without imposing a repository byte-size limit.
 MAX_CATALOG_FILES = 1_000_000
-DOCUMENT_EXTENSIONS = {".doc", ".docx", ".pdf"}
+UNSUPPORTED_DOCUMENT_EXTENSIONS = frozenset({".doc", ".pdf"})
 MAX_SUBMODULE_DEPTH = 8
 MAX_SUBMODULES_PER_SOURCE = 128
 MAX_MATERIALIZED_FILE_BYTES = 64 * 1024 * 1024
@@ -715,7 +716,7 @@ def _validate_git_repository(
 
 
 def _is_document_path(relative_path: str) -> bool:
-    return Path(relative_path).suffix.lower() in DOCUMENT_EXTENSIONS
+    return Path(relative_path).suffix.lower() in SUPPORTED_EXTENSIONS
 
 
 def _document_view_path(source_id: str, relative_path: str) -> str:
@@ -828,6 +829,8 @@ def materialize_raw_file(
     entry = source.files.get(relative_path)
     if entry is None:
         raise RawSnapshotError(f"文件不在固定 Raw Catalog 中：{source_id}/{relative_path}")
+    if Path(relative_path).suffix.lower() in UNSUPPORTED_DOCUMENT_EXTENSIONS:
+        raise RawSnapshotError(f"暂不支持读取 .doc 或 .pdf 文档：{relative_path}")
     if entry.size > MAX_MATERIALIZED_FILE_BYTES:
         raise RawSnapshotError(
             f"文件超过单文件按需读取上限 {MAX_MATERIALIZED_FILE_BYTES // (1024 * 1024)} MiB：{relative_path}"
@@ -1068,6 +1071,10 @@ def search_raw_source(
             ]
             if local_prefix:
                 command.append(local_prefix)
+            command.extend(
+                f":(exclude,icase,glob)**/*{extension}"
+                for extension in sorted(UNSUPPORTED_DOCUMENT_EXTENSIONS | SUPPORTED_EXTENSIONS)
+            )
             try:
                 result = subprocess.run(
                     command, check=False, capture_output=True,
@@ -1179,6 +1186,8 @@ def search_raw_source(
         for relative, entry in sorted(source.files.items()):
             _checkpoint(checkpoint)
             if prefix and not (relative == prefix or relative.startswith(prefix + "/")):
+                continue
+            if Path(relative).suffix.lower() in UNSUPPORTED_DOCUMENT_EXTENSIONS:
                 continue
             if scanned_files >= MAX_SEARCH_FILES_PER_REQUEST:
                 truncated = True
