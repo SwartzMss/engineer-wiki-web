@@ -712,7 +712,7 @@ button, input, select, textarea { color: var(--label-primary); }
 
 .wiki-workspace {
   display: grid;
-  grid-template-columns: 248px minmax(0, 1fr);
+  grid-template-columns: 208px minmax(0, 1fr);
   grid-template-rows: 68px minmax(0, 1fr);
   inline-size: 100%;
   block-size: 100dvh;
@@ -794,7 +794,7 @@ button, input, select, textarea { color: var(--label-primary); }
   gap: 24px;
   block-size: calc(100dvh - 68px);
   min-block-size: 0;
-  padding: 24px 14px 18px;
+  padding: 20px 10px 16px;
   border-inline-end: 1px solid var(--line);
   background: var(--sidebar-bg);
 }
@@ -805,16 +805,16 @@ button, input, select, textarea { color: var(--label-primary); }
   flex-direction: row;
   align-items: center;
   justify-content: flex-start;
-  gap: 12px;
+  gap: 9px;
   inline-size: 100%;
-  min-block-size: 46px;
-  padding: 0 13px;
+  min-block-size: 42px;
+  padding: 0 11px;
   border: 1px solid transparent;
   border-radius: 12px;
   background: transparent;
   color: var(--label-secondary);
   text-align: start;
-  font-size: .92rem;
+  font-size: .9rem;
   font-weight: 530;
   transition: background-color .16s ease, color .16s ease, transform .16s ease;
 }
@@ -1283,7 +1283,7 @@ button, input, select, textarea { color: var(--label-primary); }
 }
 
 @media (max-width: 1080px) {
-  .wiki-workspace { grid-template-columns: 218px minmax(0, 1fr); }
+  .wiki-workspace { grid-template-columns: 192px minmax(0, 1fr); }
   .workspace-brand { flex-basis: 186px; }
   .workspace-content { padding-inline: 24px; }
   .chat-shell { grid-template-columns: minmax(210px, 240px) minmax(0, 1fr); }
@@ -1457,8 +1457,8 @@ button, input, select, textarea { color: var(--label-primary); }
   flex: 1;
   block-size: auto;
   min-block-size: 0;
-  grid-template-columns: clamp(180px, 19vw, 250px) minmax(0, 1fr);
-  gap: 14px;
+  grid-template-columns: clamp(176px, 16vw, 224px) minmax(0, 1fr);
+  gap: 12px;
 }
 .conversation-page :is(.chat-history, .reader-query-panel) {
   min-block-size: 0;
@@ -1466,9 +1466,11 @@ button, input, select, textarea { color: var(--label-primary); }
   border-radius: 16px;
   background: var(--surface);
 }
-.conversation-page .chat-history { padding: 12px; gap: 10px; overflow: hidden; }
-.conversation-page .chat-history-header { padding: 0; }
+.conversation-page .chat-history { padding: 10px; gap: 8px; overflow: hidden; }
+.conversation-page .chat-history-header { gap: 8px; padding: 0; }
 .conversation-page .chat-history-body { max-block-size: none; min-block-size: 0; }
+.conversation-page .chat-history-list { gap: 4px; }
+.conversation-page .chat-history-list button { min-block-size: 48px; padding: 7px 8px; }
 .conversation-page .chat-history-list button > svg { grid-row: 1 / span 2; }
 .conversation-page .chat-history-list time { justify-self: start; white-space: nowrap; }
 .conversation-page .reader-query-panel {
