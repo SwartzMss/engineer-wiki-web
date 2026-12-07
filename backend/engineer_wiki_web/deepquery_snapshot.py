@@ -75,7 +75,7 @@ def _safe_parts(name: str) -> tuple[str, ...]:
         raise RawSnapshotError("Raw Source 包含路径穿越")
     for part in parts:
         if (part.endswith((" ", ".")) or any(ch in _INVALID_COMPONENT_CHARS for ch in part)
-                or any(ord(ch) < 32 or ord(ch) == 127 for ch in part)
+                or any(ord(ch) < 32 or ord(ch) == 127 or 0xD800 <= ord(ch) <= 0xDFFF for ch in part)
                 or PureWindowsPath(part).is_reserved()):
             raise RawSnapshotError("Raw Source 包含不可移植的路径名称")
     return parts
@@ -248,7 +248,7 @@ def _build_filesystem_catalog(source_path: Path, source_id: str,
         _checkpoint(checkpoint)
         _safe_parts(relative)
         key = relative.casefold()
-        if key in seen and source_path.is_file():
+        if key in seen and source_is_file:
             raise RawSnapshotError("Filesystem Raw Source 文件路径冲突")
         seen.add(key)
         if len(files) >= MAX_CATALOG_FILES:
