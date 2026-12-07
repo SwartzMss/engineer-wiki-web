@@ -104,9 +104,9 @@ Evidence Contract 证明 Locator 指向本轮固定快照中的确切文件及�
 
 DeepQuery 追问不是恢复同一个 ACP Session，而是创建一个新的 DeepQuery Run，并通过 \x60parent_run_id\x60 绑定上一轮已完成结果：
 - 只允许追问同一 Knowledge Base、同一 Wiki Snapshot 下已完成的 DeepQuery Run；跨知识库、未完成结果、快照变化和超过 8 轮的链路均拒绝。
-- Run Store 将 \x60parent_run_id\x60 保存在请求中，形成不可变的调查链。Worker 从服务端 Run Store 读取父轮问题、结论、Raw Snapshot 元信息及 Evidence ID，不接受客户端自行提交历史上下文。
+- Run Store 将 \x60parent_run_id\x60 保存在请求中，形成不可变的调查链。Worker 从服务端 Run Store 读取父轮问题、结论、Raw Catalog Snapshot 元信息及 Evidence ID，不接受客户端自行提交历史上下文。
 - 每轮使用独立 ACP Session 和全新隔离工作目录；Wiki Snapshot 保持不变，Raw Source 在本轮重新固定 Revision。因此若 Raw Source 已变化，新轮次会明确使用新的 Revision。
-- 父轮结论与 Evidence 作为历史上下文传入 Skill。历史 Evidence 只保留溯源关系，不能冒充本轮证据；模型必须从本轮 Raw Manifest 重新选择 Locator，服务端重新验证后才可进入本轮 citations。
+- 父轮结论与 Evidence 作为历史上下文传入 Skill。历史 Evidence 只保留溯源关系，不能冒充本轮证据；模型必须从本轮 Raw Catalog 重新定位并请求文件；只有本轮实际物化且经服务端重新验证的 Locator 才可进入本轮 citations。
 - 前端保留当前页面内的历史轮次和结论摘要；每轮仍有独立 Run、事件和证据记录。刷新后可通过 Run Store 中的 \x60parent_run_id\x60 恢复链路关系。
 
 独立调查请求必须先获取当前 Wiki 快照 ID，再提交 DeepQuery Run；追问请求在 \x60input\x60 中额外传入父轮 \x60parent_run_id\x60：
