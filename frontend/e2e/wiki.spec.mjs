@@ -410,7 +410,7 @@ test('DeepQuery runs as a separate investigation and displays verified Raw evide
   await expect(page.locator('.deepquery-evidence-item')).toContainText('src/startup.c');
   await expect(page.locator('.deepquery-evidence-item')).toContainText('行 12–18');
   await expect(page.locator('.deepquery-evidence-item')).toContainText('d'.repeat(40));
-  await page.getByRole('button', { name: '查看源码上下文' }).click();
+  await page.getByRole('button', { name: '查看证据上下文' }).click();
   await expect(page.locator('.deepquery-source-preview')).toContainText('Revision 固定');
   await expect(page.locator('.deepquery-source-preview')).toContainText('int main(void) {');
   await expect(page.locator('.deepquery-source-line.is-cited')).toHaveCount(7);
