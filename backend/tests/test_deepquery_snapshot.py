@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -39,6 +40,16 @@ def _git(repo: Path, *args: str) -> str:
         text=True,
     )
     return result.stdout.strip()
+
+
+
+def _new_git_repo(path: Path) -> Path:
+    path.mkdir(parents=True)
+    _git(path, "init", "-q")
+    _git(path, "config", "user.name", "Snapshot Test")
+    _git(path, "config", "user.email", "snapshot@example.invalid")
+    _git(path, "branch", "-M", "main")
+    return path
 
 
 def _git_repo(root: Path) -> Path:
@@ -253,6 +264,148 @@ def test_filesystem_search_returns_matches_from_the_pinned_inventory(tmp_path):
     assert result["matches"][0]["line"] == 3
     assert "startupSequence" in result["matches"][0]["snippet"]
     assert result["scanned_files"] == 1
+
+
+
+def test_git_submodule_is_indexed_searched_and_materialized_from_gitlink_commit(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    child_origin = _new_git_repo(workspace / "child-origin")
+    child_file = child_origin / "src" / "child.c"
+    child_file.parent.mkdir()
+    child_file.write_text("int childToken(void) { return 1; }\n", encoding="utf-8")
+    _git(child_origin, "add", "src/child.c")
+    _git(child_origin, "commit", "-qm", "child first")
+    child_commit = _git(child_origin, "rev-parse", "HEAD")
+
+    parent = _git_repo(workspace)
+    _git(parent, "-c", "protocol.file.allow=always", "submodule", "add",
+         str(child_origin), "modules/child")
+    _git(parent, "commit", "-qm", "add child submodule")
+    parent_commit = _git(parent, "rev-parse", "HEAD")
+
+    checked_out_child = parent / "modules" / "child"
+    _git(checked_out_child, "config", "user.name", "Snapshot Test")
+    _git(checked_out_child, "config", "user.email", "snapshot@example.invalid")
+    (checked_out_child / "src" / "child.c").write_text(
+        "int changedToken(void) { return 2; }\n", encoding="utf-8",
+    )
+    _git(checked_out_child, "add", "src/child.c")
+    _git(checked_out_child, "commit", "-qm", "child second")
+
+    kb = _kb({
+        "id": "product-code", "adapter": "git", "location": "code", "ref": "main",
+    })
+    catalog = build_raw_catalog(kb, workspace, tmp_path / "catalog")
+    raw_view, manifest = _view(catalog, tmp_path)
+
+    source = catalog.sources["product-code"]
+    assert source.revision == parent_commit
+    assert source.git_repositories["modules/child"].revision == child_commit
+    assert source.files["modules/child/src/child.c"].repository_prefix == "modules/child"
+    assert source.file_count == 2  # .gitmodules plus the submodule source file
+    assert not (raw_view / "sources/product-code/modules/child/src/child.c").exists()
+    assert manifest["sources"][0]["repositories"] == [
+        {"path": "", "revision": parent_commit, "object_format": "sha1"},
+        {"path": "modules/child", "revision": child_commit, "object_format": "sha1"},
+    ]
+
+    root_index = json.loads(
+        (raw_view / manifest["sources"][0]["catalog_path"]).read_text(encoding="utf-8")
+    )
+    assert any(item["name"] == "modules" and item["kind"] == "directory"
+               for item in root_index["entries"])
+
+    search = search_raw_source(
+        catalog, "product-code", "childToken", "modules/child/src", max_results=10,
+    )
+    assert search["matches"][0]["path"] == "modules/child/src/child.c"
+    assert search["matches"][0]["repository_revision"] == child_commit
+    assert "childToken" in search["matches"][0]["snippet"]
+
+    loaded = _load_file(
+        catalog, raw_view, manifest, "product-code", "modules/child/src/child.c",
+    )
+    assert (raw_view / "sources/product-code/modules/child/src/child.c").read_text() == (
+        "int childToken(void) { return 1; }\n"
+    )
+    assert loaded["repository_path"] == "modules/child"
+    assert loaded["repository_revision"] == child_commit
+    assert manifest["sources"][0]["revision"] == parent_commit
+
+
+def test_git_nested_submodules_are_recursively_indexed(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    nested_origin = _new_git_repo(workspace / "nested-origin")
+    nested_file = nested_origin / "deep.c"
+    nested_file.write_text("int nestedToken(void) { return 7; }\n", encoding="utf-8")
+    _git(nested_origin, "add", "deep.c")
+    _git(nested_origin, "commit", "-qm", "nested first")
+    nested_commit = _git(nested_origin, "rev-parse", "HEAD")
+
+    child_origin = _new_git_repo(workspace / "child-origin")
+    _git(child_origin, "-c", "protocol.file.allow=always", "submodule", "add",
+         str(nested_origin), "nested")
+    _git(child_origin, "commit", "-qm", "add nested submodule")
+    child_commit = _git(child_origin, "rev-parse", "HEAD")
+
+    parent = _git_repo(workspace)
+    _git(parent, "-c", "protocol.file.allow=always", "submodule", "add",
+         str(child_origin), "modules/child")
+    _git(parent / "modules" / "child", "-c", "protocol.file.allow=always",
+         "submodule", "update", "--init", "--recursive")
+    _git(parent, "commit", "-qm", "add child submodule")
+    kb = _kb({
+        "id": "product-code", "adapter": "git", "location": "code", "ref": "main",
+    })
+
+    catalog = build_raw_catalog(kb, workspace, tmp_path / "catalog")
+    raw_view, manifest = _view(catalog, tmp_path)
+    source = catalog.sources["product-code"]
+
+    assert source.git_repositories["modules/child"].revision == child_commit
+    assert source.git_repositories["modules/child/nested"].revision == nested_commit
+    assert "modules/child/nested/deep.c" in source.files
+    assert manifest["sources"][0]["repositories"] == [
+        {"path": "", "revision": source.revision, "object_format": "sha1"},
+        {"path": "modules/child", "revision": child_commit, "object_format": "sha1"},
+        {"path": "modules/child/nested", "revision": nested_commit, "object_format": "sha1"},
+    ]
+
+    search = search_raw_source(
+        catalog, "product-code", "nestedToken", "modules/child/nested", max_results=10,
+    )
+    assert search["matches"][0]["path"] == "modules/child/nested/deep.c"
+    assert search["matches"][0]["repository_revision"] == nested_commit
+
+    loaded = _load_file(
+        catalog, raw_view, manifest, "product-code", "modules/child/nested/deep.c",
+    )
+    assert (raw_view / "sources/product-code/modules/child/nested/deep.c").read_text() == (
+        "int nestedToken(void) { return 7; }\n"
+    )
+    assert loaded["repository_revision"] == nested_commit
+
+
+def test_git_catalog_fails_clearly_for_uninitialized_submodule(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    child_origin = _new_git_repo(workspace / "child-origin")
+    (child_origin / "child.txt").write_text("child", encoding="utf-8")
+    _git(child_origin, "add", "child.txt")
+    _git(child_origin, "commit", "-qm", "child")
+    parent = _git_repo(workspace)
+    _git(parent, "-c", "protocol.file.allow=always", "submodule", "add",
+         str(child_origin), "modules/child")
+    _git(parent, "commit", "-qm", "add child submodule")
+    shutil.rmtree(parent / "modules" / "child")
+    (parent / "modules" / "child").mkdir(parents=True)
+
+    kb = _kb({"id": "product-code", "adapter": "git", "location": "code", "ref": "main"})
+    with pytest.raises(RawSnapshotError, match="子模块未初始化"):
+        build_raw_catalog(kb, workspace, tmp_path / "catalog")
+
 
 def test_git_catalog_rejects_symlinks_without_publishing_partial_catalog(tmp_path):
     workspace = tmp_path / "workspace"
