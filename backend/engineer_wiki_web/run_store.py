@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import sqlite3
 import threading
 import uuid
@@ -14,6 +15,10 @@ from typing import Iterator, Literal
 
 from .run_models import RunCreateRequest
 from .paths import is_mount_point
+
+_LEGACY_OWNER = "legacy"
+_BROWSER_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")
+_BROWSER_TTL = timedelta(days=180)
 
 _RUN_OUTCOMES = {"PASS", "PARTIAL", "BLOCKED", "FAIL"}
 _WORKER_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
@@ -128,16 +133,15 @@ class RunStore:
             connection.close()
 
     def _initialize(self) -> None:
-        # Schema v5 keeps conversation/run/event records, not obsolete workflow
-        # and worktree columns. Stop the previous Worker before upgrading.
+        # Stop API and Workers before upgrading. v6 isolates browser owners.
         with self._connection() as connection:
             connection.execute("PRAGMA foreign_keys=OFF")
             connection.execute("BEGIN IMMEDIATE")
             try:
                 version = int(connection.execute("PRAGMA user_version").fetchone()[0])
-                if version not in {0, 3, 4, 5}:
+                if version not in {0, 3, 4, 5, 6}:
                     raise RunStoreError(f"Run Store schema {version} 不支持直接升级；请先备份并使用 v3 版本升级")
-                if version not in {4, 5}:
+                if version not in {4, 5, 6}:
                     table = "runs_v4" if version == 3 else "runs"
                     connection.execute(f"""CREATE TABLE {table} (
                         run_id TEXT PRIMARY KEY, knowledge_base_id TEXT NOT NULL,
@@ -205,8 +209,10 @@ class RunStore:
                 connection.execute("""CREATE TABLE IF NOT EXISTS deepquery_workers (
                     worker_id TEXT PRIMARY KEY, expires_at TEXT NOT NULL
                 )""")
-                connection.execute("PRAGMA user_version=5")
-                required = {"runs", "run_events", "query_workers", "deepquery_workers", "chat_sessions", "chat_turns"}
+                if version < 6:
+                    self._upgrade_browser_owners(connection)
+                    connection.execute("PRAGMA user_version=6")
+                required = {"runs", "run_events", "query_workers", "deepquery_workers", "chat_sessions", "chat_turns", "browser_identities"}
                 tables = {row["name"] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
                 if not required.issubset(tables):
                     raise RunStoreError("Chat 数据库结构不完整")
@@ -216,6 +222,97 @@ class RunStore:
                 raise
             finally:
                 connection.execute("PRAGMA foreign_keys=ON")
+
+    def _upgrade_browser_owners(self, connection: sqlite3.Connection) -> None:
+        connection.execute("""CREATE TABLE browser_identities (
+            owner_id TEXT PRIMARY KEY, token_hash TEXT UNIQUE,
+            created_at TEXT NOT NULL, last_seen_at TEXT NOT NULL,
+            expires_at TEXT NOT NULL, revoked_at TEXT
+        )""")
+        now = _timestamp()
+        # Legacy data has no provable browser owner. Keep it offline; never
+        # assign it to the first browser or generate a credential for it.
+        connection.execute("""INSERT INTO browser_identities
+            (owner_id,token_hash,created_at,last_seen_at,expires_at,revoked_at)
+            VALUES (?,NULL,?,?,?,?)""", (_LEGACY_OWNER, now, now, now, now))
+        connection.execute("""ALTER TABLE chat_sessions ADD COLUMN
+            owner_id TEXT NOT NULL DEFAULT 'legacy' REFERENCES browser_identities(owner_id)""")
+        connection.execute("""CREATE TABLE runs_v6 (
+            run_id TEXT PRIMARY KEY, knowledge_base_id TEXT NOT NULL,
+            operation TEXT NOT NULL, idempotency_key TEXT NOT NULL,
+            request_digest TEXT NOT NULL, request_json TEXT NOT NULL,
+            config_snapshot_json TEXT NOT NULL,
+            execution_status TEXT NOT NULL CHECK (execution_status IN (
+                'queued','starting','running','cancel_requested','completed','failed','cancelled','interrupted')),
+            stage TEXT NOT NULL,
+            outcome TEXT CHECK (outcome IS NULL OR outcome IN ('PASS','PARTIAL','BLOCKED','FAIL')),
+            cancel_requested_at TEXT, lease_owner TEXT, lease_expires_at TEXT,
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+            started_at TEXT, completed_at TEXT, query_result_json TEXT,
+            owner_id TEXT NOT NULL REFERENCES browser_identities(owner_id),
+            UNIQUE(owner_id,knowledge_base_id,idempotency_key)
+        )""")
+        columns = ("run_id,knowledge_base_id,operation,idempotency_key,request_digest,"
+                   "request_json,config_snapshot_json,execution_status,stage,outcome,"
+                   "cancel_requested_at,lease_owner,lease_expires_at,created_at,updated_at,"
+                   "started_at,completed_at,query_result_json")
+        connection.execute(f"INSERT INTO runs_v6 ({columns},owner_id) SELECT {columns},? FROM runs",
+                           (_LEGACY_OWNER,))
+        connection.execute("DROP TABLE runs")
+        connection.execute("ALTER TABLE runs_v6 RENAME TO runs")
+        connection.execute("CREATE INDEX idx_runs_status_created ON runs(execution_status,created_at)")
+        connection.execute("CREATE INDEX idx_runs_owner_kb ON runs(owner_id,knowledge_base_id,operation,created_at)")
+        connection.execute("CREATE INDEX idx_chat_owner_kb ON chat_sessions(owner_id,knowledge_base_id,created_at)")
+        # Do not resume unowned in-flight work after an offline migration.
+        rows = connection.execute("""SELECT run_id FROM runs WHERE execution_status IN
+            ('queued','starting','running','cancel_requested')""").fetchall()
+        for row in rows:
+            connection.execute("""UPDATE runs SET execution_status='interrupted',stage='interrupted',
+                outcome='BLOCKED',updated_at=?,completed_at=?,lease_owner=NULL,lease_expires_at=NULL
+                WHERE run_id=?""", (now, now, row["run_id"]))
+            self._append_event(connection, run_id=row["run_id"], event_type="run.interrupted",
+                               stage="interrupted", message="匿名身份升级后不恢复未归属的旧执行。",
+                               level="warning", created_at=now)
+        connection.execute("DELETE FROM query_workers")
+        connection.execute("DELETE FROM deepquery_workers")
+        if connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
+            raise RunStoreError("匿名身份迁移外键校验失败")
+
+    @staticmethod
+    def _browser_digest(token: str | None) -> str | None:
+        if not token or not _BROWSER_TOKEN_RE.fullmatch(token):
+            return None
+        return hashlib.sha256(token.encode("ascii")).hexdigest()
+
+    def browser_owner(self, token: str | None) -> str | None:
+        digest = self._browser_digest(token)
+        if digest is None:
+            return None
+        with self._connection() as connection:
+            row = connection.execute("""SELECT owner_id FROM browser_identities
+                WHERE token_hash=? AND revoked_at IS NULL AND expires_at>?""",
+                (digest, _timestamp())).fetchone()
+            return row["owner_id"] if row is not None else None
+
+    def open_browser_identity(self, token: str | None) -> str:
+        now = _now()
+        timestamp = _timestamp(now)
+        expiry = _timestamp(now + _BROWSER_TTL)
+        digest = self._browser_digest(token)
+        with self._transaction() as connection:
+            if digest is not None:
+                updated = connection.execute("""UPDATE browser_identities
+                    SET last_seen_at=?,expires_at=?
+                    WHERE token_hash=? AND revoked_at IS NULL AND expires_at>?""",
+                    (timestamp, expiry, digest, timestamp))
+                if updated.rowcount == 1:
+                    return token
+            fresh = secrets.token_urlsafe(32)
+            connection.execute("""INSERT INTO browser_identities
+                (owner_id,token_hash,created_at,last_seen_at,expires_at)
+                VALUES (?,?,?,?,?)""",
+                ("browser_" + uuid.uuid4().hex, self._browser_digest(fresh), timestamp, timestamp, expiry))
+            return fresh
 
     @contextmanager
     def _transaction(self) -> Iterator[sqlite3.Connection]:
@@ -266,9 +363,9 @@ class RunStore:
         )
 
     @staticmethod
-    def _get_row(connection: sqlite3.Connection, run_id: str) -> sqlite3.Row:
+    def _get_row(connection: sqlite3.Connection, run_id: str, owner_id: str | None = None) -> sqlite3.Row:
         row = connection.execute("SELECT * FROM runs WHERE run_id = ?", (run_id,)).fetchone()
-        if row is None:
+        if row is None or (owner_id is not None and row["owner_id"] != owner_id):
             raise RunNotFound("Run 不存在")
         return row
 
@@ -290,7 +387,7 @@ class RunStore:
             "completed_at": row["completed_at"],
         }
 
-    def find_idempotent_run(self, request: RunCreateRequest) -> dict | None:
+    def find_idempotent_run(self, request: RunCreateRequest, *, owner_id: str = _LEGACY_OWNER) -> dict | None:
         request_payload = {
             "contract_version": request.contract_version,
             "knowledge_base_id": request.knowledge_base_id,
@@ -308,9 +405,9 @@ class RunStore:
             existing = connection.execute(
                 """
                 SELECT * FROM runs
-                WHERE knowledge_base_id = ? AND idempotency_key = ?
+                WHERE owner_id = ? AND knowledge_base_id = ? AND idempotency_key = ?
                 """,
-                (request.knowledge_base_id, request.idempotency_key),
+                (owner_id, request.knowledge_base_id, request.idempotency_key),
             ).fetchone()
         if existing is None:
             return None
@@ -322,6 +419,7 @@ class RunStore:
         self,
         request: RunCreateRequest,
         config_snapshot: dict,
+        *, owner_id: str = _LEGACY_OWNER,
     ) -> tuple[dict, bool]:
         request_payload = {
             "contract_version": request.contract_version,
@@ -348,9 +446,9 @@ class RunStore:
             existing = connection.execute(
                 """
                 SELECT * FROM runs
-                WHERE knowledge_base_id = ? AND idempotency_key = ?
+                WHERE owner_id = ? AND knowledge_base_id = ? AND idempotency_key = ?
                 """,
-                (request.knowledge_base_id, request.idempotency_key),
+                (owner_id, request.knowledge_base_id, request.idempotency_key),
             ).fetchone()
             if existing is not None:
                 if existing["request_digest"] != request_digest:
@@ -360,7 +458,7 @@ class RunStore:
                 return self._public_run(existing), False
 
             chat_id = request.input.chat_id
-            chat = self._chat_row(connection, chat_id)
+            chat = self._chat_row(connection, chat_id, owner_id)
             if chat["knowledge_base_id"] != request.knowledge_base_id:
                 raise RunStateConflict("会话不属于当前知识库", "CHAT_KB_MISMATCH")
             if chat["snapshot_id"] != request.input.snapshot_id:
@@ -377,14 +475,15 @@ class RunStore:
             connection.execute(
                 """
                 INSERT INTO runs (
-                    run_id, knowledge_base_id, operation, idempotency_key,
+                    run_id, owner_id, knowledge_base_id, operation, idempotency_key,
                     request_digest, request_json, config_snapshot_json,
                     execution_status, stage,
                     created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', 'awaiting_runner', ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', 'awaiting_runner', ?, ?)
                 """,
                 (
                     run_id,
+                    owner_id,
                     request.knowledge_base_id,
                     request.operation,
                     request.idempotency_key,
@@ -409,9 +508,9 @@ class RunStore:
 
     def _validate_deepquery_parent(
         self, connection: sqlite3.Connection, parent_run_id: str,
-        knowledge_base_id: str, snapshot_id: str,
+        knowledge_base_id: str, snapshot_id: str, owner_id: str | None = None,
     ) -> dict:
-        row = self._get_row(connection, parent_run_id)
+        row = self._get_row(connection, parent_run_id, owner_id)
         if row["operation"] != "deepquery" or row["knowledge_base_id"] != knowledge_base_id:
             raise RunStateConflict("追问必须引用同一知识库的 DeepQuery 调查", "DEEPQUERY_PARENT_INVALID")
         if row["execution_status"] != "completed" or not row["query_result_json"]:
@@ -425,7 +524,7 @@ class RunStore:
             depth += 1
             if depth >= 8:
                 raise RunStateConflict("单条 DeepQuery 调查链最多 8 轮，请新建调查", "DEEPQUERY_TURN_LIMIT")
-            ancestor = self._get_row(connection, current)
+            ancestor = self._get_row(connection, current, row["owner_id"])
             if ancestor["operation"] != "deepquery" or ancestor["knowledge_base_id"] != knowledge_base_id:
                 raise RunStateConflict("DeepQuery 调查链包含无效的上轮记录", "DEEPQUERY_PARENT_INVALID")
             current = json.loads(ancestor["request_json"]).get("input", {}).get("parent_run_id")
@@ -445,7 +544,7 @@ class RunStore:
             )
 
     def create_deepquery_run(
-        self, request, config_snapshot: dict
+        self, request, config_snapshot: dict, *, owner_id: str = _LEGACY_OWNER
     ) -> tuple[dict, bool]:
         payload = {
             "contract_version": request.contract_version,
@@ -461,11 +560,11 @@ class RunStore:
             if request.input.parent_run_id:
                 self._validate_deepquery_parent(
                     connection, request.input.parent_run_id,
-                    request.knowledge_base_id, request.input.snapshot_id,
+                    request.knowledge_base_id, request.input.snapshot_id, owner_id,
                 )
             existing = connection.execute(
-                "SELECT * FROM runs WHERE knowledge_base_id=? AND idempotency_key=?",
-                (request.knowledge_base_id, request.idempotency_key),
+                "SELECT * FROM runs WHERE owner_id=? AND knowledge_base_id=? AND idempotency_key=?",
+                (owner_id, request.knowledge_base_id, request.idempotency_key),
             ).fetchone()
             if existing is not None:
                 if existing["request_digest"] != request_digest:
@@ -474,10 +573,10 @@ class RunStore:
             run_id = f"run_{uuid.uuid4().hex}"
             connection.execute(
                 """INSERT INTO runs (
-                    run_id,knowledge_base_id,operation,idempotency_key,request_digest,
+                    run_id,owner_id,knowledge_base_id,operation,idempotency_key,request_digest,
                     request_json,config_snapshot_json,execution_status,stage,created_at,updated_at
-                ) VALUES (?,?,?,?,?,?,?,'queued','awaiting_runner',?,?)""",
-                (run_id, request.knowledge_base_id, request.operation, request.idempotency_key,
+                ) VALUES (?,?,?,?,?,?,?,?,'queued','awaiting_runner',?,?)""",
+                (run_id, owner_id, request.knowledge_base_id, request.operation, request.idempotency_key,
                  request_digest, request_json, config_json, now, now),
             )
             self._append_event(
@@ -510,18 +609,18 @@ class RunStore:
             )
             return self._public_run(self._get_row(connection, run_id))
 
-    def get_run(self, run_id: str) -> dict:
+    def get_run(self, run_id: str, *, owner_id: str | None = None) -> dict:
         with self._connection() as connection:
-            row = self._get_row(connection, run_id)
+            row = self._get_row(connection, run_id, owner_id)
             return self._public_run(row)
 
     @staticmethod
-    def _deepquery_session_rows(connection, knowledge_base_id: str):
+    def _deepquery_session_rows(connection, knowledge_base_id: str, owner_id: str):
         rows = connection.execute(
             """SELECT run_id, request_json, execution_status, outcome, created_at, updated_at
-               FROM runs WHERE knowledge_base_id=? AND operation='deepquery'
+               FROM runs WHERE owner_id=? AND knowledge_base_id=? AND operation='deepquery'
                ORDER BY created_at ASC, run_id ASC""",
-            (knowledge_base_id,),
+            (owner_id, knowledge_base_id),
         ).fetchall()
         indexed = {row["run_id"]: row for row in rows}
         roots = []
@@ -552,9 +651,9 @@ class RunStore:
             chain.append(latest["run_id"])
         return chain
 
-    def list_deepquery_sessions(self, knowledge_base_id: str) -> list[dict]:
+    def list_deepquery_sessions(self, knowledge_base_id: str, *, owner_id: str = _LEGACY_OWNER) -> list[dict]:
         with self._connection() as connection:
-            indexed, children, roots = self._deepquery_session_rows(connection, knowledge_base_id)
+            indexed, children, roots = self._deepquery_session_rows(connection, knowledge_base_id, owner_id)
             roots.sort(key=lambda row: (row["created_at"], row["run_id"]), reverse=True)
             sessions = []
             for root in roots[:100]:
@@ -575,9 +674,9 @@ class RunStore:
                 })
             return sessions
 
-    def get_deepquery_session(self, knowledge_base_id: str, session_id: str) -> dict:
+    def get_deepquery_session(self, knowledge_base_id: str, session_id: str, *, owner_id: str = _LEGACY_OWNER) -> dict:
         with self._connection() as connection:
-            indexed, children, _ = self._deepquery_session_rows(connection, knowledge_base_id)
+            indexed, children, _ = self._deepquery_session_rows(connection, knowledge_base_id, owner_id)
             root = indexed.get(session_id)
             if root is None or json.loads(root["request_json"]).get("input", {}).get("parent_run_id"):
                 raise RunNotFound("DeepQuery 会话不存在")
@@ -604,9 +703,9 @@ class RunStore:
                 "runs": [full_runs[run_id] for run_id in chain],
             }
 
-    def list_events(self, run_id: str, *, cursor: int = 0, limit: int = 100) -> dict:
+    def list_events(self, run_id: str, *, cursor: int = 0, limit: int = 100, owner_id: str | None = None) -> dict:
         with self._connection() as connection:
-            self._get_row(connection, run_id)
+            self._get_row(connection, run_id, owner_id)
             rows = connection.execute(
                 """
                 SELECT event_id, run_id, cursor, event_type, stage, level, message, created_at
@@ -628,10 +727,10 @@ class RunStore:
             "has_more": has_more,
         }
 
-    def request_cancel(self, run_id: str) -> dict:
+    def request_cancel(self, run_id: str, *, owner_id: str | None = None) -> dict:
         now = _timestamp()
         with self._transaction() as connection:
-            row = self._get_row(connection, run_id)
+            row = self._get_row(connection, run_id, owner_id)
             status = row["execution_status"]
             if status in {"cancelled", "cancel_requested"}:
                 return self._public_run(row)
@@ -989,9 +1088,9 @@ class RunStore:
 
 
     @staticmethod
-    def _chat_row(connection, chat_id):
+    def _chat_row(connection, chat_id, owner_id: str | None = None):
         row = connection.execute("SELECT * FROM chat_sessions WHERE chat_id=?", (chat_id,)).fetchone()
-        if row is None:
+        if row is None or (owner_id is not None and row["owner_id"] != owner_id):
             raise RunNotFound("Chat 会话不存在")
         return row
 
@@ -1001,27 +1100,28 @@ class RunStore:
             FROM chat_turns t JOIN runs r ON r.run_id=t.run_id
             WHERE t.chat_id=? ORDER BY t.turn DESC LIMIT 1""", (chat_id,)).fetchone()
 
-    def create_chat(self, knowledge_base_id: str, snapshot_id: str) -> dict:
+    def create_chat(self, knowledge_base_id: str, snapshot_id: str, *, owner_id: str = _LEGACY_OWNER) -> dict:
         chat_id = "chat_" + uuid.uuid4().hex
         with self._transaction() as connection:
-            connection.execute("INSERT INTO chat_sessions VALUES (?,?,?,?)",
-                               (chat_id, knowledge_base_id, snapshot_id, _timestamp()))
-        return self.get_chat(chat_id)
+            connection.execute("INSERT INTO chat_sessions (chat_id,knowledge_base_id,snapshot_id,created_at,owner_id) VALUES (?,?,?,?,?)",
+                               (chat_id, knowledge_base_id, snapshot_id, _timestamp(), owner_id))
+        return self.get_chat(chat_id, owner_id=owner_id)
 
-    def list_chats(self, knowledge_base_id: str) -> list[dict]:
+    def list_chats(self, knowledge_base_id: str, *, owner_id: str = _LEGACY_OWNER) -> list[dict]:
         with self._connection() as connection:
             rows = connection.execute("""SELECT c.*,
                 (SELECT json_extract(r.request_json, '$.input.question')
                  FROM chat_turns t JOIN runs r ON r.run_id=t.run_id
                  WHERE t.chat_id=c.chat_id ORDER BY t.turn LIMIT 1) AS title
-                FROM chat_sessions c WHERE knowledge_base_id=?
-                ORDER BY created_at DESC, chat_id DESC LIMIT 100""", (knowledge_base_id,)).fetchall()
-            return [dict(row) for row in rows]
+                FROM chat_sessions c WHERE owner_id=? AND knowledge_base_id=?
+                ORDER BY created_at DESC, chat_id DESC LIMIT 100""", (owner_id, knowledge_base_id)).fetchall()
+            return [{k: row[k] for k in row.keys() if k != 'owner_id'} for row in rows]
 
-    def get_chat(self, chat_id: str, *, after_turn: int = 0) -> dict:
+    def get_chat(self, chat_id: str, *, after_turn: int = 0, owner_id: str | None = None) -> dict:
         with self._connection() as connection:
             connection.execute("BEGIN")
-            chat = dict(self._chat_row(connection, chat_id))
+            chat = dict(self._chat_row(connection, chat_id, owner_id))
+            chat.pop("owner_id")
             last = connection.execute("""SELECT t.turn, t.acp_session_id, r.execution_status
                 FROM chat_turns t JOIN runs r ON r.run_id=t.run_id
                 WHERE t.chat_id=? ORDER BY t.turn DESC LIMIT 1""", (chat_id,)).fetchone()

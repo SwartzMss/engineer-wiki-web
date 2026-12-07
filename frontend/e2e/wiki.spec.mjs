@@ -26,6 +26,7 @@ async function fixture(page) {
     const method = route.request().method();
     const send = json => route.fulfill({ json });
     const base = '/api/v1/knowledge-bases/demo';
+    if (path === '/api/v1/session') return send({ status: 'ready' });
     if (path === '/api/v1/skills') return send({
       runtime: 'trae-acp', agent_load_state: 'unknown',
       skills: [
