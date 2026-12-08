@@ -239,6 +239,83 @@ def test_git_catalog_pins_commit_and_materializes_only_requested_blob(tmp_path):
     assert manifest["sources"][0]["revision"] == first_commit
 
 
+
+def test_git_catalog_records_local_ref_resolution_and_fixed_commit(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    repo = _git_repo(workspace)
+    source_file = repo / "module.txt"
+    source_file.write_text("first commit", encoding="utf-8")
+    _git(repo, "add", "module.txt")
+    _git(repo, "commit", "-qm", "first")
+    first_commit = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "tag", "-a", "v1", "-m", "version one", first_commit)
+    _git(repo, "tag", "release", first_commit)
+
+    source_file.write_text("second commit", encoding="utf-8")
+    _git(repo, "add", "module.txt")
+    _git(repo, "commit", "-qm", "second")
+    second_commit = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "branch", "release", second_commit)
+
+    kb = _kb(
+        {"id": "local-head", "adapter": "git", "location": "code"},
+        {"id": "local-branch", "adapter": "git", "location": "code", "ref": "release"},
+        {"id": "local-tag", "adapter": "git", "location": "code", "ref": "v1"},
+        {"id": "explicit-sha", "adapter": "git", "location": "code", "ref": first_commit},
+        {"id": "explicit-tag-ref", "adapter": "git", "location": "code", "ref": "refs/tags/v1"},
+    )
+    catalog = build_raw_catalog(kb, workspace, tmp_path / "catalog")
+    sources = {item["id"]: item for item in catalog.manifest["sources"]}
+
+    expected = {
+        "local-head": (None, second_commit, "local_head"),
+        # When a short name exists as both a branch and tag, branch wins deterministically.
+        "local-branch": ("release", second_commit, "local_branch"),
+        "local-tag": ("v1", first_commit, "local_tag"),
+        "explicit-sha": (first_commit, first_commit, "sha"),
+        "explicit-tag-ref": ("refs/tags/v1", first_commit, "local_tag"),
+    }
+    for source_id, (requested_ref, resolved_commit, resolution) in expected.items():
+        source = sources[source_id]
+        assert source["requested_ref"] == requested_ref
+        assert source["resolved_commit"] == resolved_commit
+        assert source["ref_resolution"] == resolution
+        assert source["revision"] == resolved_commit
+
+
+def test_git_catalog_rejects_unavailable_or_non_local_refs_without_fetch(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    repo = _git_repo(workspace)
+    (repo / "module.txt").write_text("content", encoding="utf-8")
+    _git(repo, "add", "module.txt")
+    _git(repo, "commit", "-qm", "first")
+
+    for ref in ("missing-branch", "origin/main", "refs/remotes/origin/main"):
+        kb = _kb({
+            "id": "product-code", "adapter": "git", "location": "code", "ref": ref,
+        })
+        with pytest.raises(RawSnapshotError, match="不会执行 fetch|仅支持"):
+            build_raw_catalog(kb, workspace, tmp_path / ("catalog-" + ref.replace("/", "-")))
+
+
+def test_git_catalog_rejects_full_sha_that_is_not_a_commit_object(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    repo = _git_repo(workspace)
+    (repo / "module.txt").write_text("content", encoding="utf-8")
+    _git(repo, "add", "module.txt")
+    _git(repo, "commit", "-qm", "first")
+    tree_sha = _git(repo, "rev-parse", "HEAD^{tree}")
+
+    kb = _kb({
+        "id": "product-code", "adapter": "git", "location": "code", "ref": tree_sha,
+    })
+    with pytest.raises(RawSnapshotError, match="不是 Commit 对象"):
+        build_raw_catalog(kb, workspace, tmp_path / "catalog")
+
+
 def test_git_catalog_indexes_repository_larger_than_old_archive_limit(tmp_path):
     workspace = tmp_path / "workspace"
     workspace.mkdir()

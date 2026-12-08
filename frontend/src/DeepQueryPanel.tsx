@@ -25,6 +25,7 @@ import type {
   DeepQueryCitation,
   DeepQueryEvent,
   DeepQueryEvidencePreview,
+  DeepQueryResult,
   DeepQueryRun,
   DeepQuerySession,
   DeepQuerySessionSummary,
@@ -60,6 +61,22 @@ function formatBytes(bytes: number): string {
   if (bytes < 1024) return bytes + ' B';
   if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
   return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+}
+
+function rawSourceRefLabel(source: DeepQueryResult['raw_sources'][number]): string {
+  if (source.adapter !== 'git') return 'Filesystem';
+  switch (source.ref_resolution) {
+    case 'local_head':
+      return source.requested_ref ? '本地 HEAD (' + source.requested_ref + ')' : '本地 HEAD（未指定 ref）';
+    case 'local_branch':
+      return '本地分支 ' + (source.requested_ref ?? '');
+    case 'local_tag':
+      return '本地标签 ' + (source.requested_ref ?? '');
+    case 'sha':
+      return '指定 Commit SHA';
+    default:
+      return source.requested_ref ? '本地 Git Ref ' + source.requested_ref : 'Git Revision';
+  }
 }
 
 function citationLocator(citation: DeepQueryCitation): string {
@@ -472,8 +489,10 @@ export default function DeepQueryPanel({
                   <dl>
                     <dt>Wiki</dt><dd><code>{itemResult.wiki_snapshot_id}</code></dd>
                     <dt>Raw</dt><dd>{itemResult.raw_sources.map(source =>
-                      source.source_id + ' · ' + source.revision + ' · 已读取 ' + source.loaded_file_count + '/' + source.file_count
-                        + ' 个文件 · 已读取 ' + formatBytes(source.loaded_bytes) + ' / 总计 ' + formatBytes(source.total_bytes),
+                      source.source_id + ' · ' + rawSourceRefLabel(source) + ' · '
+                        + (source.resolved_commit ?? source.revision) + ' · 已读取 '
+                        + source.loaded_file_count + '/' + source.file_count + ' 个文件 · 已读取 '
+                        + formatBytes(source.loaded_bytes) + ' / 总计 ' + formatBytes(source.total_bytes),
                     ).join('；')}</dd>
                   </dl>
                 </details>

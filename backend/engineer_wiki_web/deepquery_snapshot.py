@@ -81,6 +81,8 @@ class RawSourceCatalog:
     source_is_file: bool = False
     object_format: str | None = None
     git_repositories: dict[str, RawGitRepository] = field(default_factory=dict)
+    requested_ref: str | None = None
+    ref_resolution: str | None = None
 
 
 @dataclass
@@ -135,20 +137,91 @@ def _git_env() -> dict[str, str]:
     return env
 
 
-def _git_revision(source_path: Path, ref: str | None) -> str:
-    revision = ref or "HEAD"
+def _git_commit_for_ref(source_path: Path, ref: str) -> str | None:
     try:
         result = subprocess.run(
-            ["git", "-C", str(source_path), "rev-parse", "--verify", revision + "^{commit}"],
-            check=True, capture_output=True, text=True, timeout=GIT_TIMEOUT_SECONDS,
+            [
+                "git", "-C", str(source_path), "rev-parse",
+                "--verify", "--quiet", "--end-of-options", f"{ref}^{{commit}}",
+            ],
+            check=False, capture_output=True, text=True, timeout=GIT_TIMEOUT_SECONDS,
             env=_git_env(),
         )
     except (OSError, subprocess.SubprocessError) as error:
-        raise RawSnapshotError("无法解析 Git Raw Source Revision") from error
+        raise RawSnapshotError("解析 Git Raw Source ref 时 Git 命令执行失败") from error
+    if result.returncode != 0:
+        return None
     commit = result.stdout.strip().lower()
     if len(commit) not in {40, 64} or any(ch not in "0123456789abcdef" for ch in commit):
         raise RawSnapshotError("Git 返回了无效的完整 Commit SHA")
     return commit
+
+
+def _git_object_type(source_path: Path, object_id: str) -> str | None:
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(source_path), "cat-file", "-t", object_id],
+            check=False, capture_output=True, text=True, timeout=GIT_TIMEOUT_SECONDS,
+            env=_git_env(),
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        raise RawSnapshotError("检查 Git Raw Source Commit 对象时 Git 命令执行失败") from error
+    if result.returncode != 0:
+        return None
+    return result.stdout.strip()
+
+
+def _resolve_git_ref(source_path: Path, requested_ref: str | None) -> tuple[str, str]:
+    """Resolve only an immutable SHA or an exact local branch/tag; never fetch."""
+    if requested_ref is None or requested_ref == "HEAD":
+        commit = _git_commit_for_ref(source_path, "HEAD")
+        if commit is None:
+            raise RawSnapshotError("Git Raw Source 的本地 HEAD 不存在或尚未包含 Commit")
+        return commit, "local_head"
+
+    if len(requested_ref) in {40, 64} and all(
+        character in "0123456789abcdefABCDEF" for character in requested_ref
+    ):
+        object_id = requested_ref.lower()
+        object_type = _git_object_type(source_path, object_id)
+        if object_type is None:
+            raise RawSnapshotError(
+                f"指定的 Commit SHA 不在本地 Git 对象库中：{requested_ref}；平台不会执行 fetch"
+            )
+        if object_type != "commit":
+            raise RawSnapshotError(
+                f"指定的完整 SHA 不是 Commit 对象：{requested_ref}（对象类型：{object_type}）"
+            )
+        return object_id, "sha"
+
+    if requested_ref.startswith("refs/heads/"):
+        candidates = [("local_branch", requested_ref)]
+    elif requested_ref.startswith("refs/tags/"):
+        candidates = [("local_tag", requested_ref)]
+    elif requested_ref.startswith("refs/"):
+        raise RawSnapshotError(
+            "Git Raw Source ref 仅支持 refs/heads/*、refs/tags/*、本地分支名、标签名或完整 Commit SHA"
+        )
+    else:
+        # Prefer branches over tags on a short-name collision; never use ambiguous DWIM lookup.
+        candidates = [
+            ("local_branch", f"refs/heads/{requested_ref}"),
+            ("local_tag", f"refs/tags/{requested_ref}"),
+        ]
+
+    for resolution, full_ref in candidates:
+        commit = _git_commit_for_ref(source_path, full_ref)
+        if commit is not None:
+            return commit, resolution
+
+    raise RawSnapshotError(
+        f"Git Raw Source ref 未在本地找到可解析为 Commit 的分支或标签：{requested_ref}；"
+        "平台不会执行 fetch，也不会读取远端最新状态"
+    )
+
+
+def _git_revision(source_path: Path, ref: str | None) -> str:
+    return _resolve_git_ref(source_path, ref)[0]
 
 
 def _safe_signature(info: os.stat_result) -> tuple[int, int, int, int]:
@@ -416,7 +489,7 @@ def _index_git_repository(
 
 def _build_git_catalog(source_path: Path, source_id: str, ref: str | None,
                        checkpoint: Callable[[], None] | None) -> RawSourceCatalog:
-    commit = _git_revision(source_path, ref)
+    commit, ref_resolution = _resolve_git_ref(source_path, ref)
     files: dict[str, RawFile] = {}
     repositories: dict[str, RawGitRepository] = {}
     seen_paths: dict[str, tuple[str, str]] = {}
@@ -428,7 +501,7 @@ def _build_git_catalog(source_path: Path, source_id: str, ref: str | None,
         source_id=source_id, adapter="git", source_path=source_path,
         revision=commit, file_count=len(files), total_bytes=totals["total_bytes"],
         files=files, object_format="sha256" if len(commit) == 64 else "sha1",
-        git_repositories=repositories,
+        git_repositories=repositories, requested_ref=ref, ref_resolution=ref_resolution,
     )
 
 
@@ -653,7 +726,7 @@ def build_raw_catalog(
                 captured = _build_filesystem_catalog(source_path, source.id, checkpoint)
             _write_directory_indexes(target, captured)
             sources[source.id] = captured
-            manifest_sources.append({
+            source_manifest = {
                 "id": captured.source_id,
                 "adapter": captured.adapter,
                 "revision": captured.revision,
@@ -672,7 +745,14 @@ def build_raw_catalog(
                     )
                 ],
                 "files": [],
-            })
+            }
+            if captured.adapter == "git":
+                source_manifest.update({
+                    "requested_ref": captured.requested_ref,
+                    "resolved_commit": captured.revision,
+                    "ref_resolution": captured.ref_resolution,
+                })
+            manifest_sources.append(source_manifest)
 
         payload = {
             "schema_version": 2,
