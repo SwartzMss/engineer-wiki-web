@@ -128,9 +128,6 @@ def test_search_endpoint_returns_results_from_reader_snapshot(tmp_path, monkeypa
     assert response.status_code == 200
     body = response.json()
     assert body["snapshot_id"] == "snapshot-current"
-    assert body["total_pages"] == 2
-    assert body["indexed_edge_count"] == 2
-    assert body["truncation_reasons"] == []
     assert body["total"] == 1
     assert body["results"][0]["page_id"] == "runtime.startup"
     assert body["results"][0]["matched_fields"] == ["body"]
@@ -231,6 +228,9 @@ def test_graph_endpoint_returns_reader_snapshot_relationships(tmp_path, monkeypa
     assert response.status_code == 200
     body = response.json()
     assert body["snapshot_id"] == "snapshot-current"
+    assert body["total_pages"] == 2
+    assert body["indexed_edge_count"] == 2
+    assert body["truncation_reasons"] == []
     assert [node["page_id"] for node in body["nodes"]] == [
         "runtime.power",
         "runtime.startup",
