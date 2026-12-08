@@ -411,6 +411,9 @@ def make_deepquery_prompt(
         "knowledge_base_id": raw_manifest["knowledge_base_id"],
         "sources": [
             {"id": item["id"], "adapter": item["adapter"], "revision": item["revision"],
+             "requested_ref": item.get("requested_ref"),
+             "resolved_commit": item.get("resolved_commit"),
+             "ref_resolution": item.get("ref_resolution"),
              "file_count": item["file_count"], "total_bytes": item["total_bytes"],
              "catalog_path": item["catalog_path"],
              "repositories": item.get("repositories", [])}
@@ -425,6 +428,8 @@ def make_deepquery_prompt(
         "完整路径索引位于 ./raw/catalog/<source-id>/，"
         "每个来源的根索引路径由 ./raw/deepquery-manifest.json 中的 catalog_path 指定。"
         "目录索引按页组织；读取目录条目中的 index 路径继续遍历。文件条目提供精确相对 path、size 和 Git blob_sha 或 filesystem sha256。"
+        "Git 来源的 requested_ref 是配置中的原始输入，resolved_commit 是本轮固定的完整 Commit SHA，ref_resolution 标明 sha、local_branch、local_tag 或 local_head。"
+        "这些 Ref 均从本地 Git 对象库解析；平台不会 fetch，也不能将本地分支或标签描述为远端最新版本。"
         "Git 子模块已合并进同一个逻辑目录树；manifest 的 repositories 列出每个本地仓库的根相对 path、固定 revision 和对象格式，根仓库 path 为空。"
         "Git 文件条目还提供 repository_path 和 repository_revision，用于确认文件实际所属的对象库与 Commit。"
         "最终 citations 中的 revision 必须使用来源顶层 revision（根仓库 Commit）；子模块 Commit 由文件条目的 repository_revision 单独绑定，不要把它替换进 citation revision。"
@@ -758,7 +763,11 @@ class DeepQueryWorker:
             result["parent_run_id"] = parent_run_id
             result["raw_sources"] = [
                 {"source_id": item["id"], "adapter": item["adapter"],
-                 "revision": item["revision"], "repositories": item.get("repositories", []),
+                 "revision": item["revision"],
+                 "requested_ref": item.get("requested_ref"),
+                 "resolved_commit": item.get("resolved_commit"),
+                 "ref_resolution": item.get("ref_resolution"),
+                 "repositories": item.get("repositories", []),
                  "file_count": item["file_count"], "total_bytes": item["total_bytes"],
                  "loaded_file_count": len(item["files"]),
                  "loaded_bytes": sum(
