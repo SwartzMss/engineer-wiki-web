@@ -1,6 +1,7 @@
 import pytest
 
-from engineer_wiki_web.graph import GraphError, _resolve_page_target, build_graph
+import engineer_wiki_web.graph as graph_module
+from engineer_wiki_web.graph import GraphError, _resolve_page_target, build_graph, clear_graph_cache
 from engineer_wiki_web.models import KnowledgeBase
 
 
@@ -84,3 +85,114 @@ def test_graph_resolves_relative_paths_and_rejects_external_or_escaping_links():
     assert _resolve_page_target("index.md", "https://example.com") is None
     with pytest.raises(ValueError):
         _resolve_page_target("index.md", "../../secret.md")
+
+
+def test_graph_index_is_cached_per_knowledge_base_snapshot(monkeypatch):
+    clear_graph_cache()
+    snapshot = _snapshot([
+        _page("page-a", "a.md", "[B](b.md)"),
+        _page("page-b", "b.md", ""),
+    ])
+    snapshot["snapshot_id"] = "cache-snapshot-unique"
+    calls = []
+    real_iter = graph_module._iter_markdown_links
+
+    def counted(markdown):
+        calls.append(markdown)
+        yield from real_iter(markdown)
+
+    monkeypatch.setattr(graph_module, "_iter_markdown_links", counted)
+
+    first = build_graph(_kb(), snapshot)
+    second = build_graph(_kb(), snapshot)
+
+    assert first["edges"] == second["edges"]
+    assert calls == ["[B](b.md)", ""]
+
+    changed_snapshot = {**snapshot, "snapshot_id": "cache-snapshot-updated"}
+    build_graph(_kb(), changed_snapshot)
+    assert calls == ["[B](b.md)", "", "[B](b.md)", ""]
+    clear_graph_cache()
+
+
+def test_graph_reports_node_limit_and_snapshot_totals():
+    clear_graph_cache()
+    snapshot = _snapshot([
+        _page("page-a", "a.md", "[B](b.md) [C](c.md)"),
+        _page("page-b", "b.md"),
+        _page("page-c", "c.md"),
+    ])
+    snapshot["snapshot_id"] = "node-limit-snapshot"
+
+    result = build_graph(_kb(), snapshot, limit=2)
+
+    assert result["truncated"] is True
+    assert result["truncation_reasons"] == ["node_limit"]
+    assert result["total_pages"] == 3
+    assert result["indexed_edge_count"] == 2
+    assert len(result["nodes"]) == 2
+    clear_graph_cache()
+
+
+def test_graph_does_not_mark_an_exact_edge_limit_as_truncated(monkeypatch):
+    clear_graph_cache()
+    monkeypatch.setattr(graph_module, "_MAX_GRAPH_EDGES", 1)
+    snapshot = _snapshot([
+        _page("page-a", "a.md", "[B](b.md)"),
+        _page("page-b", "b.md"),
+    ])
+    snapshot["snapshot_id"] = "exact-edge-limit-snapshot"
+
+    result = build_graph(_kb(), snapshot)
+
+    assert result["indexed_edge_count"] == 1
+    assert result["truncated"] is False
+    assert result["truncation_reasons"] == []
+    clear_graph_cache()
+
+
+def test_graph_reports_edge_limit_when_an_additional_edge_is_omitted(monkeypatch):
+    clear_graph_cache()
+    monkeypatch.setattr(graph_module, "_MAX_GRAPH_EDGES", 1)
+    snapshot = _snapshot([
+        _page("page-a", "a.md", "[B](b.md) [C](c.md)"),
+        _page("page-b", "b.md"),
+        _page("page-c", "c.md"),
+    ])
+    snapshot["snapshot_id"] = "edge-limit-snapshot"
+
+    result = build_graph(_kb(), snapshot)
+
+    assert result["indexed_edge_count"] == 1
+    assert result["truncated"] is True
+    assert result["truncation_reasons"] == ["edge_limit"]
+    clear_graph_cache()
+
+
+def test_graph_reports_link_and_warning_limits_separately(monkeypatch):
+    clear_graph_cache()
+    monkeypatch.setattr(graph_module, "_MAX_LINKS_PER_PAGE", 1)
+    link_snapshot = _snapshot([
+        _page("page-a", "a.md", "[B](b.md) [C](c.md)"),
+        _page("page-b", "b.md"),
+        _page("page-c", "c.md"),
+    ])
+    link_snapshot["snapshot_id"] = "link-limit-snapshot"
+
+    link_result = build_graph(_kb(), link_snapshot)
+    assert link_result["truncated"] is True
+    assert link_result["truncation_reasons"] == ["link_limit"]
+
+    clear_graph_cache()
+    monkeypatch.setattr(graph_module, "_MAX_LINKS_PER_PAGE", 5000)
+    monkeypatch.setattr(graph_module, "_MAX_GRAPH_WARNINGS", 1)
+    warning_snapshot = _snapshot([
+        _page("page-a", "a.md", "[Missing](missing.md) [Other](other.md)"),
+    ])
+    warning_snapshot["snapshot_id"] = "warning-limit-snapshot"
+
+    warning_result = build_graph(_kb(), warning_snapshot)
+    assert warning_result["truncated"] is True
+    assert warning_result["truncation_reasons"] == ["warning_limit"]
+    assert len(warning_result["warnings"]) == 1
+    clear_graph_cache()
