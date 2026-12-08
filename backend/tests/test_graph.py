@@ -9,6 +9,8 @@ def _clear_graph_index_cache_between_tests():
     clear_graph_cache()
     yield
     clear_graph_cache()
+
+
 from engineer_wiki_web.models import KnowledgeBase
 
 
