@@ -44,7 +44,7 @@ knowledge_bases:
 
 - `location` 可以是相对于 `workspace_root` 的路径，也可以是任意磁盘上的绝对路径；绝对路径仅在受信任的 `config.yaml` 中显式登记后才会被访问。相对路径仍禁止路径穿越；所有来源路径均拒绝符号链接 / Windows 重解析点、特殊文件和不安全的快照条目。
 - `adapter` 当前允许 `git` 和 `filesystem`。Git 来源必须具有普通 `.git` 目录或 worktree 文件；filesystem 来源可以是普通文件或目录。
-- `id` 在同一 Knowledge Base 内唯一。Git 的 `ref` 可选，后续执行阶段必须将其解析为不可变 commit SHA。
+- `id` 在同一 Knowledge Base 内唯一。Git 的 `ref` 可选：不填写或填写 `HEAD` 时固定本地 HEAD；填写完整 40/64 位 Commit SHA 时固定该 Commit；填写本地分支名或标签名时分别从 `refs/heads/*`、`refs/tags/*` 精确解析，也可显式填写这两类完整 ref。短名称同时存在同名分支和标签时优先分支。只接受本地分支、标签或完整 Commit SHA，不接受 revision 表达式及 remote-tracking ref。平台不执行 fetch，因此解析结果不代表远端最新状态。
 - 没有 `raw_sources` 时，DeepQuery 保持未配置状态。Web 不扫描磁盘、父目录或兄弟目录来猜测代码仓库。Raw Source 不受 `workspace_root` 包含关系限制；`workspace_root` 仅用于 Wiki 与 Web 运行数据。
 - `sources.yaml` 可作为后续来源身份 / Revision 元数据，但不能替代 `config.yaml` 的访问授权。
 
@@ -54,10 +54,10 @@ knowledge_bases:
 
 `deepquery_snapshot.build_raw_catalog()` 固定每个来源的 Revision，并构建只含文件元数据的目录索引：
 
-- Git 来源先通过 `git rev-parse --verify <ref>^{commit}` 固定完整 Commit SHA，再通过 `git ls-tree -r -l -z <commit>` 枚举路径、文件大小和 Git Blob SHA。索引阶段不读取 Blob 内容，也不执行 `git archive`。Gitlink（mode `160000`）会从该 Commit 的 `.gitmodules` 解析路径，并按 Gitlink SHA 递归索引已初始化的本地子模块；最多 8 层、128 个子模块。主仓库和每个子模块分别固定 Commit，文件仍呈现为一棵统一的逻辑目录树。平台不执行 clone/fetch，也不联网；子模块未初始化、Gitlink Commit 不在本地对象库、符号链接或非普通文件均明确失败，不静默跳过。
+- Git 来源先将 `ref` 解析为本地不可变 Commit SHA，再通过 `git ls-tree -r -l -z <commit>` 枚举路径、文件大小和 Git Blob SHA。未指定 `ref` 时解析本地 `HEAD`；完整 SHA 必须是本地对象库中的 Commit 对象；分支和标签通过完整 `refs/heads/*` / `refs/tags/*` 精确解析，不使用有歧义的短名称查找。索引阶段不读取 Blob 内容，也不执行 `git archive`。Gitlink（mode `160000`）会从该 Commit 的 `.gitmodules` 解析路径，并按 Gitlink SHA 递归索引已初始化的本地子模块；最多 8 层、128 个子模块。主仓库和每个子模块分别固定 Commit，文件仍呈现为一棵统一的逻辑目录树。平台不执行 clone/fetch，也不联网；子模块未初始化、Gitlink Commit 不在本地对象库、符号链接或非普通文件均明确失败，不静默跳过。
 - Filesystem 来源递归枚举文件，并流式计算每个文件的 SHA-256，形成确定性的 inventory Revision。索引阶段会读取文件内容用于计算摘要，但不会复制文件；后续物化时还会重新检查文件元数据和 SHA-256。
 - 每个来源生成分层、分页的目录索引，根索引路径记录在 `catalog_path`。目录页最多 500 项，模型可以沿目录索引继续定位文件，不需要把全仓库路径清单塞进 Prompt。
-- Manifest 向 ACP 暴露来源 ID、Adapter、根 Revision、文件数量、总字节数、目录索引路径，以及 `repositories`（每个仓库的根相对路径、固定 Revision 和对象格式）；原始来源绝对路径和 Git 元数据目录只保留在 Worker 内部，不写入 ACP View。Git 文件条目和已物化文件还记录 `repository_path` / `repository_revision`，用于追溯文件所属的对象库。
+- Manifest 向 ACP 暴露来源 ID、Adapter、根 Revision、文件数量、总字节数、目录索引路径，以及 `repositories`（每个仓库的根相对路径、固定 Revision 和对象格式）。Git 来源额外记录 `requested_ref`（配置原值）、`resolved_commit`（最终固定的完整 Commit SHA）和 `ref_resolution`（`sha` / `local_branch` / `local_tag` / `local_head`），结果中也保留这些字段；`revision` 始终等于 `resolved_commit`。原始来源绝对路径和 Git 元数据目录只保留在 Worker 内部，不写入 ACP View。Git 文件条目和已物化文件还记录 `repository_path` / `repository_revision`，用于追溯文件所属的对象库。
 - Git 仓库没有全仓库字节数上限，也没有 TAR 归档上限。目录索引最多接受每来源 1,000,000 个文件，这是元数据资源保护上限，不是源码内容大小限制。
 
 `deepquery_view.prepare_deepquery_view()` 只把目录索引复制到全新的 ACP 工作目录，并为每个来源创建空的 `sources/<source-id>/` 目录。初始 ACP View 不包含任何 Raw 文件内容：
