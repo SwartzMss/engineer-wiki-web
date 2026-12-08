@@ -2,6 +2,7 @@ import pytest
 
 import engineer_wiki_web.graph as graph_module
 from engineer_wiki_web.graph import GraphError, _resolve_page_target, build_graph, clear_graph_cache
+from engineer_wiki_web.models import KnowledgeBase
 
 
 @pytest.fixture(autouse=True)
@@ -9,9 +10,6 @@ def _clear_graph_index_cache_between_tests():
     clear_graph_cache()
     yield
     clear_graph_cache()
-
-
-from engineer_wiki_web.models import KnowledgeBase
 
 
 def _kb(identifier="demo"):
