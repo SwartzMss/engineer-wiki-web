@@ -192,7 +192,13 @@ button:disabled { cursor: not-allowed; opacity: .55; }
   color: var(--muted); font-size: .86rem; overflow-wrap: anywhere;
 }
 .reader-graph-error, .reader-search-error { color: var(--danger); }
-.reader-graph-truncated { color: var(--warning); }
+.reader-graph-truncated {
+  display: flex; flex-wrap: wrap; align-items: flex-start; gap: .35rem;
+  color: var(--warning);
+}
+.reader-graph-truncated ul {
+  flex-basis: 100%; margin: 0; padding-inline-start: 1.8rem;
+}
 .reader-graph-warnings { padding: .65rem .8rem; border: 1px solid var(--line); border-radius: .6rem; }
 .reader-graph-warnings p { color: var(--muted); }
 .reader-graph-warnings ul { display: grid; gap: .4rem; margin-block-end: 0; padding-inline-start: 1.25rem; }
