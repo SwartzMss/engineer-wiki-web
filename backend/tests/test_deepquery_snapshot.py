@@ -11,7 +11,9 @@ from pathlib import Path
 import pytest
 
 from engineer_wiki_web.deepquery_snapshot import (
+    RawFile,
     RawSnapshotError,
+    _filesystem_revision,
     build_raw_catalog,
     cleanup_raw_snapshot,
     materialize_raw_file,
@@ -106,6 +108,42 @@ def test_filesystem_catalog_is_stable_and_does_not_copy_source_contents(tmp_path
     stored = json.loads((raw_view / "deepquery-manifest.json").read_text())
     assert stored["sources"][0]["files"] == [loaded]
     assert not (raw_view / "sources/design-docs/overview.md").stat().st_mode & 0o222
+
+
+def test_filesystem_revision_matches_shared_contract_vector(tmp_path):
+    workspace = tmp_path / "workspace"
+    source = workspace / "revision-source"
+    (source / "docs").mkdir(parents=True)
+    (source / "empty-directory").mkdir()
+    (source / "a b.txt").write_bytes(b"alpha\\n")
+    (source / "docs" / "设计.md").write_bytes(b"beta\\n")
+    (source / "z%name#1.txt").write_bytes(b"gamma\\n")
+    kb = _kb({
+        "id": "revision-source", "adapter": "filesystem", "location": "revision-source",
+    })
+
+    catalog = build_raw_catalog(kb, workspace, tmp_path / "catalog")
+
+    assert catalog.sources["revision-source"].revision == (
+        "sha256:543df660c90b1b176c783f49206efd2275255708ba51a7b8535d8fc2d49bc332"
+    )
+    assert catalog.sources["revision-source"].file_count == 3
+
+
+def test_filesystem_revision_ignores_non_content_file_metadata():
+    digest = "a" * 64
+    first = {
+        "a b.txt": RawFile(
+            path="a b.txt", size=1, sha256=digest, stat_signature=(1, 2, 3, 4),
+        ),
+    }
+    second = {
+        "a b.txt": RawFile(
+            path="a b.txt", size=999, sha256=digest, stat_signature=(5, 6, 7, 8),
+        ),
+    }
+
+    assert _filesystem_revision(first) == _filesystem_revision(second)
 
 
 def test_filesystem_catalog_supports_absolute_source_outside_workspace(tmp_path):
