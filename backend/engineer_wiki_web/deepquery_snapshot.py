@@ -9,8 +9,8 @@ import stat
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path, PureWindowsPath
-from urllib.parse import quote
 from typing import Any, Callable
+from urllib.parse import quote
 
 from .models import KnowledgeBase
 from .document_parser import (
