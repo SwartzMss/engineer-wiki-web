@@ -9,6 +9,7 @@ import stat
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path, PureWindowsPath
+from urllib.parse import quote
 from typing import Any, Callable
 
 from .models import KnowledgeBase
@@ -431,6 +432,32 @@ def _build_git_catalog(source_path: Path, source_id: str, ref: str | None,
     )
 
 
+def _filesystem_revision(files: dict[str, RawFile]) -> str:
+    """Calculate the canonical Filesystem Revision defined by filesystem-source.md."""
+    records: list[tuple[bytes, bytes]] = []
+    for relative, entry in files.items():
+        _safe_parts(relative)
+        try:
+            encoded_path = quote(relative, safe="/-._~", encoding="utf-8", errors="strict")
+            path_bytes = encoded_path.encode("ascii")
+        except UnicodeError as error:
+            raise RawSnapshotError("Filesystem Raw Source 路径无法按 UTF-8 编码") from error
+
+        digest = entry.sha256
+        if (digest is None or len(digest) != 64
+                or any(character not in "0123456789abcdef" for character in digest)):
+            raise RawSnapshotError("Filesystem Raw Source 缺少有效的文件 SHA-256")
+        records.append((path_bytes, digest.encode("ascii")))
+
+    inventory = hashlib.sha256()
+    for encoded_path, digest in sorted(records, key=lambda record: record[0]):
+        inventory.update(encoded_path)
+        inventory.update(b"\\t")
+        inventory.update(digest)
+        inventory.update(b"\\n")
+    return "sha256:" + inventory.hexdigest()
+
+
 def _build_filesystem_catalog(source_path: Path, source_id: str,
                               checkpoint: Callable[[], None] | None) -> RawSourceCatalog:
     files: dict[str, RawFile] = {}
@@ -495,16 +522,10 @@ def _build_filesystem_catalog(source_path: Path, source_id: str,
         )
         total += size
 
-    inventory = hashlib.sha256()
-    for relative, entry in sorted(files.items()):
-        payload = json.dumps(
-            {"path": relative, "size": entry.size, "sha256": entry.sha256},
-            ensure_ascii=False, sort_keys=True, separators=(",", ":"),
-        ).encode("utf-8")
-        inventory.update(payload + b"\n")
+    revision = _filesystem_revision(files)
     return RawSourceCatalog(
         source_id=source_id, adapter="filesystem", source_path=source_path,
-        revision="sha256:" + inventory.hexdigest(), file_count=len(files),
+        revision=revision, file_count=len(files),
         total_bytes=total, files=files, source_is_file=source_is_file,
     )
 
