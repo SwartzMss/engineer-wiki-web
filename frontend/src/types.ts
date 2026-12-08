@@ -106,6 +106,8 @@ export interface GraphWarning {
   reason: string;
 }
 
+export type GraphTruncationReason = 'node_limit' | 'link_limit' | 'edge_limit' | 'warning_limit';
+
 export interface GraphResponse {
   knowledge_base_id: string;
   snapshot_id: string;
@@ -113,6 +115,9 @@ export interface GraphResponse {
   edges: GraphEdge[];
   warnings: GraphWarning[];
   truncated: boolean;
+  truncation_reasons: GraphTruncationReason[];
+  total_pages: number;
+  indexed_edge_count: number;
 }
 
 export interface GraphRequest {

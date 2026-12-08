@@ -22,6 +22,7 @@ import {
 } from './graph-layout';
 import type {
   GraphResponse,
+  GraphTruncationReason,
   WikiSnapshot,
   SearchResponse,
   SearchResult,
@@ -44,6 +45,13 @@ const views = [
 const searchFieldLabels: Record<SearchResult['matched_fields'][number], string> = {
   title: '标题',
   body: '正文',
+};
+
+const graphTruncationLabels: Record<GraphTruncationReason, string> = {
+  node_limit: '当前请求达到节点展示上限，部分页面尚未显示',
+  link_limit: 'Markdown 链接解析达到安全上限，部分链接尚未解析',
+  edge_limit: '关系边数量达到安全上限，部分关系尚未建立索引',
+  warning_limit: '链接提醒数量达到安全上限，部分提醒未显示',
 };
 
 function viewFromUrl(): WorkspaceView {
@@ -228,7 +236,11 @@ function PageGraphPanel({
         <>
           <div className="reader-graph-toolbar">
             <div className="reader-graph-stats" aria-live="polite">
-              <span><FileText size={15} aria-hidden="true" /> {graph.nodes.length} 个页面</span>
+              <span><FileText size={15} aria-hidden="true" /> {selectedPageId
+                ? graph.nodes.length + ' 个关系页面 · Wiki 共 ' + graph.total_pages + ' 个页面'
+                : graph.nodes.length === graph.total_pages
+                  ? graph.nodes.length + ' 个页面'
+                  : graph.nodes.length + ' / ' + graph.total_pages + ' 个页面'}</span>
               <span><Network size={15} aria-hidden="true" /> {graph.edges.length} 条页面链接</span>
             </div>
           </div>
@@ -319,8 +331,14 @@ function PageGraphPanel({
             <div className="reader-graph-empty">当前 Wiki 没有可显示的 Markdown 页面</div>
           )}
           {graph.truncated && (
-            <div className="reader-graph-truncated">
-              <AlertCircle size={13} /> 当前图谱达到节点或关系数量上限，部分页面关系未显示
+            <div className="reader-graph-truncated" role="status">
+              <AlertCircle size={13} />
+              <span>图谱存在未展示内容：</span>
+              <ul>
+                {graph.truncation_reasons.map(reason => (
+                  <li key={reason}>{graphTruncationLabels[reason]}</li>
+                ))}
+              </ul>
             </div>
           )}
           {graph.warnings.length > 0 && (
