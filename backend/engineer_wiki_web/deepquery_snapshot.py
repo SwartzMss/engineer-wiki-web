@@ -452,9 +452,9 @@ def _filesystem_revision(files: dict[str, RawFile]) -> str:
     inventory = hashlib.sha256()
     for encoded_path, digest in sorted(records, key=lambda record: record[0]):
         inventory.update(encoded_path)
-        inventory.update(b"\\t")
+        inventory.update(b"\${suffix}")
         inventory.update(digest)
-        inventory.update(b"\\n")
+        inventory.update(b"\${suffix}")
     return "sha256:" + inventory.hexdigest()
 
 
