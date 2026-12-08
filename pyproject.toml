@@ -27,7 +27,7 @@ dev = [
   "pytest>=8.0,<10.0",
 ]
 document = [
-  "engineer-wiki-document @ git+https://github.com/SwartzMss/engineer-wiki-document.git@e1be2834cb89ba6cd7e9efe07abe949c9a75f4bc",
+  "engineer-wiki-document @ git+https://github.com/SwartzMss/engineer-wiki-document.git@409cef298a7cc57cff9540b656d1d41ba82a4961",
 ]
 
 [tool.setuptools.packages.find]
