@@ -13,13 +13,37 @@ from typing import Any, Callable
 from urllib.parse import quote
 
 from .models import KnowledgeBase
-from .document_parser import (
-    DocumentParserError,
-    PARSER_VERSION,
-    SUPPORTED_EXTENSIONS,
-    parse_document_bytes,
-    search_document,
-)
+
+try:
+    from engineer_wiki_document import (
+        DocumentParserError,
+        PARSER_VERSION,
+        SUPPORTED_EXTENSIONS,
+        parse_document_bytes,
+        search_document,
+    )
+except ImportError as error:
+    _DOCUMENT_PARSER_IMPORT_ERROR = error
+    PARSER_VERSION = "unavailable"
+    # Keep DOCX classified as a document so it is never mistaken for UTF-8 source text.
+    SUPPORTED_EXTENSIONS = frozenset({".docx"})
+
+    class DocumentParserError(RuntimeError):
+        """DOCX support is unavailable in this Python environment."""
+
+    def _document_parser_missing() -> DocumentParserError:
+        return DocumentParserError(
+            "DOCX 解析能力未安装；请在当前 Worker Python 环境安装 engineer-wiki-document"
+        )
+
+    def parse_document_bytes(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        raise _document_parser_missing() from _DOCUMENT_PARSER_IMPORT_ERROR
+
+    def search_document(
+        parsed: dict[str, Any], query: str, **kwargs: Any
+    ) -> list[dict[str, Any]]:
+        raise _document_parser_missing() from _DOCUMENT_PARSER_IMPORT_ERROR
+
 from .paths import PathPolicyError, is_mount_point, reject_symlink_components, resolve_raw_source_path
 
 # Catalog metadata is cheap compared with copying a repository. This guard protects

@@ -80,16 +80,31 @@ node frontend/scripts/create-offline-cache.mjs
 
 将更新后的 `frontend/package-lock.json`、`frontend/offline/npm-cache.tar.gz` 和 `frontend/offline/manifest.json` 一并提交。仓库内 PR 的 CI 会解析锁文件、验证 Linux/Windows 离线安装，并自动提交更新后的锁文件与离线缓存。
 
-#### 文档解析工具
+#### 可选：启用 DOCX DeepQuery
 
-Python 安装会同时安装离线文档解析依赖，并提供 `engineer-wiki-document` 命令：
+DOCX 解析已抽离为独立的 engineer-wiki-document 包。Web Worker 通过 Python API 使用它；终端 Ingest / Update Skill 使用同一个包提供的 CLI。它不再由 Web 仓库维护，也不依赖 Web 才能运行。
 
-```bash
-engineer-wiki-document search path/to/design.docx "startup"
-engineer-wiki-document parse path/to/design.docx
-```
+在线环境在 Web 虚拟环境中安装可选依赖：
 
-支持 DOCX 正文、表格及可读取的页眉、页脚。旧版 .doc 和 .pdf 暂不支持。完整说明见[Document Parser](docs/document-parser.md)。
+~~~bash
+.venv/bin/python -m pip install -e ".[document]"
+~~~
+
+Windows PowerShell：
+
+~~~powershell
+.\\.venv\\Scripts\\python.exe -m pip install -e ".[document]"
+~~~
+
+pip 会自动安装 engineer-wiki-document、python-docx 和 lxml。基础 Web Reader、Search、Graph 及非 DOCX 的 DeepQuery 不要求该包；未安装时 Worker 仍可启动，但 DOCX 读取会明确报告解析能力缺失。
+
+内网离线环境不要安装 document extra（它使用 Git 源）。将 engineer-wiki-document 仓库生成的离线 wheelhouse 复制到目标机器后，在 Web Worker 的 Python 环境执行：
+
+~~~bash
+python -m pip install --no-index --find-links=/path/to/wheelhouse engineer-wiki-document
+~~~
+
+该 wheelhouse 包含解析器和全部运行时依赖。lxml Wheel 与操作系统、CPU 架构和 Python 主次版本绑定，必须使用匹配的离线包。详细说明见[Document Parser](docs/document-parser.md)。
 
 ### 3. 启动知识图谱与对话
 
@@ -130,7 +145,7 @@ Windows PowerShell：
 
 ```bash
 # 仓库根目录
-python -m pip install -e ".[dev]"
+python -m pip install -e ".[dev,document]"
 pytest
 
 # frontend/
