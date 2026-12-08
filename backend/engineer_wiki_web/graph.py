@@ -235,7 +235,10 @@ def _build_graph_index(snapshot: dict[str, Any]) -> _GraphIndex:
                     "链接数量达到安全上限，剩余链接未解析",
                 )
                 truncation_reasons.add("link_limit")
-                stop_parsing = True
+                # A per-page cap only skips this page. The snapshot-wide cap
+                # must stop the outer loop because no later page may be parsed.
+                if total_links > _MAX_SNAPSHOT_LINKS:
+                    stop_parsing = True
                 break
 
             try:
