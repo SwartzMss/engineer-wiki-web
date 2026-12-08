@@ -238,7 +238,9 @@ function PageGraphPanel({
             <div className="reader-graph-stats" aria-live="polite">
               <span><FileText size={15} aria-hidden="true" /> {selectedPageId
                 ? graph.nodes.length + ' 个关系页面 · Wiki 共 ' + graph.total_pages + ' 个页面'
-                : graph.nodes.length + ' / ' + graph.total_pages + ' 个页面'}</span>
+                : graph.nodes.length === graph.total_pages
+                  ? graph.nodes.length + ' 个页面'
+                  : graph.nodes.length + ' / ' + graph.total_pages + ' 个页面'}</span>
               <span><Network size={15} aria-hidden="true" /> {graph.edges.length} 条页面链接</span>
             </div>
           </div>
