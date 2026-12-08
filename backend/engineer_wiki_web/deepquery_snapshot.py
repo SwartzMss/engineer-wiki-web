@@ -157,6 +157,20 @@ def _git_commit_for_ref(source_path: Path, ref: str) -> str | None:
     return commit
 
 
+def _git_object_type(source_path: Path, object_id: str) -> str | None:
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(source_path), "cat-file", "-t", object_id],
+            check=False, capture_output=True, text=True, timeout=GIT_TIMEOUT_SECONDS,
+            env=_git_env(),
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        raise RawSnapshotError("检查 Git Raw Source Commit 对象时 Git 命令执行失败") from error
+    if result.returncode != 0:
+        return None
+    return result.stdout.strip()
+
+
 def _resolve_git_ref(source_path: Path, requested_ref: str | None) -> tuple[str, str]:
     """Resolve only an immutable SHA or an exact local branch/tag; never fetch."""
     if requested_ref is None or requested_ref == "HEAD":
@@ -168,16 +182,17 @@ def _resolve_git_ref(source_path: Path, requested_ref: str | None) -> tuple[str,
     if len(requested_ref) in {40, 64} and all(
         character in "0123456789abcdefABCDEF" for character in requested_ref
     ):
-        commit = _git_commit_for_ref(source_path, requested_ref.lower())
-        if commit is None:
+        object_id = requested_ref.lower()
+        object_type = _git_object_type(source_path, object_id)
+        if object_type is None:
             raise RawSnapshotError(
                 f"指定的 Commit SHA 不在本地 Git 对象库中：{requested_ref}；平台不会执行 fetch"
             )
-        if commit != requested_ref.lower():
+        if object_type != "commit":
             raise RawSnapshotError(
-                f"指定的完整 SHA 不是 Commit 对象：{requested_ref}"
+                f"指定的完整 SHA 不是 Commit 对象：{requested_ref}（对象类型：{object_type}）"
             )
-        return commit, "sha"
+        return object_id, "sha"
 
     if requested_ref.startswith("refs/heads/"):
         candidates = [("local_branch", requested_ref)]
