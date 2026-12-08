@@ -263,6 +263,9 @@ export interface DeepQueryResult {
     source_id: string;
     adapter: 'git' | 'filesystem';
     revision: string;
+    requested_ref?: string | null;
+    resolved_commit?: string;
+    ref_resolution?: 'sha' | 'local_branch' | 'local_tag' | 'local_head';
     file_count: number;
     total_bytes: number;
     loaded_file_count: number;
