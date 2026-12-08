@@ -117,7 +117,7 @@ def test_filesystem_revision_matches_shared_contract_vector(tmp_path):
     (source / "empty-directory").mkdir()
     (source / "a b.txt").write_bytes(b"alpha\n")
     (source / "docs" / "设计.md").write_bytes(b"beta\n")
-    (source / "z%name#1.txt").write_bytes(b"gamma\n")
+    (source / "}z%name#1.txt").write_bytes(b"gamma\n")
     kb = _kb({
         "id": "revision-source", "adapter": "filesystem", "location": "revision-source",
     })
@@ -125,7 +125,7 @@ def test_filesystem_revision_matches_shared_contract_vector(tmp_path):
     catalog = build_raw_catalog(kb, workspace, tmp_path / "catalog")
 
     assert catalog.sources["revision-source"].revision == (
-        "sha256:543df660c90b1b176c783f49206efd2275255708ba51a7b8535d8fc2d49bc332"
+        "sha256:a1d4427d4ddfee3996f6dfab6e5107f1eeee3f11d2a298f96fb389754e410ffa"
     )
     assert catalog.sources["revision-source"].file_count == 3
 
