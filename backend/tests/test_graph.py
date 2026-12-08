@@ -282,3 +282,22 @@ def test_per_page_link_limit_does_not_stop_later_pages(monkeypatch):
         ("page-a", "page-b"),
         ("page-b", "page-c"),
     }
+
+
+def test_snapshot_link_limit_stops_indexing_later_pages(monkeypatch):
+    monkeypatch.setattr(graph_module, "_MAX_SNAPSHOT_LINKS", 1)
+    snapshot = _snapshot([
+        _page("page-a", "a.md", "[B](b.md)"),
+        _page("page-b", "b.md", "[C](c.md)"),
+        _page("page-c", "c.md", ""),
+    ])
+    snapshot["snapshot_id"] = "snapshot-wide-link-limit-stops-snapshot"
+
+    result = build_graph(_kb(), snapshot)
+
+    assert result["truncation_reasons"] == ["link_limit"]
+    assert result["indexed_edge_count"] == 1
+    assert {
+        (edge["source_page_id"], edge["target_page_id"])
+        for edge in result["edges"]
+    } == {("page-a", "page-b")}
