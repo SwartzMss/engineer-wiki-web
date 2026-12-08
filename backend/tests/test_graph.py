@@ -1,3 +1,7 @@
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+import time
+
 import pytest
 
 import engineer_wiki_web.graph as graph_module
@@ -202,4 +206,57 @@ def test_graph_reports_link_and_warning_limits_separately(monkeypatch):
     assert warning_result["truncated"] is True
     assert warning_result["truncation_reasons"] == ["warning_limit"]
     assert len(warning_result["warnings"]) == 1
+    clear_graph_cache()
+
+
+def test_graph_index_cache_uses_a_bounded_lru():
+    clear_graph_cache()
+    capacity = graph_module._GRAPH_CACHE_CAPACITY
+    snapshots = []
+    for index in range(capacity):
+        snapshot = _snapshot([_page("page-a", "a.md", "[B](b.md)"), _page("page-b", "b.md")])
+        snapshot["snapshot_id"] = f"lru-snapshot-{index}"
+        snapshots.append(snapshot)
+        build_graph(_kb(), snapshot)
+
+    # Touch the oldest entry so the next insertion evicts the next-oldest one.
+    build_graph(_kb(), snapshots[0])
+    newest = {**snapshots[0], "snapshot_id": f"lru-snapshot-{capacity}"}
+    build_graph(_kb(), newest)
+
+    keys = list(graph_module._GRAPH_INDEX_CACHE)
+    assert len(keys) == capacity
+    assert ("demo", "lru-snapshot-0") in keys
+    assert ("demo", "lru-snapshot-1") not in keys
+    assert ("demo", f"lru-snapshot-{capacity}") in keys
+    clear_graph_cache()
+
+
+def test_concurrent_requests_share_one_graph_index_build(monkeypatch):
+    clear_graph_cache()
+    snapshot = _snapshot([
+        _page("page-a", "a.md", "[B](b.md)"),
+        _page("page-b", "b.md"),
+    ])
+    snapshot["snapshot_id"] = "concurrent-cache-snapshot"
+    calls = []
+    start = Barrier(4)
+    real_iter = graph_module._iter_markdown_links
+
+    def counted(markdown):
+        calls.append(markdown)
+        time.sleep(0.02)
+        yield from real_iter(markdown)
+
+    monkeypatch.setattr(graph_module, "_iter_markdown_links", counted)
+
+    def request_graph():
+        start.wait()
+        return build_graph(_kb(), snapshot)
+
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        results = list(executor.map(lambda _: request_graph(), range(4)))
+
+    assert len(calls) == 2
+    assert all(result["edges"] == results[0]["edges"] for result in results)
     clear_graph_cache()
