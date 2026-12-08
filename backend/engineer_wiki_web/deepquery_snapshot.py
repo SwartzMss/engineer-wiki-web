@@ -203,7 +203,7 @@ def _resolve_git_ref(source_path: Path, requested_ref: str | None) -> tuple[str,
             "Git Raw Source ref 仅支持 refs/heads/*、refs/tags/*、本地分支名、标签名或完整 Commit SHA"
         )
     else:
-        # Match Git's common branch-first convention, but avoid ambiguous short ref lookup.
+        # Prefer branches over tags on a short-name collision; never use ambiguous DWIM lookup.
         candidates = [
             ("local_branch", f"refs/heads/{requested_ref}"),
             ("local_tag", f"refs/tags/{requested_ref}"),
