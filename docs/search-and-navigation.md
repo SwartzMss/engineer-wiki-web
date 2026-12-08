@@ -58,4 +58,4 @@ GET /api/v1/knowledge-bases/{knowledge_base_id}/graph
 | limit | 默认 100，范围 1～200 |
 | snapshot_id | 可选，绑定当前快照 |
 
-响应包含 knowledge_base_id、snapshot_id、nodes、edges、warnings、truncated、truncation_reasons、total_pages 和 indexed_edge_count。\`total_pages\` 是当前快照的 Wiki 页面总数；\`indexed_edge_count\` 是当前快照已建立索引的全局关系边数量（达到关系边安全上限时是已索引数量，不代表完整总量）。页面 node 包含 page_id、title、path；页面 edge 包含 source_page_id、target_page_id、link_text、target_path、anchor。
+响应包含 knowledge_base_id、snapshot_id、nodes、edges、warnings、truncated、truncation_reasons、total_pages 和 indexed_edge_count。`total_pages` 是当前快照的 Wiki 页面总数；`indexed_edge_count` 是当前快照已建立索引的全局关系边数量（达到关系边安全上限时是已索引数量，不代表完整总量）。页面 node 包含 page_id、title、path；页面 edge 包含 source_page_id、target_page_id、link_text、target_path、anchor。
