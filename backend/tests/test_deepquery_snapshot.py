@@ -115,9 +115,9 @@ def test_filesystem_revision_matches_shared_contract_vector(tmp_path):
     source = workspace / "revision-source"
     (source / "docs").mkdir(parents=True)
     (source / "empty-directory").mkdir()
-    (source / "a b.txt").write_bytes(b"alpha\\n")
-    (source / "docs" / "设计.md").write_bytes(b"beta\\n")
-    (source / "z%name#1.txt").write_bytes(b"gamma\\n")
+    (source / "a b.txt").write_bytes(b"alpha\n")
+    (source / "docs" / "设计.md").write_bytes(b"beta\n")
+    (source / "z%name#1.txt").write_bytes(b"gamma\n")
     kb = _kb({
         "id": "revision-source", "adapter": "filesystem", "location": "revision-source",
     })
