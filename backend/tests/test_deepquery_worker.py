@@ -377,6 +377,8 @@ def test_deepquery_prompt_pins_wiki_and_raw_catalog_metadata():
         "knowledge_base_id": "demo",
         "sources": [{
             "id": "source-code", "adapter": "git", "revision": "a" * 40,
+            "requested_ref": "main", "resolved_commit": "a" * 40,
+            "ref_resolution": "local_branch",
             "file_count": 2, "total_bytes": 100,
             "catalog_path": "catalog/source-code/root-0001.json",
             "repositories": [
@@ -392,6 +394,9 @@ def test_deepquery_prompt_pins_wiki_and_raw_catalog_metadata():
     assert "wiki_snapshot_id" in prompt
     assert "c" * 64 in prompt
     assert "source-code" in prompt
+    assert "requested_ref" in prompt
+    assert "local_branch" in prompt
+    assert "resolved_commit" in prompt
     assert "a" * 40 in prompt
     assert "modules/child" in prompt
     assert "d" * 40 in prompt
