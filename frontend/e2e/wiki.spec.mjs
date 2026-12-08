@@ -112,7 +112,8 @@ async function fixture(page) {
           source_page_id: 'overview', target_page_id: 'core',
           link_text: '阅读核心模块', target_path: 'modules/core.md', anchor: null,
         }],
-        warnings: [], truncated: false,
+        warnings: [], truncated: false, truncation_reasons: [],
+        total_pages: pages.length, indexed_edge_count: 1,
       });
     }
     if (path === base + '/chat-status') return send({ runner_available: state.online });
