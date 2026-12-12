@@ -93,26 +93,58 @@ function switchPersona(key) {
 function renderAccessCard() {
   const access = getRepoAccess(demoRepo, persona());
   els.accessBody.replaceChildren();
-  const status = element(
-    "p",
-    access.allowed ? "pill pill-allow" : "pill pill-deny",
-    access.allowed ? "允许访问" : "拒绝访问"
+
+  const publicRow = element("div", "access-row");
+  publicRow.append(
+    element("span", "access-label", "公开资料访问"),
+    element("span", "pill pill-allow", "允许")
   );
-  const detail = element(
+  const publicNote = element(
+    "p",
+    "muted",
+    "公开资料：仅包含本人批准公开的简介、擅长方向与联系方式。"
+  );
+
+  const repoRow = element("div", "access-row");
+  repoRow.append(
+    element("span", "access-label", "仓库访问"),
+    element(
+      "span",
+      access.allowed ? "pill pill-allow" : "pill pill-deny",
+      access.allowed ? "允许" : "拒绝"
+    )
+  );
+  const repoNote = element(
     "p",
     "muted",
     access.allowed
-      ? `${access.message} 范围：README / CHANGELOG / Release / 已合并 PR。`
+      ? `${access.message} 范围：README / CHANGELOG / Release / 默认分支提交 / 已合并 PR。`
       : access.message
   );
-  els.accessBody.append(status, detail);
+
+  els.accessBody.append(publicRow, publicNote, repoRow, repoNote);
 }
 
 function renderSyncCard() {
+  const access = getRepoAccess(demoRepo, persona());
+  const toggleRow = els.staleToggle.closest(".toggle");
+  els.syncBody.replaceChildren();
+  if (!access.allowed) {
+    if (toggleRow) toggleRow.style.display = "none";
+    els.syncBody.append(
+      element("p", "pill pill-deny", "无仓库访问权限"),
+      element(
+        "p",
+        "muted",
+        "同步时间、同步状态与默认分支提交只对授权成员可见。"
+      )
+    );
+    return;
+  }
+  if (toggleRow) toggleRow.style.display = "";
   const sync = getSyncState(demoRepo, {
     simulateSyncFailure: state.simulateSyncFailure,
   });
-  els.syncBody.replaceChildren();
   els.syncBody.append(
     element("p", "muted", `最近成功同步：${formatUtc(sync.lastSyncedAt)}`),
     element(
@@ -139,9 +171,19 @@ function renderEvidence(result) {
     return;
   }
   const meta = element("p", "muted");
-  meta.textContent = `结论：${result.access.allowed ? "允许" : "拒绝"} · 权限：${
+  const publicLabel = result.publicAccess
+    ? `公开资料访问：${result.publicAccess.allowed ? "允许" : "拒绝"}`
+    : null;
+  const repoLabel = `仓库访问：${result.access.allowed ? "允许" : "拒绝"}（${
     result.access.permission
-  } · 意图：${result.intent}`;
+  }）`;
+  meta.textContent = [
+    publicLabel,
+    repoLabel,
+    `意图：${result.intent}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   els.evidenceBody.append(meta);
 
   if (result.sync.lastSyncedAt) {

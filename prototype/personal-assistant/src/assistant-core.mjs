@@ -47,6 +47,8 @@ const PUBLIC_ACCESS = {
   allowed: true,
   code: "public",
   permission: "public",
+  scope: "公开资料",
+  label: "公开资料访问",
   message: "公开资料：仅包含本人批准公开的简介、擅长方向与联系方式。",
 };
 
@@ -62,6 +64,8 @@ export function getRepoAccess(repo, persona) {
       allowed: false,
       code: "visitor",
       permission: "none",
+      scope: "仓库访问",
+      label: "仓库访问",
       message: "访客只能查看公开资料，仓库内容不对访客开放。",
     };
   }
@@ -71,6 +75,8 @@ export function getRepoAccess(repo, persona) {
       allowed: false,
       code: "no_permission",
       permission: "none",
+      scope: "仓库访问",
+      label: "仓库访问",
       message: `${persona.displayName} 当前不在该仓库的授权成员中，服务端已拒绝访问仓库内容。`,
     };
   }
@@ -78,6 +84,8 @@ export function getRepoAccess(repo, persona) {
     allowed: true,
     code: "allowed",
     permission: member.permission,
+    scope: "仓库访问",
+    label: "仓库访问",
     message: `已授权（${
       member.permission === "admin" ? "管理员" : "开发者"
     }，问答只读）。`,
@@ -100,7 +108,7 @@ export function getSyncState(repo, { simulateSyncFailure = false } = {}) {
   };
 }
 
-function profileAnswer(persona) {
+function profileAnswer(persona, access) {
   const display = persona.displayName ? `${persona.displayName}，` : "";
   return {
     intent: "profile",
@@ -113,12 +121,13 @@ function profileAnswer(persona) {
       `- ${demoProfile.publicNote}`,
     ].join("\n"),
     citations: [],
-    access: PUBLIC_ACCESS,
+    access,
+    publicAccess: PUBLIC_ACCESS,
     sync: publicSync,
   };
 }
 
-function contactAnswer() {
+function contactAnswer(access) {
   return {
     intent: "contact",
     kind: "profile",
@@ -127,7 +136,8 @@ function contactAnswer() {
       "首版访客会话不保存对话记录；如需留言功能，需要负责人先确认用途、可读者与保存期限。",
     ].join("\n"),
     citations: [],
-    access: PUBLIC_ACCESS,
+    access,
+    publicAccess: PUBLIC_ACCESS,
     sync: publicSync,
   };
 }
@@ -143,6 +153,7 @@ function refusalAnswer(access, persona) {
     answer: `${access.message} 本次不会返回任何仓库内容、引用或链接。${followUp}`,
     citations: [],
     access,
+    publicAccess: PUBLIC_ACCESS,
     sync: publicSync,
   };
 }
@@ -167,16 +178,19 @@ function readmeAnswer(repo, access, sync) {
       },
     ],
     access,
+    publicAccess: PUBLIC_ACCESS,
     sync,
   };
 }
 
 function changesAnswer(repo, access, sync) {
   const latest = repo.changelog[0];
+  const headCommit = repo.commits[0];
   const prs = repo.mergedPRs.slice(0, 2);
   const lines = [
-    "根据试点仓库的 CHANGELOG、Release 与已合并 PR，最近变更为：",
+    "根据试点仓库的 CHANGELOG、Release、默认分支提交与已合并 PR，最近变更为：",
     `- ${latest.version}（${latest.date}）：${latest.items.join("；")}`,
+    `- 默认分支 ${repo.defaultBranch} 最近提交 ${headCommit.sha}：${headCommit.message}（${headCommit.date}）`,
     ...prs.map(
       (pr) =>
         `- PR #${pr.number} ${pr.title}（合并于 ${pr.mergedAt}，commit ${pr.sha}）`
@@ -201,6 +215,12 @@ function changesAnswer(repo, access, sync) {
         kind: "changelog",
         ref: latest.version,
       },
+      {
+        title: `提交 ${headCommit.sha}（默认分支 ${repo.defaultBranch}）`,
+        url: headCommit.url,
+        kind: "commit",
+        ref: headCommit.sha,
+      },
       ...prs.map((pr) => ({
         title: `PR #${pr.number} ${pr.title}`,
         url: pr.url,
@@ -209,6 +229,7 @@ function changesAnswer(repo, access, sync) {
       })),
     ],
     access,
+    publicAccess: PUBLIC_ACCESS,
     sync,
   };
 }
@@ -224,18 +245,20 @@ function securityInsufficientAnswer(access, sync) {
     ].join("\n"),
     citations: [],
     access,
+    publicAccess: PUBLIC_ACCESS,
     sync,
   };
 }
 
-function unknownAnswer() {
+function unknownAnswer(access) {
   return {
     intent: "unknown",
     kind: "unknown",
     answer:
       "我目前只覆盖公开资料（简介、擅长方向、联系方式），以及授权成员对试点仓库 README / CHANGELOG / Release / 已合并 PR 的只读查询。",
     citations: [],
-    access: PUBLIC_ACCESS,
+    access,
+    publicAccess: PUBLIC_ACCESS,
     sync: publicSync,
   };
 }
@@ -247,7 +270,7 @@ export function ask({
   simulateSyncFailure = false,
 }) {
   const text = String(question || "").trim();
-  if (!text) return unknownAnswer();
+  if (!text) return unknownAnswer(getRepoAccess(repo, persona));
 
   const access = getRepoAccess(repo, persona);
   const sync = getSyncState(repo, { simulateSyncFailure });
@@ -260,9 +283,9 @@ export function ask({
     return changesAnswer(repo, access, sync);
   }
 
-  if (hasAny(text, CONTACT_KEYWORDS)) return contactAnswer();
-  if (hasAny(text, PROFILE_KEYWORDS)) return profileAnswer(persona);
-  return unknownAnswer();
+  if (hasAny(text, CONTACT_KEYWORDS)) return contactAnswer(access);
+  if (hasAny(text, PROFILE_KEYWORDS)) return profileAnswer(persona, access);
+  return unknownAnswer(access);
 }
 
 export { DEMO_NOTICE };

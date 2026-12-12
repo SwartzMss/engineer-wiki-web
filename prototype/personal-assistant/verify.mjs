@@ -74,7 +74,12 @@ await check("路径 2 · 成员查询仓库变更", () => {
   assert.equal(result.access.permission, "admin");
   assert.match(result.answer, /v2\.4\.0/);
   assert.match(result.answer, /PR #172/);
-  assert.ok(result.citations.length >= 3, "变更回答应包含多条引用");
+  assert.match(result.answer, /a1b2c3d/, "变更回答应包含默认分支最近提交 SHA");
+  assert.ok(result.citations.length >= 4, "变更回答应包含多条引用");
+  const commitCitation = result.citations.find((item) => item.kind === "commit");
+  assert.ok(commitCitation, "变更回答应包含默认分支提交引用");
+  assert.equal(commitCitation.ref, "a1b2c3d");
+  assert.match(commitCitation.url, /^https:\/\/.*\/commit\/a1b2c3d$/);
   for (const citation of result.citations) {
     assert.match(citation.url, /^https:\/\//, "引用必须带原文链接");
     assert.ok(citation.ref, "引用必须带版本或 SHA");
@@ -126,6 +131,39 @@ await check("路径 3 · 无权限成员访问被拒绝", () => {
   assert.equal(readme.kind, "refusal");
   assert.equal(readme.citations.length, 0);
   assertNoRepoLeak(readme, "无权限成员 README 回答");
+});
+
+await check("权限标签 · 公开资料与仓库访问分开", () => {
+  const visitor = ask({ question: "你是谁？", persona: persona("visitor") });
+  assert.equal(visitor.publicAccess.allowed, true, "公开资料访客可用");
+  assert.equal(visitor.access.allowed, false, "访客无仓库访问");
+  assert.equal(visitor.access.scope, "仓库访问");
+
+  const member = ask({ question: "最近改了什么？", persona: persona("wangmin") });
+  assert.equal(member.publicAccess.allowed, true);
+  assert.equal(member.access.allowed, true);
+});
+
+await check("无权限时不暴露同步元数据", () => {
+  for (const key of ["visitor", "lijiang"]) {
+    for (const question of ["最近改了什么？", "你是谁？"]) {
+      const result = ask({ question, persona: persona(key) });
+      assert.equal(
+        result.sync.lastSyncedAt,
+        null,
+        `${key} 的回答不应带同步时间`
+      );
+      const blob = JSON.stringify(result);
+      assert.ok(
+        !blob.includes("2026-12-12T10:20"),
+        `${key} 的回答不应泄露仓库同步时间`
+      );
+      assert.ok(
+        !blob.includes("同步正常"),
+        `${key} 的回答不应泄露同步状态`
+      );
+    }
+  }
 });
 
 await check("界面标注演示数据", async () => {
