@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -97,11 +98,14 @@ def test_repeated_manifest_writes_succeed_while_view_stays_read_only(tmp_path):
     assert not manifest_path.stat().st_mode & 0o222
 
 
-def test_manifest_write_failure_preserves_original_exception_and_removes_temp(tmp_path, monkeypatch):
+def test_manifest_write_failure_restores_read_only_and_preserves_exception(tmp_path, monkeypatch):
     catalog = _catalog(tmp_path)
     view = tmp_path / "acp-view"
     manifest = prepare_deepquery_view(catalog, view)
     set_tree_writable(view)
+    manifest_path = view / "deepquery-manifest.json"
+    manifest_path.chmod(0o444)
+    original_bytes = manifest_path.read_bytes()
 
     class Boom(RuntimeError):
         pass
@@ -115,4 +119,35 @@ def test_manifest_write_failure_preserves_original_exception_and_removes_temp(tm
         write_deepquery_manifest(view, manifest)
 
     assert not (view / "deepquery-manifest.json.tmp").exists()
-    assert json.loads((view / "deepquery-manifest.json").read_text()) == manifest
+    assert manifest_path.read_bytes() == original_bytes
+    assert not manifest_path.stat().st_mode & 0o222
+
+
+def test_manifest_write_failure_cleans_temp_when_permission_restore_fails(tmp_path, monkeypatch):
+    catalog = _catalog(tmp_path)
+    view = tmp_path / "acp-view"
+    manifest = prepare_deepquery_view(catalog, view)
+    set_tree_writable(view)
+    manifest_path = view / "deepquery-manifest.json"
+    manifest_path.chmod(0o444)
+
+    class Boom(RuntimeError):
+        pass
+
+    real_chmod = os.chmod
+
+    def flaky_chmod(path, mode, *args, **kwargs):
+        if Path(path) == manifest_path and mode == 0o444:
+            raise OSError(13, "permission restore denied")
+        return real_chmod(path, mode, *args, **kwargs)
+
+    def explode(src, dst):
+        raise Boom("replace failed")
+
+    monkeypatch.setattr("engineer_wiki_web.deepquery_view.os.replace", explode)
+    monkeypatch.setattr("engineer_wiki_web.deepquery_view.os.chmod", flaky_chmod)
+
+    with pytest.raises(Boom, match="replace failed"):
+        write_deepquery_manifest(view, manifest)
+
+    assert not (view / "deepquery-manifest.json.tmp").exists()

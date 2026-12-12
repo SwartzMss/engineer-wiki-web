@@ -68,6 +68,11 @@ def write_deepquery_manifest(raw_view: Path, manifest: dict) -> None:
         target.chmod(0o444)
     except Exception:
         try:
+            if target.exists() and not target.is_symlink():
+                target.chmod(0o444)
+        except OSError:
+            pass
+        try:
             if temporary.exists() and not temporary.is_symlink():
                 temporary.chmod(0o600)
             temporary.unlink(missing_ok=True)
