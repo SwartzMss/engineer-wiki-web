@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>个人助理 · Web 原型（演示数据）</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div>
+        <h1>个人助理 · Web 原型</h1>
+        <p class="subtitle">访客问答 + 仓库成员变更查询（只读）</p>
+      </div>
+      <span class="demo-badge" id="demoBanner">演示数据 · DEMO</span>
+    </header>
+
+    <main class="layout">
+      <section class="chat" aria-label="对话区">
+        <div class="persona-bar" id="personaBar" role="tablist" aria-label="选择演示身份"></div>
+        <p class="notice">
+          本原型使用模拟资料，不对应任何真实仓库或个人；不连接模型与 GitHub，所有回答来自内置演示数据。
+        </p>
+        <div class="messages" id="messages" aria-live="polite"></div>
+        <div class="quick" id="quick" aria-label="快捷提问"></div>
+        <form class="ask" id="askForm">
+          <input
+            id="question"
+            autocomplete="off"
+            placeholder="例如：最近改了什么？"
+            aria-label="输入问题"
+          />
+          <button type="submit">发送</button>
+        </form>
+      </section>
+
+      <aside class="side" aria-label="访问与证据">
+        <section class="card">
+          <h2>仓库访问结论</h2>
+          <div id="accessBody"></div>
+        </section>
+
+        <section class="card">
+          <h2>同步状态（演示）</h2>
+          <div id="syncBody"></div>
+          <label class="toggle">
+            <input type="checkbox" id="staleToggle" />
+            模拟同步失败（演示过期提示）
+          </label>
+        </section>
+
+        <section class="card">
+          <h2>引用与证据</h2>
+          <div id="evidenceBody"></div>
+        </section>
+      </aside>
+    </main>
+
+    <script type="module" src="./src/app.mjs"></script>
+  </body>
+</html>
