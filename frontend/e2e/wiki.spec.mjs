@@ -9,7 +9,7 @@ const pages = [overview, core];
 async function fixture(page) {
   const state = {
     snapshot: original, chats: [], runs: [], deepRuns: [], deepEvents: [],
-    reads: [], graphRequests: [], online: true, deepqueryReady: true,
+    reads: [], retiredViewRequests: [], online: true, deepqueryReady: true,
   };
   const session = (chat, after = 0) => {
     const turns = state.runs.filter(run => run.request.input.chat_id === chat.chat_id);
@@ -96,25 +96,8 @@ async function fixture(page) {
           : '# 核心模块\n\n启动流程：初始化后开始处理任务。\n\n![模块图](../assets/core.png)\n\n~~~mermaid\nflowchart TD\n  A[初始化] --> B[处理任务]\n~~~',
       });
     }
-    if (path === base + '/search') return send({
-      knowledge_base_id: kb, snapshot_id: state.snapshot, query: url.searchParams.get('q'),
-      total: 1, limit: 20, offset: 0, results: [{
-        ...core,
-        snippet: '启动流程：初始化后开始处理任务。',
-        matched_fields: ['body'],
-      }],
-    });
-    if (path === base + '/graph') {
-      state.graphRequests.push(url.searchParams.get('page_id'));
-      return send({
-        knowledge_base_id: kb, snapshot_id: state.snapshot, nodes: pages,
-        edges: [{
-          source_page_id: 'overview', target_page_id: 'core',
-          link_text: '阅读核心模块', target_path: 'modules/core.md', anchor: null,
-        }],
-        warnings: [], truncated: false, truncation_reasons: [],
-        total_pages: pages.length, indexed_edge_count: 1,
-      });
+    if (path === base + '/graph' || path === base + '/search') {
+      state.retiredViewRequests.push(path);
     }
     if (path === base + '/chat-status') return send({ runner_available: state.online });
     if (path === base + '/chats') {
@@ -194,53 +177,43 @@ async function fixture(page) {
 
 async function openWorkspace(page) {
   await page.goto('/');
-  await expect(page.getByRole('button', { name: '打开页面：演示总览' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: '对话', exact: true })).toBeHidden();
+  await expect(page.getByRole('heading', { name: '对话', exact: true })).toBeVisible();
+  await expect(page.getByRole('combobox', { name: '对话模式' })).toHaveValue('query');
 }
 
-test('Workspace opens on the page graph, with articles available from nodes and search', async ({ page }) => {
+test('Workspace retires the graph view and keeps legacy article links usable', async ({ page }) => {
   const state = await fixture(page);
   await openWorkspace(page);
+  await expect(page.getByRole('link', { name: '页面关系', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: '页面关系图' })).toHaveCount(0);
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  await expect(page.locator('.reader-graph-node--page')).toHaveCount(2);
-  await expect(page.getByText('2 个页面', { exact: false })).toBeVisible();
-  await expect(page.locator('.reader-graph-node--claim')).toHaveCount(0);
-  await expect(page.getByLabel('图谱页面类型筛选')).toHaveCount(0);
 
-  await page.getByRole('button', { name: '打开页面：演示总览' }).click();
-  await expect.poll(() => state.graphRequests.includes('overview')).toBe(true);
+  await page.goto('/?kb=demo&view=graph#page=overview');
+  await expect(page).toHaveURL(/\?kb=demo&view=chat#page=overview$/);
   await page.getByRole('link', { name: '阅读核心模块' }).click();
-  await expect.poll(() => state.graphRequests.includes('core')).toBe(true);
-  await expect(page.locator('.reader-article h1')).toHaveText('核心模块');
-  await expect(page.locator('.reader-article img[alt="模块图"]')).toBeVisible();
-  await expect(page.locator('.reader-article img[alt="模块图"]')).toHaveAttribute('src', /\/assets\?/);
-  await expect(page.locator('.reader-article .wiki-mermaid svg')).toBeVisible({ timeout: 15000 });
-  await expect(page.locator('.reader-graph-node--page.is-selected')).toHaveCount(1);
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('heading', { name: '核心模块' })).toBeVisible();
+  await expect(dialog.getByRole('img', { name: '模块图' })).toBeVisible();
+  await expect(dialog.getByRole('img', { name: '模块图' })).toHaveAttribute('src', /\/assets\?/);
+  await expect(dialog.locator('.wiki-mermaid svg')).toBeVisible({ timeout: 15000 });
   await page.reload();
-  await expect(page.getByRole('dialog').locator('h1')).toHaveText('核心模块');
+  await expect(dialog.getByRole('heading', { name: '核心模块' })).toBeVisible();
   await page.getByRole('button', { name: '关闭正文' }).click();
-  await page.getByLabel('搜索 Wiki').fill('启动流程');
-  const searchResult = page.locator('.reader-search-result');
-  await expect(searchResult.locator('.reader-search-match')).toHaveText(['正文']);
-  await expect(searchResult).toContainText('启动流程：初始化后开始处理任务。');
-  await searchResult.click();
-  await expect(page.locator('.reader-article h1')).toHaveText('核心模块');
+  await expect(page.getByRole('heading', { name: '对话', exact: true })).toBeVisible();
+  expect(state.retiredViewRequests).toEqual([]);
 });
 
 test('Chat renders Markdown, retains history, cancels follow-up and rejects stale snapshot', async ({ page }) => {
   const state = await fixture(page);
   await openWorkspace(page);
-  const chatLink = page.getByRole('link', { name: '对话', exact: true });
-  await chatLink.click();
-  await expect(chatLink).toHaveAttribute('aria-current', 'page');
-  await expect(page.getByRole('heading', { name: '对话', exact: true })).toBeVisible();
   await expect(page.locator('.chat-skill-status')).toHaveCount(0);
-  await expect(page.getByRole('button', { name: '打开页面：演示总览' })).toBeHidden();
   const input = page.getByLabel('问题', { exact: true });
+  const mode = page.getByRole('combobox', { name: '对话模式' });
   await input.fill('介绍模块');
-  await page.goBack();
-  await expect(page.getByRole('link', { name: '页面关系', exact: true })).toHaveAttribute('aria-current', 'page');
-  await page.goForward();
+  await mode.selectOption('deepquery');
+  await expect(mode).toBeFocused();
+  await expect(page.getByLabel('深度对话问题')).toHaveValue('介绍模块');
+  await mode.selectOption('query');
   await expect(input).toHaveValue('介绍模块');
   await page.getByRole('button', { name: '发送', exact: true }).click();
   await expect.poll(() => state.runs.length).toBe(1);
@@ -286,7 +259,6 @@ test('Chat renders Markdown, retains history, cancels follow-up and rejects stal
 test('Chat displays every query outcome independently from execution status', async ({ page }) => {
   const state = await fixture(page);
   await openWorkspace(page);
-  await page.getByRole('link', { name: '对话', exact: true }).click();
 
   const input = page.getByLabel('问题', { exact: true });
   const send = page.getByRole('button', { name: '发送', exact: true });
@@ -327,11 +299,9 @@ test('Narrow workspace exposes chat directly and prevents submitting while offli
   await page.setViewportSize({ width: 390, height: 844 });
   const state = await fixture(page);
   state.online = false;
-  await page.goto('/');
-  await expect(page.getByRole('button', { name: '打开页面：演示总览' })).toBeVisible();
-  await page.getByRole('link', { name: '对话', exact: true }).click();
+  await openWorkspace(page);
   await page.reload();
-  await expect(page.getByRole('link', { name: '对话', exact: true })).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('combobox', { name: '对话模式' })).toHaveValue('query');
   const historyToggle = page.getByRole('button', { name: '历史会话', exact: true });
   await expect(historyToggle).toHaveAttribute('aria-expanded', 'false');
   await historyToggle.click();
@@ -350,12 +320,11 @@ test('Narrow workspace exposes chat directly and prevents submitting while offli
 test('DeepQuery runs as a separate investigation and displays verified Raw evidence', async ({ page }) => {
   const state = await fixture(page);
   await openWorkspace(page);
-  await page.getByRole('link', { name: '对话', exact: true }).click();
   await expect(page.getByText(/从 Wiki 里找答案/)).toBeVisible();
-  const deepLink = page.getByRole('link', { name: '深度对话', exact: true });
-  await deepLink.click();
-  await expect(deepLink).toHaveAttribute('aria-current', 'page');
-  await expect(page.getByRole('heading', { name: '深度对话', exact: true })).toBeVisible();
+  const mode = page.getByRole('combobox', { name: '对话模式' });
+  await mode.selectOption('deepquery');
+  await expect(mode).toHaveValue('deepquery');
+  await expect(page.getByRole('heading', { name: '对话', exact: true })).toBeVisible();
   await expect(page.getByRole('complementary', { name: '历史会话' })).toHaveCount(1);
   await expect(page.getByText(/查阅代码和核对证据可能需要更长时间/)).toBeVisible();
   await page.getByRole('button', { name: '追踪启动流程' }).click();
@@ -448,13 +417,17 @@ test('DeepQuery runs as a separate investigation and displays verified Raw evide
   await page.reload();
   await page.getByRole('complementary', { name: '历史会话' })
     .getByRole('button', { name: /分析启动流程，并给出源码证据/ }).click();
-  await expect(page.getByRole('button', { name: /已有普通会话/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /已有普通会话/ })).toBeVisible();
+  await expect(page.getByRole('combobox', { name: '对话模式' })).toHaveCount(0);
+  await expect(page.getByText('深度 · 新建会话可切换')).toBeVisible();
   await expect(answers).toHaveCount(2);
   await expect(answers.first()).toContainText('启动入口位于');
   await expect(answers.last()).toContainText('调用关系仍需进一步核实。');
-  await page.getByRole('link', { name: '对话', exact: true }).click();
-  await expect(page.getByRole('button', { name: /已有普通会话/ })).toBeVisible();
-  await expect(page.getByRole('button', { name: /分析启动流程，并给出源码证据/ })).toHaveCount(0);
+  await page.getByRole('button', { name: /已有普通会话/ }).click();
+  await expect(page.getByText('普通 · 新建会话可切换')).toBeVisible();
+  await expect(page.getByRole('button', { name: /分析启动流程，并给出源码证据/ })).toBeVisible();
+  await page.getByRole('button', { name: '新建会话' }).click();
+  await expect(page.getByRole('combobox', { name: '对话模式' })).toHaveValue('query');
 });
 
 test('DeepQuery stays unavailable when preflight does not find the Skill', async ({ page }) => {
@@ -462,7 +435,7 @@ test('DeepQuery stays unavailable when preflight does not find the Skill', async
   state.deepqueryReady = false;
   await openWorkspace(page);
   await page.goto('/?view=deepquery');
-  await expect(page.getByRole('heading', { name: '深度对话', exact: true })).toBeVisible();
+  await expect(page.getByRole('combobox', { name: '对话模式' })).toHaveValue('deepquery');
   await expect(page.getByRole('status').filter({ hasText: 'wiki-deepquery Skill 不可用' })).toBeVisible();
   await expect(page.getByRole('button', { name: '发送', exact: true })).toBeDisabled();
   await page.getByLabel('深度对话问题').fill('分析启动流程');

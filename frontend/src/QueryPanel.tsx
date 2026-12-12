@@ -21,7 +21,7 @@ const outcomeLabels: Record<QueryOutcome, { label: string; detail: string }> = {
 };
 
 export default function QueryPanel({ knowledgeBaseId, snapshotId, pages, onNavigate,
-  initialSessionId, question, setQuestion, onSessionSaved, setBusy }: ConversationPanelProps & {
+  initialSessionId, question, setQuestion, onSessionSaved, setBusy, modeControl }: ConversationPanelProps & {
   knowledgeBaseId: string;
   snapshotId: string;
   pages: WikiPageSummary[];
@@ -311,9 +311,12 @@ export default function QueryPanel({ knowledgeBaseId, snapshotId, pages, onNavig
         <textarea ref={composer} id="wiki-query-question" value={question} maxLength={4000}
           onChange={event => setQuestion(event.target.value)} disabled={disabled}
           placeholder={current?.turns.length ? '继续追问…' : '例如：这个模块主要负责什么？'} rows={3} />
-        <button className="chat-send" type="submit" disabled={!canSend}><ArrowUp size={16} aria-hidden="true" /> 发送</button>
-        {current?.active && <button type="button" onClick={() => void cancel()}
-          disabled={pending || last?.execution_status === 'cancel_requested'}>停止生成</button>}
+        <div className="chat-compose-actions">
+          {modeControl}
+          <button className="chat-send" type="submit" disabled={!canSend}><ArrowUp size={16} aria-hidden="true" /> 发送</button>
+          {current?.active && <button type="button" onClick={() => void cancel()}
+            disabled={pending || last?.execution_status === 'cancel_requested'}>停止生成</button>}
+        </div>
       </form>
     </section>
   );

@@ -204,6 +204,7 @@ export default function DeepQueryPanel({
   setQuestion,
   onSessionSaved,
   setBusy,
+  modeControl,
 }: ConversationPanelProps & { knowledgeBaseId: string; snapshotId: string }) {
   const [status, setStatus] = useState<DeepQueryStatus | null>(null);
   const [statusLoading, setStatusLoading] = useState(true);
@@ -536,17 +537,20 @@ export default function DeepQueryPanel({
           onChange={event => setQuestion(event.target.value)}
           disabled={active || submitting || sessionLoading || (!!selectedSessionId && !canContinue)}
           placeholder={selectedSessionId ? '继续追问…' : '调查代码、设计或实现细节…'} />
-        <button type="submit" className="chat-send"
-          disabled={!status?.ready || statusLoading || submitting || sessionLoading || active
-            || (!!selectedSessionId && !canContinue) || !question.trim()}>
-          {submitting ? <LoaderCircle size={15} className="spin" aria-hidden="true" />
-            : <ArrowUp size={16} aria-hidden="true" />}
-          发送
-        </button>
-        {active && <button type="button" onClick={() => void cancel()}
-          disabled={cancelling || latestRun?.execution_status === 'cancel_requested'}>
-          {cancelling ? '正在取消' : '停止生成'}
-        </button>}
+        <div className="chat-compose-actions">
+          {modeControl}
+          <button type="submit" className="chat-send"
+            disabled={!status?.ready || statusLoading || submitting || sessionLoading || active
+              || (!!selectedSessionId && !canContinue) || !question.trim()}>
+            {submitting ? <LoaderCircle size={15} className="spin" aria-hidden="true" />
+              : <ArrowUp size={16} aria-hidden="true" />}
+            发送
+          </button>
+          {active && <button type="button" onClick={() => void cancel()}
+            disabled={cancelling || latestRun?.execution_status === 'cancel_requested'}>
+            {cancelling ? '正在取消' : '停止生成'}
+          </button>}
+        </div>
       </form>
     </section>
   );
