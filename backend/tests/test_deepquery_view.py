@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -77,3 +78,76 @@ def test_prepare_view_requires_fresh_destination(tmp_path):
 
     with pytest.raises(Exception, match="全新目录"):
         prepare_deepquery_view(catalog, destination)
+
+
+def test_repeated_manifest_writes_succeed_while_view_stays_read_only(tmp_path):
+    catalog = _catalog(tmp_path)
+    view = tmp_path / "acp-view"
+    manifest = prepare_deepquery_view(catalog, view)
+
+    set_tree_writable(view)
+    manifest["marker"] = "first"
+    write_deepquery_manifest(view, manifest)
+    manifest_path = view / "deepquery-manifest.json"
+    assert json.loads(manifest_path.read_text())["marker"] == "first"
+    assert not manifest_path.stat().st_mode & 0o222
+
+    manifest["marker"] = "second"
+    write_deepquery_manifest(view, manifest)
+    assert json.loads(manifest_path.read_text())["marker"] == "second"
+    assert not manifest_path.stat().st_mode & 0o222
+
+
+def test_manifest_write_failure_restores_read_only_and_preserves_exception(tmp_path, monkeypatch):
+    catalog = _catalog(tmp_path)
+    view = tmp_path / "acp-view"
+    manifest = prepare_deepquery_view(catalog, view)
+    set_tree_writable(view)
+    manifest_path = view / "deepquery-manifest.json"
+    manifest_path.chmod(0o444)
+    original_bytes = manifest_path.read_bytes()
+
+    class Boom(RuntimeError):
+        pass
+
+    def explode(src, dst):
+        raise Boom("replace failed")
+
+    monkeypatch.setattr("engineer_wiki_web.deepquery_view.os.replace", explode)
+
+    with pytest.raises(Boom, match="replace failed"):
+        write_deepquery_manifest(view, manifest)
+
+    assert not (view / "deepquery-manifest.json.tmp").exists()
+    assert manifest_path.read_bytes() == original_bytes
+    assert not manifest_path.stat().st_mode & 0o222
+
+
+def test_manifest_write_failure_cleans_temp_when_permission_restore_fails(tmp_path, monkeypatch):
+    catalog = _catalog(tmp_path)
+    view = tmp_path / "acp-view"
+    manifest = prepare_deepquery_view(catalog, view)
+    set_tree_writable(view)
+    manifest_path = view / "deepquery-manifest.json"
+    manifest_path.chmod(0o444)
+
+    class Boom(RuntimeError):
+        pass
+
+    real_chmod = os.chmod
+
+    def flaky_chmod(path, mode, *args, **kwargs):
+        if Path(path) == manifest_path and mode == 0o444:
+            raise OSError(13, "permission restore denied")
+        return real_chmod(path, mode, *args, **kwargs)
+
+    def explode(src, dst):
+        raise Boom("replace failed")
+
+    monkeypatch.setattr("engineer_wiki_web.deepquery_view.os.replace", explode)
+    monkeypatch.setattr("engineer_wiki_web.deepquery_view.os.chmod", flaky_chmod)
+
+    with pytest.raises(Boom, match="replace failed"):
+        write_deepquery_manifest(view, manifest)
+
+    assert not (view / "deepquery-manifest.json.tmp").exists()
