@@ -4,10 +4,9 @@
 
 | 功能 | 说明 |
 |---|---|
-| Reader | 浏览 Markdown 页面，解析相对链接，预览 Wiki 内图片与 Mermaid 图表 |
-| Search | 检索 Markdown 标题与正文 |
-| 知识图谱 | 展示 Markdown 页面及其显式链接关系 |
-| Chat | 通过 TRAE ACP 按需读取 Markdown，支持页面引用、多轮对话、历史和取消 |
+| 普通对话 | 通过 TRAE ACP 查询 Markdown Wiki，支持页面引用、多轮对话、历史和取消 |
+| 深度对话 | 结合 Wiki 与已配置的原始资料调查实现细节，核对源码或文档证据 |
+| 引用阅读 | 从对话打开 Markdown 正文，浏览页内链接、图片和 Mermaid 图表 |
 
 Web 只消费知识，不负责生成、修改或发布知识。不依赖 Git、Skill 仓库、独立模型 API 或 Registry。
 
@@ -106,7 +105,7 @@ python -m pip install --no-index --find-links=/path/to/wheelhouse engineer-wiki-
 
 该 wheelhouse 包含解析器和全部运行时依赖。lxml Wheel 与操作系统、CPU 架构和 Python 主次版本绑定，必须使用匹配的离线包。详细说明见[Document Parser](docs/document-parser.md)。
 
-### 3. 启动知识图谱与对话
+### 3. 启动工作台
 
 安装并登录 TRAE CLI，再运行以下命令。Windows 启动器会在当前 PATH 及 TRAE CLI 的常见安装位置查找可执行文件。请仅在可信本机工作区使用问答，权限边界见 [TRAE ACP 问答](docs/query-worker.md)。
 
@@ -124,7 +123,8 @@ Windows PowerShell：
 
 启动器先用合成 Wiki 运行两轮 ACP 诊断，再启动 Web API、前端和问答 Worker。它在检测到该 Worker 的心跳后报告就绪。打开 [Web 工作台](http://127.0.0.1:5173)，在启动终端按 Ctrl+C 可停止。诊断未通过时命令退出并显示原因。
 
-- 仅浏览图谱时，传入 `--web-only`。此模式跳过 TRAE 诊断和 Worker。
+- 只启动 Web API 和前端时，传入 `--web-only`。此模式跳过 TRAE 诊断和问答 Worker，适合检查界面及 API。
+- 在输入区选择「普通」或「深度」。普通回答中的「用深度模式核查」会把原问题带到新的深度草稿，便于补充后再发送。
 - API 固定监听 `127.0.0.1:8000`；前端默认监听 `127.0.0.1:5173`，前端端口冲突时可传入 `--frontend-port 15173`。
 - 工作区根目录及知识库路径统一在项目根目录的 `config.yaml` 中配置，不使用应用环境变量或 `--workspace` 覆盖。
 

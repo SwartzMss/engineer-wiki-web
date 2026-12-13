@@ -654,11 +654,13 @@ class RunStore:
     def list_deepquery_sessions(self, knowledge_base_id: str, *, owner_id: str = _LEGACY_OWNER) -> list[dict]:
         with self._connection() as connection:
             indexed, children, roots = self._deepquery_session_rows(connection, knowledge_base_id, owner_id)
-            roots.sort(key=lambda row: (row["created_at"], row["run_id"]), reverse=True)
-            sessions = []
-            for root in roots[:100]:
+            activity = []
+            for root in roots:
                 chain = self._deepquery_session_chain(indexed, children, root["run_id"])
-                latest = indexed[chain[-1]]
+                activity.append((root, indexed[chain[-1]], len(chain)))
+            activity.sort(key=lambda item: (item[1]["created_at"], item[0]["run_id"]), reverse=True)
+            sessions = []
+            for root, latest, turn_count in activity[:100]:
                 root_input = json.loads(root["request_json"])["input"]
                 sessions.append({
                     "session_id": root["run_id"],
@@ -667,10 +669,11 @@ class RunStore:
                     "title": root_input["question"],
                     "created_at": root["created_at"],
                     "updated_at": latest["updated_at"],
+                    "last_activity_at": latest["created_at"],
                     "latest_run_id": latest["run_id"],
                     "execution_status": latest["execution_status"],
                     "outcome": latest["outcome"],
-                    "turn_count": len(chain),
+                    "turn_count": turn_count,
                 })
             return sessions
 
@@ -1112,9 +1115,12 @@ class RunStore:
             rows = connection.execute("""SELECT c.*,
                 (SELECT json_extract(r.request_json, '$.input.question')
                  FROM chat_turns t JOIN runs r ON r.run_id=t.run_id
-                 WHERE t.chat_id=c.chat_id ORDER BY t.turn LIMIT 1) AS title
+                 WHERE t.chat_id=c.chat_id ORDER BY t.turn LIMIT 1) AS title,
+                COALESCE((SELECT r.created_at
+                 FROM chat_turns t JOIN runs r ON r.run_id=t.run_id
+                 WHERE t.chat_id=c.chat_id ORDER BY t.turn DESC LIMIT 1), c.created_at) AS last_activity_at
                 FROM chat_sessions c WHERE owner_id=? AND knowledge_base_id=?
-                ORDER BY created_at DESC, chat_id DESC LIMIT 100""", (owner_id, knowledge_base_id)).fetchall()
+                ORDER BY last_activity_at DESC, chat_id DESC LIMIT 100""", (owner_id, knowledge_base_id)).fetchall()
             return [{k: row[k] for k in row.keys() if k != 'owner_id'} for row in rows]
 
     def get_chat(self, chat_id: str, *, after_turn: int = 0, owner_id: str | None = None) -> dict:

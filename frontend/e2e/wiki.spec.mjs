@@ -132,10 +132,12 @@ async function fixture(page) {
       const previous = state.runs.filter(run => run.request.input.chat_id === chat.chat_id);
       const run = {
         run_id: 'run-' + (state.runs.length + 1), request, turn: previous.length + 1,
+        created_at: '2026-12-05T10:00:00Z',
         preview: '', failure_message: null, execution_status: 'queued', stage: 'queued',
         runner_available: true, outcome: null, query_result: null,
       };
       state.runs.push(run);
+      chat.last_activity_at = run.created_at;
       if (!chat.title) chat.title = request.input.question;
       return send(run);
     }
@@ -229,6 +231,19 @@ test('Chat renders Markdown, retains history, cancels follow-up and rejects stal
   });
   await expect(page.locator('.chat-markdown h2')).toHaveText('模块职责');
   await expect(page.getByRole('status', { name: '回答状态：回答完成（PASS）' })).toBeVisible();
+  await expect(page).toHaveURL(/session=chat-1/);
+  await expect(input).toHaveValue('');
+  await input.fill('还没发送的追问');
+  await page.reload();
+  await expect(input).toHaveValue('还没发送的追问');
+  await page.getByRole('button', { name: '用深度模式核查' }).click();
+  const deepInput = page.getByLabel('深度对话问题');
+  await expect(deepInput).toHaveValue('介绍模块');
+  expect(state.deepRuns).toHaveLength(0);
+  await page.reload();
+  await expect(deepInput).toHaveValue('介绍模块');
+  await page.getByRole('button', { name: /介绍模块/ }).click();
+  await expect(input).toHaveValue('还没发送的追问');
   await expect(page.locator('.reader-query-citations')).toContainText('核心模块');
   await page.locator('.reader-query-citations').getByRole('button', { name: '核心模块' }).click();
   await expect(page.locator('.reader-article h1')).toHaveText('核心模块');
@@ -441,4 +456,15 @@ test('DeepQuery stays unavailable when preflight does not find the Skill', async
   await page.getByLabel('深度对话问题').fill('分析启动流程');
   await expect(page.getByRole('button', { name: '发送', exact: true })).toBeDisabled();
   expect(state.deepRuns).toHaveLength(0);
+});
+
+test('A short landscape viewport preserves room for the answer and composer', async ({ page }) => {
+  await page.setViewportSize({ width: 844, height: 390 });
+  await fixture(page);
+  await page.goto('/?view=deepquery');
+  await expect(page.getByRole('button', { name: '历史会话', exact: true })).toHaveAttribute('aria-expanded', 'false');
+  const transcript = await page.locator('.chat-transcript').boundingBox();
+  const send = await page.getByRole('button', { name: '发送', exact: true }).boundingBox();
+  expect(transcript.height).toBeGreaterThanOrEqual(90);
+  expect(send.y + send.height).toBeLessThanOrEqual(390);
 });

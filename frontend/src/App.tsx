@@ -35,6 +35,8 @@ export default function App() {
   function selectBook(id: string) {
     const url = new URL(window.location.href);
     url.searchParams.set('kb', id);
+    url.searchParams.delete('session');
+    url.searchParams.delete('verify');
     url.hash = '';
     window.history.replaceState(null, '', url);
     setSelectedId(id);
