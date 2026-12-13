@@ -56,6 +56,23 @@ def test_run_is_persisted_and_initial_event_is_created(tmp_path):
     assert events["events"][0]["event_type"] == "run.queued"
 
 
+def test_chat_history_applies_limit_after_sorting_by_latest_question(tmp_path, monkeypatch):
+    store = RunStore(tmp_path / "runs.sqlite3")
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    monkeypatch.setattr("engineer_wiki_web.run_store._now", lambda: now)
+    old = store.create_chat("demo", "a" * 64)
+    now += timedelta(days=1)
+    for _ in range(100):
+        store.create_chat("demo", "a" * 64)
+    assert old["chat_id"] not in [item["chat_id"] for item in store.list_chats("demo")]
+
+    now += timedelta(days=1)
+    run = _create(store, _request(store, chat_id=old["chat_id"]))
+    first = store.list_chats("demo")[0]
+    assert first["chat_id"] == old["chat_id"]
+    assert first["last_activity_at"] == run["created_at"]
+
+
 def test_same_idempotency_key_and_payload_returns_existing_run(tmp_path):
     store = RunStore(tmp_path / "runs.sqlite3")
     first = _create(store)

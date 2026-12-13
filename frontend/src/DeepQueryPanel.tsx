@@ -362,7 +362,8 @@ export default function DeepQueryPanel({
           runs: [...session.runs, created],
         };
         setSession(nextSession);
-        onSessionSaved({ id: session.session_id, title: session.title, date: nextSession.updated_at, mode: 'deepquery' });
+        onSessionSaved({ id: session.session_id, title: session.title,
+          date: created.created_at ?? new Date().toISOString(), mode: 'deepquery' });
       } else {
         const now = created.created_at ?? new Date().toISOString();
         const summary: DeepQuerySessionSummary = {
@@ -379,7 +380,7 @@ export default function DeepQueryPanel({
         };
         setSession({ ...summary, runs: [created] });
         setSelectedSessionId(created.run_id);
-        onSessionSaved({ id: summary.session_id, title: summary.title, date: summary.updated_at, mode: 'deepquery' });
+        onSessionSaved({ id: summary.session_id, title: summary.title, date: now, mode: 'deepquery' });
       }
       setQuestion('');
       setEvents(await fetchDeepQueryEvents(created.run_id).catch(() => []));

@@ -202,6 +202,7 @@ export type QueryOutcome = 'PASS' | 'PARTIAL' | 'BLOCKED' | 'FAIL';
 
 export interface QueryRun {
   run_id: string;
+  created_at?: string;
   request: { input: { question: string; snapshot_id: string; chat_id: string } };
   execution_status: 'queued' | 'starting' | 'running' | 'cancel_requested' | 'completed' | 'failed' | 'cancelled' | 'interrupted';
   stage: string;
@@ -294,6 +295,7 @@ export interface DeepQuerySessionSummary {
   title: string;
   created_at: string;
   updated_at: string;
+  last_activity_at?: string;
   latest_run_id: string;
   execution_status: DeepQueryRun['execution_status'];
   outcome: QueryOutcome | null;
@@ -430,6 +432,7 @@ export interface ChatSummary {
   knowledge_base_id: string;
   snapshot_id: string;
   created_at: string;
+  last_activity_at?: string;
   title?: string | null;
 }
 

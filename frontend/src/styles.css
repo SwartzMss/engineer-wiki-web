@@ -1535,6 +1535,20 @@ button, input, select, textarea { color: var(--label-primary); }
   color: var(--label-secondary);
   font-size: .78rem;
 }
+.chat-verify {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-block-size: 36px;
+  margin-block-start: 10px;
+  padding: 4px 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--accent);
+  font-size: .82rem;
+}
+.chat-verify:not(:disabled):hover { background: var(--accent-wash); }
 .conversation-page .chat-agent-message { max-inline-size: none; padding-inline: 0; }
 .chat-empty-description {
   max-inline-size: 34em;
@@ -1662,4 +1676,38 @@ button, input, select, textarea { color: var(--label-primary); }
   .deepquery-settings-content { inline-size: min(500px, calc(100vw - 36px)); }
   .deepquery-settings-content .deepquery-source-row { grid-template-columns: 36px minmax(0, 1fr); }
   .deepquery-settings-content .deepquery-source-row code { grid-column: 2; }
+}
+
+@media (max-height: 500px) {
+  .wiki-workspace { grid-template-rows: 48px minmax(0, 1fr); }
+  .workspace-header { min-block-size: 48px; padding-block: 4px; }
+  .workspace-content--chat {
+    block-size: 100%;
+    gap: 5px;
+    padding-block: 4px max(6px, env(safe-area-inset-bottom));
+  }
+  .conversation-heading h1 { font-size: 1.2rem; }
+  .conversation-heading .icon-button { min-block-size: 34px; }
+  .conversation-page .chat-shell { display: flex; flex-direction: column; gap: 5px; }
+  .conversation-page .chat-history { flex: none; padding: 3px 8px; }
+  .chat-history-header { display: flex; justify-content: space-between; align-items: center; }
+  .chat-history-header h2 { display: none; }
+  .chat-history-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-block-size: 36px;
+  }
+  .chat-history-header .chat-new { min-block-size: 36px; padding-block: 4px; }
+  .conversation-page .chat-history-body { max-block-size: 20dvh; }
+  .chat-history-body[data-expanded="false"] { display: none; }
+  .conversation-page .reader-query-panel { flex: 1; padding-block-end: 5px; }
+  .conversation-page .chat-transcript { padding-block: 6px; }
+  .conversation-page .chat-compose { padding: 5px; gap: 4px; }
+  .conversation-page .chat-compose textarea { block-size: 36px; min-block-size: 36px; padding-block: 6px; }
+  .conversation-page .chat-compose button:not(.chat-send),
+  .conversation-page .chat-compose .chat-send,
+  .wiki-workspace .chat-mode-select { min-block-size: 36px; }
+  .conversation-panel-tools { margin-block-start: 3px; }
+  .deepquery-settings-content { max-block-size: 45dvh; overflow: auto; }
 }

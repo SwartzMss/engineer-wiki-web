@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUp, ArrowUpRight, BookOpen, MessageCircle } from 'lucide-react';
+import { ArrowUp, ArrowUpRight, BookOpen, MessageCircle, SearchCode } from 'lucide-react';
 import { cancelQueryRun, createChat, createQueryRun, fetchChat, fetchChatAvailability, fetchSkillStatus } from './api';
 import type { ChatSession, QueryOutcome, QueryRun, SkillDiscovery } from './api';
 import type { WikiPageSummary } from './types';
@@ -20,12 +20,14 @@ const outcomeLabels: Record<QueryOutcome, { label: string; detail: string }> = {
   FAIL: { label: '查询失败', detail: '未能生成有效的查询结果' },
 };
 
-export default function QueryPanel({ knowledgeBaseId, snapshotId, pages, onNavigate,
+export default function QueryPanel({ knowledgeBaseId, snapshotId, pages, onNavigate, onVerify, navigationBusy,
   initialSessionId, question, setQuestion, onSessionSaved, setBusy, modeControl }: ConversationPanelProps & {
   knowledgeBaseId: string;
   snapshotId: string;
   pages: WikiPageSummary[];
   onNavigate: (pageId: string) => void;
+  onVerify: (runId: string, question: string) => void;
+  navigationBusy: boolean;
 }) {
   const [chat, setChat] = useState<ChatSession | null>(null);
   const [selected, setSelected] = useState(initialSessionId);
@@ -177,6 +179,12 @@ export default function QueryPanel({ knowledgeBaseId, snapshotId, pages, onNavig
       const run = await createQueryRun(knowledgeBaseId, value, retry.current.key, snapshotId, id);
       if (!gate.isCurrent(ticket)) return;
       retry.current = null;
+      onSessionSaved({
+        id,
+        title: current?.turns[0]?.request.input.question || current?.title || value,
+        date: run.created_at ?? new Date().toISOString(),
+        mode: 'query',
+      });
       setQuestion('');
       // POST success already proves submission. A failed GET must not make
       // the user resend an accepted question with a new idempotency key.
@@ -282,6 +290,10 @@ export default function QueryPanel({ knowledgeBaseId, snapshotId, pages, onNavig
                     ))}
                   </ul>
                 </section>}
+                <button type="button" className="chat-verify" disabled={navigationBusy}
+                  onClick={() => onVerify(turn.run_id, turn.request.input.question)}>
+                  <SearchCode size={15} aria-hidden="true" /> 用深度模式核查
+                </button>
               </> : <>
                 <small>{labels[turn.execution_status]}</small>
                 {turn.failure_message && <p role="alert">{turn.failure_message}</p>}

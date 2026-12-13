@@ -175,8 +175,8 @@ def run(args: argparse.Namespace) -> None:
                     lambda: store.deepquery_worker_available(deepquery_worker_id),
                     "DeepQuery Worker 心跳", processes,
                 )
-        mode = "知识图谱、Query 与 DeepQuery" if deepquery_enabled else (
-            "知识图谱与 Query" if store is not None else "仅 Web"
+        mode = "普通与深度对话" if deepquery_enabled else (
+            "普通对话" if store is not None else "仅 Web"
         )
         print(f"工作台已就绪（{mode}） {url}。按 Ctrl+C 停止。", flush=True)
         while True:
@@ -185,7 +185,7 @@ def run(args: argparse.Namespace) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="启动 Engineer Wiki 知识图谱与对话")
+    parser = argparse.ArgumentParser(description="启动 Engineer Wiki 对话工作台")
     parser.add_argument("--frontend-port", type=_port, default=5173)
     parser.add_argument("--web-only", action="store_true", help="仅启动前端和 API，不启动问答")
     parser.add_argument("--external-isolation-confirmed", action="store_true", help=argparse.SUPPRESS)

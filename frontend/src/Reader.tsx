@@ -1,5 +1,4 @@
 import ConversationWorkspace from './ConversationWorkspace';
-import type { ConversationMode } from './ConversationWorkspace';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { MouseEvent } from 'react';
 import { SafeMarkdown } from './SafeMarkdown';
@@ -15,10 +14,6 @@ import type { WikiSnapshot, WikiPage, WikiPageSummary } from './types';
 
 interface ReaderProps {
   knowledgeBaseId: string;
-}
-
-function modeFromUrl(): ConversationMode {
-  return new URLSearchParams(window.location.search).get('view') === 'deepquery' ? 'deepquery' : 'query';
 }
 
 function pageFromUrl(): string | null {
@@ -153,7 +148,6 @@ function MarkdownContent({
 
 export default function ReaderView({ knowledgeBaseId }: ReaderProps) {
   const articleDialog = useRef<HTMLDialogElement>(null);
-  const [initialMode] = useState(modeFromUrl);
   const [snapshot, setSnapshot] = useState<WikiSnapshot | null>(null);
   const [page, setPage] = useState<WikiPage | null>(null);
   const [selectedPageId, setSelectedPageId] = useState(pageFromUrl);
@@ -201,12 +195,6 @@ export default function ReaderView({ knowledgeBaseId }: ReaderProps) {
     window.addEventListener('popstate', restoreView);
     return () => window.removeEventListener('popstate', restoreView);
   }, []);
-
-  function updateModeUrl(mode: ConversationMode) {
-    const url = new URL(window.location.href);
-    url.searchParams.set('view', mode === 'deepquery' ? 'deepquery' : 'chat');
-    window.history.replaceState(window.history.state, '', url);
-  }
 
   useEffect(() => {
     if (!snapshot || !selectedPageId) {
@@ -270,7 +258,7 @@ export default function ReaderView({ knowledgeBaseId }: ReaderProps) {
           <p className="workspace-notice" role="alert">{snapshotError}</p>
         ) : snapshot ? (
           <ConversationWorkspace knowledgeBaseId={knowledgeBaseId} snapshotId={snapshot.snapshot_id}
-            initialMode={initialMode} onModeChange={updateModeUrl} pages={snapshot.pages} onNavigate={handleNavigate} />
+            pages={snapshot.pages} onNavigate={handleNavigate} />
         ) : <p className="workspace-notice" role="status">正在加载知识库…</p>}
         <dialog ref={articleDialog} className="workspace-article-dialog" aria-labelledby="article-dialog-title" onClose={closeArticle}>
           <header className="workspace-panel-heading">
